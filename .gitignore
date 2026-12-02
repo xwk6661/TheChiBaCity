@@ -35,3 +35,7 @@ Probe_*.png
 
 # DataTable 由 CSV 生成（CSV 为唯一权威源，产物不入库）
 Content/Data/*.uasset
+
+# Python 缓存
+__pycache__/
+*.py[cod]

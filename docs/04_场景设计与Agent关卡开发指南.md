@@ -75,7 +75,9 @@ World Outliner (L_<AreaName>.umap)
 
 关卡开发 Agent 完成 `.umap` 制作与修改后，必须按顺序通过以下四关才可报交付：
 
-1. **拓扑与引用巡检（`TheChiBaCityEditor` 自动化检查）**：
+1. **拓扑与引用巡检（`TheChiBaCityEditor` + `Scripts/Levels/audit_scene.py`）**：
+   * 几何巡检脚本检查：实体落地贴合（±6cm）、掩体分级高度、探针机位取景（前方 4000cm 内物体数）、掩体包围盒穿插；
+   * 编辑器命令 `TC.EditorAudit` 检查：`EntityId` 唯一性与空 ID；
    * 全关卡 `EntityId` / `Guid` 无重复；
    * 全部地面无 `NoCollision` 漏洞；
    * **`Grid ↔ NavMesh` 一致性通过**：`TCGrid` 全部可通行格中心点均位于有效 `NavMesh` 内（误差 `< 25cm`），楼梯连接处上下层 `GridLink` 双向可达；

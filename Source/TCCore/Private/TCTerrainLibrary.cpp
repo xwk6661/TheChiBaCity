@@ -8,6 +8,8 @@
 
 bool UTCTerrainLibrary::TryGetGroundZ(const UObject* WorldContextObject, const FVector& Location, float& OutGroundZ)
 {
+	// 失败哨兵：Python 绑定只回传 out 参数，需要一个可判定的值
+	OutGroundZ = -1000000.f;
 	UWorld* World = nullptr;
 	if (WorldContextObject && GEngine)
 	{

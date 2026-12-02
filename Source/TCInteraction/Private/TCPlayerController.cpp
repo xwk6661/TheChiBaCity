@@ -2,6 +2,7 @@
 
 #include "TCPlayerController.h"
 #include "TCCharacterBase.h"
+#include "TCCharacterRegistrySubsystem.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCInteractableActor.h"
 #include "TCTurnManagerSubsystem.h"
@@ -113,6 +114,7 @@ void ATCPlayerController::EnsureInputAssets()
 	InteractAction = MakeBoolAction(TEXT("IA_TC_Interact"));
 	CrouchAction = MakeBoolAction(TEXT("IA_TC_Crouch"));
 	EndTurnAction = MakeBoolAction(TEXT("IA_TC_EndTurn"));
+	DebugAction = MakeBoolAction(TEXT("IA_TC_DebugAction"));
 	ForwardAction = MakeBoolAction(TEXT("IA_TC_Forward"));
 	BackwardAction = MakeBoolAction(TEXT("IA_TC_Backward"));
 	LeftAction = MakeBoolAction(TEXT("IA_TC_Left"));
@@ -123,6 +125,7 @@ void ATCPlayerController::EnsureInputAssets()
 	DefaultContext->MapKey(InteractAction, EKeys::E);
 	DefaultContext->MapKey(CrouchAction, EKeys::C);
 	DefaultContext->MapKey(EndTurnAction, EKeys::SpaceBar);
+	DefaultContext->MapKey(DebugAction, EKeys::F);
 	DefaultContext->MapKey(ForwardAction, EKeys::W);
 	DefaultContext->MapKey(BackwardAction, EKeys::S);
 	DefaultContext->MapKey(LeftAction, EKeys::A);
@@ -148,6 +151,7 @@ void ATCPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(InteractAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleInteract);
 	EnhancedInput->BindAction(CrouchAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleCrouch);
 	EnhancedInput->BindAction(EndTurnAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleEndTurn);
+	EnhancedInput->BindAction(DebugAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleDebugAction);
 
 	EnhancedInput->BindAction(ForwardAction, ETriggerEvent::Triggered, this, &ATCPlayerController::HandleMoveForward);
 	EnhancedInput->BindAction(BackwardAction, ETriggerEvent::Triggered, this, &ATCPlayerController::HandleMoveBackward);
@@ -286,6 +290,11 @@ void ATCPlayerController::HandleEndTurn()
 	}
 }
 
+void ATCPlayerController::HandleDebugAction()
+{
+	Server_DebugAction();
+}
+
 void ATCPlayerController::ApplyMoveInput(float ForwardAxis, float RightAxis)
 {
 	ATCCharacterBase* ControlledChar = nullptr;
@@ -421,6 +430,65 @@ void ATCPlayerController::Server_EndTurn_Implementation()
 	{
 		TurnManager->RequestEndTurn(PlayerIndex);
 	}
+}
+
+void ATCPlayerController::Server_DebugAction_Implementation()
+{
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+
+	if (!TurnManager || !TurnManager->IsInCombat())
+	{
+		if (ITCCombatTriggerService* Trigger = TCGetCombatTriggerService(this))
+		{
+			UE_LOG(LogTCInteraction, Log, TEXT("[Debug] 触发遭遇 Enc_VS_DockGate"));
+			Trigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), ControlledChar->GetEntityId(), false);
+		}
+		return;
+	}
+
+	// 战斗中：选最近的敌对存活目标提交攻击提案
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	FTCEntityId BestTarget;
+	float BestDistance = TNumericLimits<float>::Max();
+
+	for (const FTCInitiativeEntry& Entry : TurnManager->GetInitiativeOrder())
+	{
+		if (Entry.PlayerIndex >= 0 || !Entry.bAlive)
+		{
+			continue;
+		}
+
+		if (AActor* Candidate = Registry ? Registry->FindCharacter(Entry.EntityId) : nullptr)
+		{
+			const float Distance = FVector::Dist(ControlledChar->GetActorLocation(), Candidate->GetActorLocation());
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				BestTarget = Entry.EntityId;
+			}
+		}
+	}
+
+	if (!BestTarget.IsValid())
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[Debug] 没有可攻击的敌对目标"));
+		return;
+	}
+
+	FTCCombatActionProposal Proposal;
+	Proposal.ActorId = ControlledChar->GetEntityId();
+	Proposal.AbilityId = FName(TEXT("Attack"));
+	Proposal.TargetEntityId = BestTarget;
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Debug] 提交攻击提案 -> %s"), *BestTarget.ToString());
+	TurnManager->SubmitProposal(Proposal, PlayerIndex);
 }
 
 void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)

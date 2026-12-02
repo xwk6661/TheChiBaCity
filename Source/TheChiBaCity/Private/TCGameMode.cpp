@@ -5,6 +5,7 @@
 #include "TCPlayerController.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCBenchmarkRunnerSubsystem.h"
+#include "TCVisualProbeSubsystem.h"
 #include "TCLog.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
@@ -44,6 +45,22 @@ void ATCGameMode::BeginPlay()
 			}
 		}
 	}, 0.5f, false);
+
+	// 视觉探针入口：-TCVisualProbes 逐机位截图后自动退出（需真实 RHI，禁止 -nullrhi）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCVisualProbes")))
+	{
+		FTimerHandle ProbeTimer;
+		World->GetTimerManager().SetTimer(ProbeTimer, [this]()
+		{
+			if (UGameInstance* GameInstance = GetGameInstance())
+			{
+				if (UTCVisualProbeSubsystem* Probes = GameInstance->GetSubsystem<UTCVisualProbeSubsystem>())
+				{
+					Probes->StartProbes();
+				}
+			}
+		}, 1.0f, false);
+	}
 
 	// 无头回归入口：-TCRunRegression 由命令行触发，跑完按失败数返回退出码（Gate 1 证据）
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCRunRegression")))

@@ -14,6 +14,7 @@ class UTCAbilitySystemComponent;
 class UTCAttributeSet;
 class USpringArmComponent;
 class UCameraComponent;
+class UStaticMeshComponent;
 
 UCLASS()
 class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant
@@ -72,6 +73,10 @@ public:
 
 	UPROPERTY()
 	TObjectPtr<UTCAttributeSet> AttributeSet;
+
+	/** 白盒占位体（M2 无骨骼网格时用于确认站位/吸格/遮挡，接入正式美术后移除） */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Character")
+	TObjectPtr<UStaticMeshComponent> PlaceholderMesh;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Camera")
 	TObjectPtr<USpringArmComponent> CameraBoom;

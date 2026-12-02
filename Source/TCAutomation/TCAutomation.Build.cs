@@ -22,7 +22,11 @@ public class TCAutomation : ModuleRules
 			"TCInteraction",
 			"TCUI",
 			"Json",
-			"JsonUtilities"
+			"JsonUtilities",
+			"RenderCore",
+			"RHI",
+			"NavigationSystem",
+			"AIModule"
 		});
 	}
 }

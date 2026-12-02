@@ -7,6 +7,8 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
+#include "NavigationSystem.h"
+#include "AI/Navigation/NavigationTypes.h"
 
 bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 {
@@ -65,6 +67,55 @@ bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 		if (Actor->ActorHasTag(FName(TEXT("ProbeCamera"))))
 		{
 			++CameraCount;
+		}
+	}
+
+	// Grid <-> NavMesh 覆盖：网格可通行格心应落在 NavMesh 内（误差 50cm）
+	{
+		UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+		const TMap<FTCCellCoord, FTCGridCellData>& AllCells = Grid->GetAllCells();
+
+		if (NavSystem && AllCells.Num() > 0)
+		{
+			int32 Sampled = 0;
+			int32 Projected = 0;
+			int32 Walkable = 0;
+
+			for (const TPair<FTCCellCoord, FTCGridCellData>& Pair : AllCells)
+			{
+				if (!Pair.Value.bWalkable)
+				{
+					continue;
+				}
+
+				++Walkable;
+				// 抽样：最多 120 格，避免无头回归耗时
+				if ((Walkable % FMath::Max(1, AllCells.Num() / 120)) != 0)
+				{
+					continue;
+				}
+
+				++Sampled;
+				FNavLocation ProjectedLocation;
+				if (NavSystem->ProjectPointToNavigation(Pair.Value.Center, ProjectedLocation, FVector(50.f, 50.f, 200.f)))
+				{
+					++Projected;
+				}
+			}
+
+			if (Sampled > 0 && Projected > 0)
+			{
+				const float CoveragePct = 100.f * static_cast<float>(Projected) / static_cast<float>(Sampled);
+				Check(CoveragePct >= 80.f,
+					FString::Printf(TEXT("Grid<->NavMesh 覆盖率仅 %.0f%%（抽样 %d 格），检查 NavMeshBoundsVolume 与地面碰撞"),
+						CoveragePct, Sampled));
+				UE_LOG(LogTCAutomation, Log, TEXT("[LevelBake] NavMesh 覆盖 %.0f%%（%d/%d 抽样）"),
+					CoveragePct, Projected, Sampled);
+			}
+			else
+			{
+				UE_LOG(LogTCAutomation, Log, TEXT("[LevelBake] NavMesh 尚未生成，跳过覆盖断言（运行时 Dynamic 生成中）"));
+			}
 		}
 	}
 

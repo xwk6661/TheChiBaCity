@@ -127,17 +127,34 @@ TheChiBaCity/
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
 ├── Plugins/SUDS/                  # 外部源固定 commit 8b36640
+├── Run_Playable_Demo.bat          # 【入口】单人可玩切片（独立窗口，不打开编辑器）
+├── Run_Visual_Probes.bat          # 【入口】6 机位视觉探针截图
+├── Run_Regression.bat             # 【入口】无头回归 + 摘要
 ├── Scripts/
 │   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF
 │   └── Levels/
 │       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId）
 │       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
-│       └── audit_level.py         # 关卡内容巡检（Actor 分类 + EntityId 缺失）
+│       ├── audit_level.py         # Actor 分类 + EntityId 缺失
+│       ├── audit_scene.py         # 几何巡检：落地贴合 / 掩体分级 / 取景 / 穿插
+│       └── capture_probes.py      # 编辑器视口截图（-game 截图不可用时的备选通道）
 └── Content/
     ├── Maps/L_VS_DockyardGate.umap   # 垂直切片白盒关卡（33 Actor / 4 出生点 / 6 探针机位）
     ├── Data/DT_Skills.csv, DT_Backgrounds.csv   # 唯一权威源（.uasset 由脚本生成，不入库）
     └── Dialogue/D_VS_GateGuard.sud              # 被动旁白 + 白/红检定剧本
 ```
+
+### 6.0 单人试玩与视觉验证入口
+
+| 脚本 | 用途 | 说明 |
+|---|---|---|
+| `Run_Playable_Demo.bat` | 单人可玩切片 | 编辑器未运行时会先增量编译，再以 `-game -windowed` 启动，**不打开编辑器** |
+| `Run_Visual_Probes.bat` | 6 机位截图 | 遍历 `Probe_*` 机位输出 `Saved/Screenshots/L_VS_DockyardGate/` |
+| `Run_Regression.bat` | 逻辑回归 | `-TCRunRegression`，输出 `Regression_Summary.json` |
+
+> **截图通道说明**：`-game` 与 `-Cmd` 截图都依赖 GPU 呈现。在无交互桌面（自动化/远程会话）下会得到全黑或纯绿帧；
+> 需在**已登录的桌面会话**双击 `Run_Visual_Probes.bat`。若仍异常，用编辑器视口通道：
+> `UnrealEditor-Cmd.exe <Project>.uproject -ExecutePythonScript="Scripts/Levels/capture_probes.py" -unattended -nosplash`。
 
 ### 6.1 已通过的门禁证据
 
@@ -150,3 +167,5 @@ TheChiBaCity/
 | 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功（清空 33 Actor 后重建），产出 `L_VS_DockyardGate.umap` |
 | 关卡验收 | `-TCRunRegression`（切片关卡） | `VS_LevelBakeAndGridCoverage` PASS：网格 225 格 / 实体 8 个 0 重复 / 出生点 4 / 探针机位 6 |
 | 数据资产 | `import_data_tables.py` | `DT_Skills` 18 行、`DT_Backgrounds` 6 行 |
+| 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 14 / 问题 0：落地贴合、掩体分级、取景、穿插全部 PASS |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 启动；WASD/点地移动、E 交互、C 潜行、F 触发遭遇/攻击、空格结束回合 |

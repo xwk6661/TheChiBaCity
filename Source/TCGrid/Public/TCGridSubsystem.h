@@ -43,6 +43,9 @@ public:
 
 	const FTCGridCellData* GetCell(const FTCCellCoord& Coord) const;
 
+	/** 只读单元表（验收巡检与编辑器工具使用） */
+	const TMap<FTCCellCoord, FTCGridCellData>& GetAllCells() const { return Cells; }
+
 	void GetNeighbors(const FTCCellCoord& Coord, TArray<FTCGridNeighbor>& OutNeighbors) const;
 
 	void SetCellWalkable(const FTCCellCoord& Coord, bool bWalkable);

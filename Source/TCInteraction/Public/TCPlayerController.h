@@ -56,6 +56,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetCrouch(bool bCrouch);
 
+	/** 单机调试入口：非战斗触发遭遇 / 战斗中攻击最近敌人 */
+	UFUNCTION(Server, Reliable)
+	void Server_DebugAction();
+
 	/** Server -> Client：下发对话视图（发起者 + 观战队友） */
 	UFUNCTION(Client, Reliable)
 	void Client_UpdateDialogueView(const FTCDialogueClientView& View);
@@ -74,6 +78,8 @@ protected:
 	void HandleCrouch();
 
 	void HandleEndTurn();
+
+	void HandleDebugAction();
 
 	void HandleMoveForward(const FInputActionValue& Value);
 	void HandleMoveBackward(const FInputActionValue& Value);
@@ -97,6 +103,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UInputAction> EndTurnAction;
+
+	UPROPERTY()
+	TObjectPtr<UInputAction> DebugAction;
 
 	UPROPERTY()
 	TObjectPtr<UInputAction> ForwardAction;

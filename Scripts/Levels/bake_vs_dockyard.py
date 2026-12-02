@@ -14,6 +14,7 @@
 #   UnrealEditor-Cmd.exe <Project>.uproject -ExecutePythonScript="...\bake_vs_dockyard.py" -unattended -nosplash
 # ============================================================================
 
+import math
 import unreal
 
 LEVEL_PATH = "/Game/Maps/L_VS_DockyardGate"
@@ -96,6 +97,22 @@ def spawn_entity(actor_class, entity_id, location, folder, label=None):
     return actor
 
 
+def look_at(from_loc, to_loc):
+    """由机位与目标点计算朝向，避免手填 Rotator 导致对着空处"""
+    dx = to_loc.x - from_loc.x
+    dy = to_loc.y - from_loc.y
+    dz = to_loc.z - from_loc.z
+    yaw = math.degrees(math.atan2(dy, dx))
+    pitch = math.degrees(math.atan2(dz, math.sqrt(dx * dx + dy * dy)))
+
+    # 注意：Python 里 unreal.Rotator(a,b,c) 的位置参数顺序不可靠，逐字段赋值最稳
+    rotator = unreal.Rotator()
+    rotator.pitch = pitch
+    rotator.yaw = yaw
+    rotator.roll = 0.0
+    return rotator
+
+
 def ground(location, half_height=0.0):
     """统一 Z 贴合：基底 / 角色"""
     if half_height > 0.0:
@@ -133,8 +150,9 @@ def build_cover():
 
 def build_destructibles():
     # 可破坏油桶（交互物 + 圆柱网格）
+    # 圆柱默认中心 pivot，缩放后高 110cm -> 中心需抬高 55cm 才能落地
     barrel = spawn_entity(CLS_INTERACTABLE, "Prop_OilBarrel_01",
-                          ground(unreal.Vector(300, -900, 0)), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
+                          ground(unreal.Vector(300, -900, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
     barrel.mesh_component.set_static_mesh(_cylinder)
     barrel.mesh_component.set_collision_profile_name("BlockAll")
     barrel.set_actor_scale3d(unreal.Vector(0.8, 0.8, 1.1))
@@ -144,7 +162,7 @@ def build_destructibles():
 
     # 补给箱（可搜刮容器 Cont_Supply_01）
     crate = spawn_entity(CLS_INTERACTABLE, "Cont_Supply_01",
-                         ground(unreal.Vector(-300, -900, 0)), "04_Gameplay_Entities", "Cont_Supply_01")
+                         ground(unreal.Vector(-300, -900, 0), 50.0), "04_Gameplay_Entities", "Cont_Supply_01")
     crate.set_actor_scale3d(unreal.Vector(1.1, 1.1, 1.0))
     crate.set_editor_property("bIsLocked", False)
     crate.set_editor_property("LootContainerId", unreal.Name("Cont_Supply_01"))
@@ -155,7 +173,7 @@ def build_destructibles():
 def build_doors():
     # 可撬侧门（白色路径：SleightOfHand DC 13）
     side_door = spawn_entity(CLS_DOOR, "Door_Side_01",
-                             ground(unreal.Vector(-900, 700, 0)), "04_Gameplay_Entities", "Door_Side_01")
+                             ground(unreal.Vector(-900, 700, 0), 110.0), "04_Gameplay_Entities", "Door_Side_01")
     side_door.set_actor_scale3d(unreal.Vector(0.15, 1.2, 2.2))
     side_door.set_editor_property("bIsLocked", True)
     side_door.set_editor_property("bAllowLockpick", True)
@@ -166,7 +184,7 @@ def build_doors():
 
     # 主线铁门（防逃课：禁撬，必须钥匙）
     gate = spawn_entity(CLS_DOOR, "Gate_Dock_01",
-                        ground(unreal.Vector(1000, 800, 0)), "04_Gameplay_Entities", "Gate_Dock_01")
+                        ground(unreal.Vector(1000, 800, 0), 130.0), "04_Gameplay_Entities", "Gate_Dock_01")
     gate.set_actor_scale3d(unreal.Vector(0.2, 2.0, 2.6))
     gate.set_editor_property("bIsLocked", True)
     gate.set_editor_property("bAllowLockpick", False)
@@ -191,11 +209,31 @@ def build_volumes_and_lighting():
     light = actor_subsystem.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 1200), unreal.Rotator(-55, 30, 0))
     light.set_actor_label("Light_Directional")
     light.set_folder_path("03_Volumes_And_Lighting")
+    # 关键：不烘焙光照贴图，光源必须是 Movable，否则运行时全黑
+    try:
+        light.get_component_by_class(unreal.DirectionalLightComponent).set_mobility(unreal.ComponentMobility.MOVABLE)
+    except Exception as exc:  # noqa: BLE001
+        log("方向光 Mobility 设置告警：%s" % exc)
 
     sky = actor_subsystem.spawn_actor_from_class(unreal.SkyLight, unreal.Vector(0, 0, 600), unreal.Rotator(0, 0, 0))
     sky.set_actor_label("Light_Sky")
     sky.set_folder_path("03_Volumes_And_Lighting")
-    log("体积与灯光完成")
+
+    atmosphere = actor_subsystem.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0))
+    atmosphere.set_actor_label("SkyAtmosphere")
+    atmosphere.set_folder_path("03_Volumes_And_Lighting")
+
+    try:
+        sky_component = sky.get_component_by_class(unreal.SkyLightComponent)
+        sky_component.set_mobility(unreal.ComponentMobility.MOVABLE)
+        sky_component.set_editor_property("real_time_capture", True)
+        sky_component.set_intensity(1.0)
+        light_component = light.get_component_by_class(unreal.DirectionalLightComponent)
+        light_component.set_intensity(6.0)
+    except Exception as exc:  # noqa: BLE001
+        log("灯光参数设置告警：%s" % exc)
+
+    log("体积与灯光完成（含 SkyAtmosphere 实时天光）")
 
 
 def build_entities():
@@ -226,18 +264,19 @@ def build_entities():
 
 def build_probe_cameras():
     probes = [
-        ("Probe_01_NavMeshFollow", unreal.Vector(-1500, -900, 900), unreal.Rotator(-45, 35, 0)),
-        ("Probe_02_DialogueWhiteLock", unreal.Vector(-1100, -500, 500), unreal.Rotator(-30, 40, 0)),
-        ("Probe_03_GridSnap", unreal.Vector(0, 0, 1400), unreal.Rotator(-60, 0, 0)),
-        ("Probe_04_HeightLOS", unreal.Vector(400, -1200, 800), unreal.Rotator(-35, 20, 0)),
-        ("Probe_05_CorpseLoot", unreal.Vector(500, 500, 700), unreal.Rotator(-50, -30, 0)),
-        ("Probe_06_ExploreResume", unreal.Vector(1200, 900, 1000), unreal.Rotator(-45, -135, 0)),
+        ("Probe_01_NavMeshFollow", unreal.Vector(-1500, -900, 900), unreal.Vector(-300, 0, 100)),
+        ("Probe_02_DialogueWhiteLock", unreal.Vector(-1100, -500, 500), unreal.Vector(-900, 700, 110)),
+        ("Probe_03_GridSnap", unreal.Vector(0, 0, 1400), unreal.Vector(0, 0, 0)),
+        ("Probe_04_HeightLOS", unreal.Vector(400, -1200, 800), unreal.Vector(900, 0, 150)),
+        ("Probe_05_CorpseLoot", unreal.Vector(500, 500, 700), unreal.Vector(0, 0, 80)),
+        ("Probe_06_ExploreResume", unreal.Vector(1200, 900, 1000), unreal.Vector(900, 0, 100)),
     ]
-    for name, location, rotation in probes:
+    for name, location, target in probes:
+        rotation = look_at(location, target)
         camera = actor_subsystem.spawn_actor_from_class(unreal.CameraActor, location, rotation)
         camera.set_actor_label(name)
         camera.set_folder_path("05_Probe_Cameras")
-        camera.set_editor_property("tags", [unreal.Name("ProbeCamera")])
+        camera.set_editor_property("tags", [unreal.Name("ProbeCamera"), unreal.Name(name)])
     log("6 个固定探针机位完成")
 
 
