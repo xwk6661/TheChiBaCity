@@ -32,3 +32,6 @@ Plugins/SUDS/DerivedDataCache/
 Build_*.log
 Regression_Summary.json
 Probe_*.png
+
+# DataTable 由 CSV 生成（CSV 为唯一权威源，产物不入库）
+Content/Data/*.uasset

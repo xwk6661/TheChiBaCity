@@ -2,6 +2,7 @@
 
 #include "TCUIManagerSubsystem.h"
 #include "TCDialogueManagerSubsystem.h"
+#include "TCDialogueClientEvents.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAttributeSet.h"
@@ -12,11 +13,16 @@
 void UTCUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+
+	// 客户端：订阅 Server 下发的对话视图（观战与发起者共用同一条通路）
+	FTCDialogueClientEvents::OnDialogueViewReceived.AddUObject(this, &UTCUIManagerSubsystem::SetReplicatedDialogueView);
+
 	UE_LOG(LogTCUI, Log, TEXT("[UI] 模态栈初始化（0-Tick，无头安全）"));
 }
 
 void UTCUIManagerSubsystem::Deinitialize()
 {
+	FTCDialogueClientEvents::OnDialogueViewReceived.RemoveAll(this);
 	ModalStack.Reset();
 	Super::Deinitialize();
 }
@@ -76,7 +82,15 @@ bool UTCUIManagerSubsystem::IsModalOpen(ETCModalType Type) const
 
 FTCDialogueClientView UTCUIManagerSubsystem::GetDialogueView() const
 {
-	if (const UWorld* World = GetWorld())
+	const UWorld* World = GetWorld();
+
+	// 客户端只认 Server 下发的镜像；Server/Standalone 直读权威状态
+	if (World && World->GetNetMode() == NM_Client)
+	{
+		return ReplicatedDialogueView;
+	}
+
+	if (World)
 	{
 		if (const UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
 		{
@@ -85,6 +99,22 @@ FTCDialogueClientView UTCUIManagerSubsystem::GetDialogueView() const
 	}
 
 	return FTCDialogueClientView();
+}
+
+void UTCUIManagerSubsystem::SetReplicatedDialogueView(const FTCDialogueClientView& View)
+{
+	ReplicatedDialogueView = View;
+
+	if (View.bIsActive)
+	{
+		OpenModal(ETCModalType::Dialogue);
+	}
+	else
+	{
+		CloseModal(ETCModalType::Dialogue);
+	}
+
+	OnModalStackChanged.Broadcast(GetTopModal());
 }
 
 FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const

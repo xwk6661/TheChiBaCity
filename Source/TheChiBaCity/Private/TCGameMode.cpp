@@ -30,12 +30,20 @@ void ATCGameMode::BeginPlay()
 		return;
 	}
 
-	if (UTCSceneSetupSubsystem* SceneSetup = World->GetSubsystem<UTCSceneSetupSubsystem>())
-	{
-		SceneSetup->LogRegistrySummary();
-	}
-
 	UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 关卡开始（Standalone = 1 人服务端）"));
+
+	// 统计延后到所有 Actor BeginPlay 之后，避免 GameMode 先于场景实体 BeginPlay 导致 0 计数
+	FTimerHandle SummaryTimer;
+	World->GetTimerManager().SetTimer(SummaryTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+	{
+		if (UWorld* CachedWorld = WeakWorld.Get())
+		{
+			if (UTCSceneSetupSubsystem* SceneSetup = CachedWorld->GetSubsystem<UTCSceneSetupSubsystem>())
+			{
+				SceneSetup->LogRegistrySummary();
+			}
+		}
+	}, 0.5f, false);
 
 	// 无头回归入口：-TCRunRegression 由命令行触发，跑完按失败数返回退出码（Gate 1 证据）
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCRunRegression")))

@@ -1,0 +1,7 @@
+﻿Name,BackgroundTag,DisplayName,GrantedSkillTags,StartingItems
+Urchin,"(TagName=""Background.Urchin"")","街头孤儿","((TagName=""Skill.SleightOfHand""),(TagName=""Skill.Stealth""))","(Lockpick, Rope)"
+Sage,"(TagName=""Background.Sage"")","智者","((TagName=""Skill.Arcana""),(TagName=""Skill.History""))","(Ink, Journal)"
+Soldier,"(TagName=""Background.Soldier"")","士兵","((TagName=""Skill.Athletics""),(TagName=""Skill.Intimidation""))","(Dagger, Rations)"
+Noble,"(TagName=""Background.Noble"")","贵族","((TagName=""Skill.History""),(TagName=""Skill.Persuasion""))","(SignetRing, FineClothes)"
+Criminal,"(TagName=""Background.Criminal"")","罪犯","((TagName=""Skill.Deception""),(TagName=""Skill.Stealth""))","(Crowbar, DisguiseKit)"
+Acolyte,"(TagName=""Background.Acolyte"")","侍僧","((TagName=""Skill.Religion""),(TagName=""Skill.Insight""))","(HolySymbol, PrayerBook)"

@@ -195,6 +195,11 @@ bool ATCCharacterBase::IsCombatAlive() const
 	return !(AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead));
 }
 
+void ATCCharacterBase::SetEntityIdFromString(const FString& InId)
+{
+	EntityId = FTCEntityId::FromString(InId);
+}
+
 void ATCCharacterBase::HandleDeath()
 {
 	if (!HasAuthority())

@@ -1,6 +1,6 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 已交付 + M1 骨架落地（2026-12-02，设备B实测）`；M2 垂直切片内容制作中
+> **文档状态**：`M0 已交付 + M1 骨架落地 + M2 切片底座打通（2026-12-02，设备B实测）`；M2 剩余：联机冒烟与视觉探针
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
 > **更新日期**：2026-12-02
@@ -127,8 +127,16 @@ TheChiBaCity/
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
 ├── Plugins/SUDS/                  # 外部源固定 commit 8b36640
-├── Scripts/                       # build.bat / run_headless.bat / run_tests.bat / bake_level.bat（CRLF）
-└── Content/Dialogue/D_VS_GateGuard.sud   # M2 垂直切片剧本（被动旁白 + 白/红检定）
+├── Scripts/
+│   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF
+│   └── Levels/
+│       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId）
+│       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
+│       └── audit_level.py         # 关卡内容巡检（Actor 分类 + EntityId 缺失）
+└── Content/
+    ├── Maps/L_VS_DockyardGate.umap   # 垂直切片白盒关卡（33 Actor / 4 出生点 / 6 探针机位）
+    ├── Data/DT_Skills.csv, DT_Backgrounds.csv   # 唯一权威源（.uasset 由脚本生成，不入库）
+    └── Dialogue/D_VS_GateGuard.sud              # 被动旁白 + 白/红检定剧本
 ```
 
 ### 6.1 已通过的门禁证据
@@ -139,3 +147,6 @@ TheChiBaCity/
 | 无头启动 | `Scripts\run_headless.bat` | 退出码 0，`Game class is 'TCGameMode'`，IMC 运行时装配成功 |
 | 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，3/3 套件通过 |
 | 模块自检 | 日志 | 9 个子系统全部 `初始化完成`，`InitGlobalData 完成（GAS 就绪）` |
+| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功（清空 33 Actor 后重建），产出 `L_VS_DockyardGate.umap` |
+| 关卡验收 | `-TCRunRegression`（切片关卡） | `VS_LevelBakeAndGridCoverage` PASS：网格 225 格 / 实体 8 个 0 重复 / 出生点 4 / 探针机位 6 |
+| 数据资产 | `import_data_tables.py` | `DT_Skills` 18 行、`DT_Backgrounds` 6 行 |

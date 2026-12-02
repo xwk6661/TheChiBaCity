@@ -3,6 +3,7 @@
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
 #include "TCLog.h"
+#include "TCGameplayAbility_Attack.h"
 
 UTCAbilitySystemComponent::UTCAbilitySystemComponent()
 {
@@ -132,4 +133,24 @@ int32 UTCAbilitySystemComponent::GetSkillRank(FGameplayTag SkillTag) const
 bool UTCAbilitySystemComponent::IsProficient(FGameplayTag SkillTag) const
 {
 	return SkillProficiencies.Contains(SkillTag);
+}
+
+void UTCAbilitySystemComponent::GrantDefaultCombatAbilities()
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+
+	if (!FindAbilitySpecFromClass(UTCGameplayAbility_Attack::StaticClass()))
+	{
+		FGameplayAbilitySpec Spec(UTCGameplayAbility_Attack::StaticClass(), 1, INDEX_NONE, GetOwner());
+		GiveAbility(Spec);
+		UE_LOG(LogTCRPG, Log, TEXT("[ASC] %s 授予默认攻击能力"), *GetNameSafe(GetOwner()));
+	}
+}
+
+void UTCAbilitySystemComponent::SetPendingCombatTarget(const FTCEntityId& TargetId)
+{
+	PendingCombatTarget = TargetId;
 }

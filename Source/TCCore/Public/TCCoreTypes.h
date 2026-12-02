@@ -100,6 +100,12 @@ struct TCCORE_API FTCEntityId
 	{
 	}
 
+	/** 由稳定字符串生成确定性 Guid（同一 ID 重跑脚本/重开存档 Guid 不变） */
+	static FGuid MakeDeterministicGuid(const FString& IdString);
+
+	/** 从字符串构造（Guid 由 ID 确定性推导），Python 烘焙与存档共用的唯一入口 */
+	static FTCEntityId FromString(const FString& IdString);
+
 	bool IsValid() const { return !Id.IsNone(); }
 
 	bool operator==(const FTCEntityId& Other) const { return Id == Other.Id; }

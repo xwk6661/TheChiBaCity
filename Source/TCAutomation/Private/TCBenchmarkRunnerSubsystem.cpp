@@ -5,6 +5,7 @@
 #include "TCRuleMathSuite.h"
 #include "TCSaveRoundTripSuite.h"
 #include "TCGridSnapSuite.h"
+#include "TCLevelBakeSuite.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -41,7 +42,8 @@ int32 UTCBenchmarkRunnerSubsystem::RunAllSuites()
 	const TArray<UClass*> SuiteClasses = {
 		UTCRuleMathSuite::StaticClass(),
 		UTCGridSnapSuite::StaticClass(),
-		UTCSaveRoundTripSuite::StaticClass()
+		UTCSaveRoundTripSuite::StaticClass(),
+		UTCLevelBakeSuite::StaticClass()
 	};
 
 	int32 FailureCount = 0;

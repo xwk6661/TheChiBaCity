@@ -58,6 +58,8 @@ World Outliner (L_<AreaName>.umap)
    ```
    *(若误加 `-nullrhi`，会导致材质、灯光贴图和部分 StaticMesh 初始化失败！)*
 2. **先清后建、幂等可重跑**：脚本开头按 Tag/Folder 清理旧的程序化摆放 Actor（或加载基础模板图再增量替换），保证连跑 10 次生成完全一致的 `.umap`。
+   * **实现口径（实测）**：已存在的关卡用 `load_level` + 遍历 `get_all_level_actors` + `destroy_actor` 清空后重建；**严禁 `delete_asset` 当前打开的地图**（会触发 `LevelInstanceSubsystem::OnAssetsPreDelete` 空指针崩溃）。
+   * 工程类在 Python 中用 `unreal.load_class(None, "/Script/TCInteraction.TCInteractableActor")` 获取，不要依赖 `unreal.ATCInteractableActor` 模块属性（不可靠）。
 3. **地面与碰撞设置**：所有地面构件强制设 `BlockAll`；对不可行走的装饰柱/低矮杂物明确标记碰撞通道，防止角色脚底踩空或视线射线漏穿。
 4. **统一 Z 贴合公式（禁止手填估算 Z 值）**：
    * 烘焙脚本统一从预置点上方往下做 `LineTraceSingle` 打中地面 `ImpactPoint.Z`：

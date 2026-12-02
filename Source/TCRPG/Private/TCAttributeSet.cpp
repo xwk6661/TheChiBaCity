@@ -138,6 +138,19 @@ void UTCAttributeSet::ClampHealthValues()
 	SetTempHealth(FMath::Max(GetTempHealth(), 0.f));
 }
 
+void UTCAttributeSet::ApplyDirectDamage(float Damage, const FGameplayEffectContextHandle& Context)
+{
+	if (Damage <= 0.f)
+	{
+		return;
+	}
+
+	const float NewHealth = FMath::Clamp(GetHealth() - Damage, 0.f, GetMaxHealth());
+	SetHealth(NewHealth);
+
+	OnDamaged.Broadcast(Damage, Context);
+}
+
 void UTCAttributeSet::ResetTurnResources(bool bIsSurprised)
 {
 	SetMovementBudgetUnits(GetMaxMovementUnits());

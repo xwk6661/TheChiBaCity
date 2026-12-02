@@ -23,6 +23,8 @@ public:
 
 	virtual void BeginPlay() override;
 
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	virtual void SetupInputComponent() override;
 
 	virtual void OnPossess(APawn* InPawn) override;
@@ -54,7 +56,13 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetCrouch(bool bCrouch);
 
+	/** Server -> Client：下发对话视图（发起者 + 观战队友） */
+	UFUNCTION(Client, Reliable)
+	void Client_UpdateDialogueView(const FTCDialogueClientView& View);
+
 protected:
+	void HandleDialogueViewUpdated(const FTCDialogueClientView& View);
+
 	void EnsureInputAssets();
 
 	bool ResolveControlledCharacter(ATCCharacterBase*& OutCharacter) const;

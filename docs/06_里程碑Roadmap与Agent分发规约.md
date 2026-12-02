@@ -44,7 +44,7 @@
   - [x] **吸格与联机基线测试 PASS（单机部分）**：3 人同点互斥吸格、跨层 `ΔZ>120cm` 不误吸、不可通行目标拒绝寻路全部 PASS。
   - [ ] ListenServer + 1 Client PIE 联机冒烟（需先有 `.umap` 与 Pawn 摆放，M2 一并验证）。
 
-### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）
+### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 关卡/数据/战斗链路已通，待联机冒烟与探针截图
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
   * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、连接楼梯（`GridLink`）、半身箱子掩体（`95~110cm`）、砖墙全掩体（`>=220cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门与铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart` 与 6 个固定 `Probe_*` 摄像机。
 * **玩法切片内容**：
@@ -52,7 +52,11 @@
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
-  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）。
+  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（33 Actor / 200 战斗格 / 4 出生点 / 6 探针机位）。
+  - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
+  - [x] **战斗链路**：原生 Infinite 状态 GE（Prone/Poisoned/半掩体/四分之三掩体）+ ServerOnly 攻击能力接入 `SubmitProposal`。
+  - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
+  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）——需 `.sud` 资产导入与 GE/GA 资产挂接。
   - [ ] **2 人 Co-op 联机冒烟测试 PASS**：P1/P2 各控 1 名角色，共同推进探索、观战与辅助对话检定、分控回合战斗行动及属性/血量/状态 TAG 同步无错乱。
   - [ ] **无头回归 PASS**：覆盖 `VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_NavMeshToGridAntiWallSnap`、`VS_CombatHeightLOSAndOA`、`VS_CorpseLootAndDeltaSave`。
   - [ ] **6 张视觉探针图逐张核验通过**：`Probe_01_NavMeshFollow.png` ~ `Probe_06_CorpseLootAndExploreResume.png`。

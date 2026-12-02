@@ -63,7 +63,19 @@ public:
 
 	bool IsProficient(FGameplayTag SkillTag) const;
 
+	// ---- 回合制能力调度 ----
+	/** 授予默认战斗能力（攻击）；M3 起由 DataTable 职业表驱动 */
+	void GrantDefaultCombatAbilities();
+
+	void SetPendingCombatTarget(const FTCEntityId& TargetId);
+
+	FTCEntityId GetPendingCombatTarget() const { return PendingCombatTarget; }
+
+	void ClearPendingCombatTarget() { PendingCombatTarget = FTCEntityId(); }
+
 private:
+	FTCEntityId PendingCombatTarget;
+
 	UPROPERTY()
 	TArray<FTCRegisteredTurnEffect> TurnEffects;
 };

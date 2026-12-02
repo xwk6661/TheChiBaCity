@@ -55,6 +55,16 @@ void ATCInteractableActor::BeginPlay()
 	}
 }
 
+void ATCInteractableActor::SetEntityIdFromString(const FString& InId)
+{
+	EntityId = FTCEntityId::FromString(InId);
+}
+
+void ATCInteractableActor::SetLockSkillByName(const FString& SkillTagName)
+{
+	LockSkillTag = FGameplayTag::RequestGameplayTag(FName(*SkillTagName), false);
+}
+
 TArray<FTCAffordanceOption> ATCInteractableActor::GetAffordanceOptions(const FTCEntityId& InteractorId) const
 {
 	TArray<FTCAffordanceOption> Options;

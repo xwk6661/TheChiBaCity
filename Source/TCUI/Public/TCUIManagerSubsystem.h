@@ -70,10 +70,16 @@ public:
 
 	FTCDialogueClientView GetDialogueView() const;
 
+	/** 客户端收到 Server 下发的对话视图（观战/发起者共用） */
+	void SetReplicatedDialogueView(const FTCDialogueClientView& View);
+
 	FTCCombatHUDView BuildCombatHUDView() const;
 
 	FTCOnModalStackChanged OnModalStackChanged;
 
 private:
 	TArray<ETCModalType> ModalStack;
+
+	/** 客户端本地镜像（Server 端不缓存，直接读 Manager 权威状态） */
+	FTCDialogueClientView ReplicatedDialogueView;
 };

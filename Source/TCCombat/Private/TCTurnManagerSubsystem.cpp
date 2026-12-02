@@ -7,6 +7,7 @@
 #include "TCAttributeSet.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCRuleResolver.h"
+#include "TCGameplayAbility_Attack.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCSaveSubsystem.h"
@@ -590,6 +591,52 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	return true;
 }
 
+bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry)
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!Registry)
+	{
+		return false;
+	}
+
+	UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(Entry.EntityId);
+	UTCAttributeSet* Attributes = Registry->FindAttributeSet(Entry.EntityId);
+	if (!ASC || !Attributes)
+	{
+		return false;
+	}
+
+	if (Attributes->GetActionPoints() < 1.f)
+	{
+		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 攻击被拒：%s 行动已耗尽"), *Entry.EntityId.ToString());
+		return false;
+	}
+
+	if (!Proposal.TargetEntityId.IsValid())
+	{
+		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 攻击被拒：未指定目标"));
+		return false;
+	}
+
+	// 服务端权威：把目标塞进 ASC，由 ServerOnly 能力自行做触及校验与伤害结算
+	ASC->SetPendingCombatTarget(Proposal.TargetEntityId);
+	const bool bActivated = ASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
+	ASC->ClearPendingCombatTarget();
+
+	if (!bActivated)
+	{
+		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 攻击能力激活失败：%s -> %s"),
+			*Entry.EntityId.ToString(), *Proposal.TargetEntityId.ToString());
+		return false;
+	}
+
+	Attributes->SetActionPoints(0.f);
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 攻击 %s（行动已消耗）"),
+		*Entry.EntityId.ToString(), *Proposal.TargetEntityId.ToString());
+	return true;
+}
+
 bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Proposal, int32 CallerPlayerIndex)
 {
 	UWorld* World = GetWorld();
@@ -623,6 +670,11 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	if (Proposal.AbilityId == FName(TEXT("Move")))
 	{
 		return TryHandleMoveProposal(Proposal, Entry);
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("Attack")))
+	{
+		return TryHandleAttackProposal(Proposal, Entry);
 	}
 
 	// 技能/攻击：M2 接入 GAS TryActivateAbility（此处仅校验行动预算）

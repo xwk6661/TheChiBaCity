@@ -88,6 +88,8 @@ private:
 
 	bool TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
 
+	bool TryHandleAttackProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
+
 	UPROPERTY()
 	TArray<FTCInitiativeEntry> InitiativeOrder;
 

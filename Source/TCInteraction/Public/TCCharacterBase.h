@@ -53,6 +53,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "TC|Character")
 	void HandleDeath();
 
+	/** 编辑器/烘焙脚本入口：由稳定字符串写入 EntityId 与确定性 Guid */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "TC|Identity")
+	void SetEntityIdFromString(const FString& InId);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TC|Identity")
 	FTCEntityId EntityId;
 

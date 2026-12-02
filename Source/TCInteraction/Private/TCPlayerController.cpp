@@ -9,6 +9,7 @@
 #include "TCDialogueManagerSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCServiceRegistry.h"
+#include "TCDialogueClientEvents.h"
 #include "TCGridTypes.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
@@ -57,6 +58,41 @@ void ATCPlayerController::BeginPlay()
 		SetInputMode(InputMode);
 		bShowMouseCursor = true;
 	}
+
+	// Server：订阅对话视图广播，逐帧转发给本客户端（含观战队友）
+	if (HasAuthority())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			if (UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
+			{
+				DialogueManager->OnViewUpdated.AddUObject(this, &ATCPlayerController::HandleDialogueViewUpdated);
+			}
+		}
+	}
+}
+
+void ATCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
+		{
+			DialogueManager->OnViewUpdated.RemoveAll(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void ATCPlayerController::HandleDialogueViewUpdated(const FTCDialogueClientView& View)
+{
+	Client_UpdateDialogueView(View);
+}
+
+void ATCPlayerController::Client_UpdateDialogueView_Implementation(const FTCDialogueClientView& View)
+{
+	FTCDialogueClientEvents::OnDialogueViewReceived.Broadcast(View);
 }
 
 void ATCPlayerController::EnsureInputAssets()

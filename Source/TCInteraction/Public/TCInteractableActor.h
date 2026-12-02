@@ -28,6 +28,14 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "TC|Interact")
 	void OnAffordanceExecuted(FName VerbId, bool bSuccess);
 
+	/** 编辑器/烘焙脚本入口：写入 EntityId 与确定性 Guid */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "TC|Identity")
+	void SetEntityIdFromString(const FString& InId);
+
+	/** 编辑器/烘焙脚本入口：按名字设置撬锁技能 Tag（如 Skill.SleightOfHand） */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "TC|Interact")
+	void SetLockSkillByName(const FString& SkillTagName);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Identity")
 	FTCEntityId EntityId;
 
