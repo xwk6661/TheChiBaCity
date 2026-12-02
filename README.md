@@ -155,6 +155,10 @@ TheChiBaCity/
 > **截图通道说明**：引擎自带的视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿帧。
 > 探针已改为 **SceneCapture2D → RenderTarget → PNG**（`-TCSceneCapture`），并输出每张图平均亮度用于自动校验（正常 100~170，全黑约 1）。
 > 若 SceneCapture 仍异常，再退回编辑器视口通道 `Scripts/Levels/capture_probes.py`。
+>
+> **光照基线（白盒）**：方向光 `pitch=-50 / yaw=35`、强度 **10 lux**（UE 默认，配合自动曝光）；
+> 无界后处理体积 `AutoExposureBias=-1.3`；地面用 `WorldGridMaterial` 灰色网格便于判读。
+> 探针若加 `-TCWorldExposure` 则走世界自动曝光（等价于玩家所见），否则用固定手动曝光出图。
 
 ### 6.1 已通过的门禁证据
 

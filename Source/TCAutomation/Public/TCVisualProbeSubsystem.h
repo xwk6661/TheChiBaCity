@@ -19,7 +19,7 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
 	/** 收集探针机位并开始逐机位截图 */
-	void StartProbes(bool bInUseSceneCapture = false);
+	void StartProbes(bool bInUseSceneCapture = false, bool bInUseWorldExposure = false);
 
 	bool IsProbing() const { return bRunning; }
 
@@ -44,6 +44,8 @@ private:
 	bool bRunning = false;
 
 	bool bUseSceneCapture = false;
+
+	bool bUseWorldExposure = false;
 
 	FString OutputDir;
 

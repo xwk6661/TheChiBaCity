@@ -24,6 +24,7 @@ MESH_CUBE = "/Engine/BasicShapes/Cube.Cube"
 MESH_CYLINDER = "/Engine/BasicShapes/Cylinder.Cylinder"
 MESH_CONE = "/Engine/BasicShapes/Cone.Cone"
 MAT_BASIC = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
+MAT_GRID = "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial"
 
 actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 level_subsystem = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
@@ -33,6 +34,7 @@ _cube = unreal.EditorAssetLibrary.load_asset(MESH_CUBE)
 _cylinder = unreal.EditorAssetLibrary.load_asset(MESH_CYLINDER)
 _cone = unreal.EditorAssetLibrary.load_asset(MESH_CONE)
 _mat = unreal.EditorAssetLibrary.load_asset(MAT_BASIC)
+_grid_mat = unreal.EditorAssetLibrary.load_asset(MAT_GRID)
 
 
 def load_class(path):
@@ -122,15 +124,15 @@ def ground(location, half_height=0.0):
 
 def build_terrain():
     # 主地面 24m x 18m，顶面 Z=0
-    spawn_box("Floor_Main", unreal.Vector(0, 0, -50), (2400, 1800, 100), "00_Terrain_And_Floors")
+    spawn_box("Floor_Main", unreal.Vector(0, 0, -50), (2400, 1800, 100), "00_Terrain_And_Floors", material=_grid_mat)
     # 高台 6m x 4m，顶面 Z=200（标准高台，触发 +2 远程高地）
-    spawn_box("Platform_HighGround", unreal.Vector(1050, 0, 150), (900, 600, 100), "01_Elevation_And_Links")
+    spawn_box("Platform_HighGround", unreal.Vector(1050, 0, 150), (900, 600, 100), "01_Elevation_And_Links", material=_grid_mat)
     # 4 级台阶（每级 45cm，NavMesh 可攀爬），从 X=600 到 X=840
     step_x = [600, 660, 720, 780]
     for index, x in enumerate(step_x):
         top_z = 45 * (index + 1)
         spawn_box("Stair_Step_%02d" % index, unreal.Vector(x, 0, top_z / 2.0), (60, 300, top_z),
-                  "01_Elevation_And_Links")
+                  "01_Elevation_And_Links", material=_grid_mat)
     log("地形与高台完成")
 
 
@@ -138,13 +140,13 @@ def build_cover():
     # 半身掩体（顶面 100cm，落在 95~110 区间 -> Half Cover +2 AC）
     for index, y in enumerate([-450, 450]):
         spawn_box("Cover_Half_%02d" % index, unreal.Vector(-300, y, 50), (120, 120, 100),
-                  "02_Cover_And_Destructibles")
+                  "02_Cover_And_Destructibles", material=_grid_mat)
     # 四分之三掩体（顶面 155cm）
     spawn_box("Cover_ThreeQuarter_00", unreal.Vector(150, -600, 77.5), (120, 120, 155),
-              "02_Cover_And_Destructibles")
+              "02_Cover_And_Destructibles", material=_grid_mat)
     # 全掩体砖墙（>=220cm）
     spawn_box("Cover_Full_Wall_00", unreal.Vector(-750, 0, 120), (40, 600, 240),
-              "02_Cover_And_Destructibles")
+              "02_Cover_And_Destructibles", material=_grid_mat)
     log("掩体分级完成")
 
 
@@ -234,16 +236,29 @@ def build_volumes_and_lighting():
         sky_component.set_editor_property("real_time_capture", True)
         sky_component.set_intensity(1.0)
         light_component = light.get_component_by_class(unreal.DirectionalLightComponent)
-        light_component.set_intensity(50000.0)
+        light_component.set_intensity(10.0)
     except Exception as exc:  # noqa: BLE001
         log("灯光参数设置告警：%s" % exc)
 
-    log("体积与灯光完成（含 SkyAtmosphere 实时天光）")
+    # 无界后处理：把自动曝光压一档，避免白盒全白、保留明暗层次
+    post = actor_subsystem.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 300), unreal.Rotator(0, 0, 0))
+    post.set_actor_label("PostProcess_Exposure")
+    post.set_folder_path("03_Volumes_And_Lighting")
+    post.set_editor_property("unbound", True)
+    try:
+        settings = post.get_editor_property("settings")
+        settings.set_editor_property("override_auto_exposure_bias", True)
+        settings.set_editor_property("auto_exposure_bias", -1.3)
+        post.set_editor_property("settings", settings)
+    except Exception as exc:  # noqa: BLE001
+        log("后处理曝光设置告警：%s" % exc)
+
+    log("体积与灯光完成（含 SkyAtmosphere 实时天光 + 曝光校正）")
 
 
 def build_entities():
     # 4 个 Co-op 出生点，两两中心距 >= 165cm
-    offsets = [(-1200, -600), (-1200, 600), (-1050, -600), (-1050, 600)]
+    offsets = [(-1080, -520), (-1080, 520), (-900, -520), (-900, 520)]
     for index, (x, y) in enumerate(offsets):
         start = actor_subsystem.spawn_actor_from_class(unreal.PlayerStart, ground(unreal.Vector(x, y, 0), 96.0),
                                                        unreal.Rotator(0, 0, 0))
@@ -252,7 +267,7 @@ def build_entities():
         start.set_editor_property("tags", [unreal.Name("CoopStart_%d" % index)])
 
     # 2 名小队成员（调查员 + 牧师），2 名守卫（地面 + 高台弩手）
-    party_specs = [("Party_Investigator", (-1200, -300), 0), ("Party_Cleric", (-1200, 300), 1)]
+    party_specs = [("Party_Investigator", (-1080, -260), 0), ("Party_Cleric", (-1080, 260), 1)]
     for entity_id, (x, y), player_index in party_specs:
         character = spawn_entity(CLS_PARTY, entity_id, ground(unreal.Vector(x, y, 0), 96.0),
                                  "04_Gameplay_Entities", entity_id)

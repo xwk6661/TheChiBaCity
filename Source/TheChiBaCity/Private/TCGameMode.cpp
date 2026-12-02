@@ -56,7 +56,9 @@ void ATCGameMode::BeginPlay()
 			{
 				if (UTCVisualProbeSubsystem* Probes = GameInstance->GetSubsystem<UTCVisualProbeSubsystem>())
 				{
-					Probes->StartProbes(FParse::Param(FCommandLine::Get(), TEXT("TCSceneCapture")));
+					Probes->StartProbes(
+						FParse::Param(FCommandLine::Get(), TEXT("TCSceneCapture")),
+						FParse::Param(FCommandLine::Get(), TEXT("TCWorldExposure")));
 				}
 			}
 		}, 1.0f, false);

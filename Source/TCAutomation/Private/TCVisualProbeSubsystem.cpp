@@ -31,9 +31,10 @@ void UTCVisualProbeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 }
 
-void UTCVisualProbeSubsystem::StartProbes(bool bInUseSceneCapture)
+void UTCVisualProbeSubsystem::StartProbes(bool bInUseSceneCapture, bool bInUseWorldExposure)
 {
 	bUseSceneCapture = bInUseSceneCapture;
+	bUseWorldExposure = bInUseWorldExposure;
 	if (bRunning)
 	{
 		return;
@@ -214,17 +215,26 @@ void UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture()
 		Capture->bCaptureOnMovement = true;
 		Capture->FOVAngle = 90.f;
 
-		// SceneCapture 不做眼睛适应：固定手动曝光，避免 10 万 lux 日光把画面烤成纯白
-		Capture->PostProcessSettings.bOverride_AutoExposureMethod = true;
-		Capture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
-		Capture->PostProcessSettings.bOverride_AutoExposureBias = true;
-		Capture->PostProcessSettings.AutoExposureBias = -1.0f;
-		Capture->PostProcessBlendWeight = 1.f;
+		if (bUseWorldExposure)
+		{
+			// 走世界后处理：验证游戏里真实的自动曝光效果（需要等待眼睛适应）
+			Capture->PostProcessBlendWeight = 0.f;
+		}
+		else
+		{
+			// 固定手动曝光：避免极端亮度下画面全白/全黑，便于看图
+			Capture->PostProcessSettings.bOverride_AutoExposureMethod = true;
+			Capture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+			Capture->PostProcessSettings.bOverride_AutoExposureBias = true;
+			Capture->PostProcessSettings.AutoExposureBias = 11.3f;
+			Capture->PostProcessBlendWeight = 1.f;
+		}
 
 		CaptureActor->SetActorLocationAndRotation(Camera->GetActorLocation(), Camera->GetActorRotation());
 	}
 
-	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::ReadCurrentSceneCapture, 0.35f, false);
+	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::ReadCurrentSceneCapture,
+		bUseWorldExposure ? 1.5f : 0.35f, false);
 }
 
 void UTCVisualProbeSubsystem::ReadCurrentSceneCapture()
@@ -252,15 +262,9 @@ void UTCVisualProbeSubsystem::ReadCurrentSceneCapture()
 			const int32 SampleCount = FMath::Max(1, Pixels.Num() / 97);
 			const float MeanLuma = static_cast<float>(LumaSum) / (3.f * SampleCount);
 
-			TArray<FColor> Flipped;
-			Flipped.SetNumUninitialized(Pixels.Num());
-			for (int32 Row = 0; Row < 720; ++Row)
-			{
-				FMemory::Memcpy(&Flipped[Row * 1280], &Pixels[(719 - Row) * 1280], sizeof(FColor) * 1280);
-			}
-
+			// ReadPixels 已是自上而下，不能再翻行（翻行会导致画面上下颠倒）
 			TArray64<uint8> Compressed;
-			FImageUtils::PNGCompressImageArray(1280, 720, TArrayView64<const FColor>(Flipped.GetData(), Flipped.Num()), Compressed);
+			FImageUtils::PNGCompressImageArray(1280, 720, TArrayView64<const FColor>(Pixels.GetData(), Pixels.Num()), Compressed);
 
 			const FString ShotPath = FPaths::Combine(OutputDir, PendingShotName + TEXT(".png"));
 			FFileHelper::SaveArrayToFile(Compressed, *ShotPath);

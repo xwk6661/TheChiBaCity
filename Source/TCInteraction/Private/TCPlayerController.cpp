@@ -24,6 +24,7 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "HAL/IConsoleManager.h"
 
 ATCPlayerController::ATCPlayerController()
 {
@@ -104,6 +105,15 @@ void ATCPlayerController::LogCameraDiagnostics()
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
 
 	APawn* ControlledPawn = GetPawn();
+	if (const IConsoleVariable* AutoExposure = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure")))
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] r.DefaultFeature.AutoExposure=%s"), *AutoExposure->GetString());
+	}
+	if (const IConsoleVariable* ExposureMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure.Method")))
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] AutoExposure.Method=%s"), *ExposureMethod->GetString());
+	}
+
 	UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] Pawn=%s PawnLoc=%s View=%s Rot=%s"),
 		ControlledPawn ? *ControlledPawn->GetName() : TEXT("NULL"),
 		ControlledPawn ? *ControlledPawn->GetActorLocation().ToString() : TEXT("N/A"),
