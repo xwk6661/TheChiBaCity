@@ -1,0 +1,124 @@
+// Copyright TheChiBaCity. All Rights Reserved.
+
+#include "TCRuleResolver.h"
+#include "TCAbilitySystemComponent.h"
+#include "TCAttributeSet.h"
+#include "TCDnDRuleLibrary.h"
+#include "TCGameplayTags.h"
+
+namespace
+{
+	float ReadAttributeValue(const UTCAbilitySystemComponent* ASC, const FGameplayAttribute& Attribute)
+	{
+		return ASC ? ASC->GetNumericAttribute(Attribute) : 0.f;
+	}
+}
+
+int32 UTCRuleResolver::GetAbilityModifierFromASC(const UTCAbilitySystemComponent* ASC, FGameplayTag AbilityTag)
+{
+	if (!ASC || !AbilityTag.IsValid())
+	{
+		return 0;
+	}
+
+	using namespace TCTags;
+	float Score = 10.f;
+	if (AbilityTag.MatchesTag(Ability::Strength))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetStrengthAttribute());
+	}
+	else if (AbilityTag.MatchesTag(Ability::Dexterity))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetDexterityAttribute());
+	}
+	else if (AbilityTag.MatchesTag(Ability::Constitution))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetConstitutionAttribute());
+	}
+	else if (AbilityTag.MatchesTag(Ability::Intelligence))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetIntelligenceAttribute());
+	}
+	else if (AbilityTag.MatchesTag(Ability::Wisdom))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetWisdomAttribute());
+	}
+	else if (AbilityTag.MatchesTag(Ability::Charisma))
+	{
+		Score = ReadAttributeValue(ASC, UTCAttributeSet::GetCharismaAttribute());
+	}
+
+	return UTCDnDRuleLibrary::GetAbilityModifier(FMath::RoundToInt(Score));
+}
+
+int32 UTCRuleResolver::GetSkillModifierFromASC(const UTCAbilitySystemComponent* ASC, FGameplayTag SkillTag, TArray<FTCModifierBreakdown>* OutBreakdown)
+{
+	if (!ASC || !SkillTag.IsValid())
+	{
+		return 0;
+	}
+
+	const FGameplayTag AbilityTag = UTCDnDRuleLibrary::GetAbilityTagForSkill(SkillTag);
+	const int32 AbilityMod = GetAbilityModifierFromASC(ASC, AbilityTag);
+	const int32 ProfBonus = FMath::RoundToInt(ReadAttributeValue(ASC, UTCAttributeSet::GetProficiencyBonusAttribute()));
+	const bool bProficient = ASC->IsProficient(SkillTag);
+	const int32 SkillRank = ASC->GetSkillRank(SkillTag);
+
+	int32 Total = AbilityMod + SkillRank;
+	if (bProficient)
+	{
+		Total += ProfBonus;
+	}
+
+	if (OutBreakdown)
+	{
+		OutBreakdown->Add(FTCModifierBreakdown(NSLOCTEXT("TC", "AttrMod", "属性调整值"), AbilityMod));
+		if (bProficient)
+		{
+			OutBreakdown->Add(FTCModifierBreakdown(NSLOCTEXT("TC", "ProfBonus", "熟练加值"), ProfBonus));
+		}
+		if (SkillRank != 0)
+		{
+			OutBreakdown->Add(FTCModifierBreakdown(NSLOCTEXT("TC", "SkillRank", "技能等级"), SkillRank));
+		}
+	}
+
+	return Total;
+}
+
+void UTCRuleResolver::ComputeCheckModifiers(
+	const UTCAbilitySystemComponent* ASC,
+	FGameplayTag SkillTag,
+	TArray<FTCModifierBreakdown>& OutBreakdown,
+	int32& OutTotalBonus,
+	ETCAdvantageMode& OutAdvMode)
+{
+	OutBreakdown.Reset();
+	OutTotalBonus = 0;
+
+	if (!ASC)
+	{
+		OutAdvMode = ETCAdvantageMode::Normal;
+		return;
+	}
+
+	OutTotalBonus = GetSkillModifierFromASC(ASC, SkillTag, &OutBreakdown);
+
+	// 活跃状态 GE 带来的加值/优势（由 GameplayTag 数量粗略反映，具体数值仍以 GE Modifier 为准）
+	bool bAnyAdvantage = false;
+	bool bAnyDisadvantage = false;
+	for (const FTCModifierBreakdown& Entry : OutBreakdown)
+	{
+		bAnyAdvantage |= Entry.bGrantsAdvantage;
+		bAnyDisadvantage |= Entry.bGrantsDisadvantage;
+	}
+
+	if (ASC->HasMatchingGameplayTag(TCTags::State::Prone) || ASC->HasMatchingGameplayTag(TCTags::State::Blinded))
+	{
+		bAnyDisadvantage = true;
+		OutBreakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "ConditionDisadvantage", "状态劣势（倒地/目盲）"), 0));
+		OutBreakdown.Last().bGrantsDisadvantage = true;
+	}
+
+	OutAdvMode = UTCDnDRuleLibrary::CombineAdvantage(bAnyAdvantage, bAnyDisadvantage);
+}

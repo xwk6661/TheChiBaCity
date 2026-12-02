@@ -1,0 +1,118 @@
+# 06 里程碑 Roadmap 与 Agent 分发规约
+
+> **状态**：`规划态（研发排期与验收基准）` | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
+
+---
+
+## 1. 里程碑总览（先垂直切片，再横向铺系统）
+
+```text
+[M0: 环境 / SUDS组装 / GAS就绪] ──▶ [M1: 契约冻结 / 联机与双态底座] ──▶ [M2: 垂直切片: 码头警岗全闭环]
+                                                                                  │
+   ┌──────────────────────────────────────────────────────────────────────────────┘
+   ▼
+[M3: 横向 I - 5e全职业/法术/状态] ──▶ [M4: 横向 II - 跑团自由度/任务/门禁经济] ──▶ [M5: 横向 III - 多层网格/AI/封板]
+```
+
+---
+
+## 2. 分阶段里程碑与可验证验收标准
+
+### M0：环境就绪、SUDS 组装与 GAS 底座初始化（对齐 Gate 0）— ✅ 2026-12-02 设备B 已交付
+> 双端差异与隔离规则见 [README.md §五](../README.md#五双设备环境与隔离规约2026-12-02)。下列任务中，环境配置由各端按设备私有值执行，插件以外部固定版本为锚点；共享仓库尚未建立，首次 `git init` 延后至基础工程搭建完成后。
+
+* **核心任务**：
+  1. 两端各自配置本地 `UE_ENGINE_ROOT`（A: `D:\UnrealEngine\UE_5.6`；B: `F:\UnrealEngine\UE_5.6`），调优 `BuildConfiguration.xml`（`bAllowUBAExecutor=false`、`MemoryPerActionBytes=0`、`MaxParallelActions=6`）；B端另确认 `UE_SDKS_ROOT=E:\UE_AutoSDK` 可被 UBT 识别。
+  2. 两端按登记的 URL + Commit/Tag 从外部源（GitHub 等）获取同一版本 SUDS，各自组装至 `Plugins/SUDS/`（B端无 `E:\llmUsage`，禁止引用A端路径）；`.uproject` 启用 `GameplayAbilities`、`EnhancedInput`、`SUDS`。
+  3. 搭建 `Scripts/*.bat`（CRLF + `chcp 65001`，只读 `UE_ENGINE_ROOT` 并支持 A→B 探测）与 `TCCore` 空壳 + `UTCAssetManager`（`InitGlobalData()`）。
+* **可验证验收标准（设备B 实测证据）**：
+  - [x] `Scripts/build.bat` 全量编译退出码 `0`（`Result: Succeeded`，114 actions / 61s；增量 4~16s）。
+  - [x] `-game -nullrhi -unattended -nosplash` 启动空白图退出码 `0`，日志 `Game class is 'TCGameMode'`、9 个子系统初始化完成。
+  - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（3/3 套件）。
+  - [x] 原生 `-ExecCmds="Automation RunTests SUDSTest; Quit"` 全部 PASS（46/46，0 失败）。
+
+### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架已落地，待补资产与联机冒烟
+* **并行任务分配**：
+  * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、6 大服务接口及 `FTCGameplayTags`。
+  * **Agent-RPG**：`UTCAttributeSet`（复制+钳位）、`UTCAbilitySystemComponent`（`Mixed`/`Minimal` 分级）、`UTCDnDRuleLibrary`（确定性 `CityHash64` 掷骰与优势抵消）。
+  * **Agent-Grid**：`ATCGridVolume`、`UTCGridSubsystem`（`150cm` 稀疏多层 + **`AllocateCombatSnapCells` 防穿墙吸格**）与高度 A*。
+  * **Agent-World**：`UTCWorldLedgerSubsystem`、`UTCSaveSubsystem`（Delta Save + `.tmp/.bak` + Checksum + `TryGet*`）、`UTCSceneSetupSubsystem`（Find-Or-Spawn + 唯一 ID 断言）。
+  * **Agent-Dialogue / Combat / Interaction / UI**：SUDS 服务端桥接、`UTCTurnManagerSubsystem`（Server 权威 `NavMesh↔Grid` 状态机+回合 GE 计数器）、`NavMesh` 跟随槽位、单一模态栈。
+* **可验证验收标准**：
+  - [x] `m1_baseline` 无头回归 `Regression_Summary.json` `Status == "PASS"`，0 `Handled ensure`（`VS_RuleMath` / `VS_NavMeshToGridAntiWallSnap` / `VS_CorpseLootAndDeltaSave`）。
+  - [x] **存档正/反测试 PASS**：往返一致、`SaveSeed` 字符串存取无精度丢失、篡改 Checksum 被拒绝；`.tmp/.bak` 原子写已实现（截断文件回退 `.bak` 用例待补）。
+  - [x] **吸格与联机基线测试 PASS（单机部分）**：3 人同点互斥吸格、跨层 `ΔZ>120cm` 不误吸、不可通行目标拒绝寻路全部 PASS。
+  - [ ] ListenServer + 1 Client PIE 联机冒烟（需先有 `.umap` 与 Pawn 摆放，M2 一并验证）。
+
+### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）
+* **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
+  * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、连接楼梯（`GridLink`）、半身箱子掩体（`95~110cm`）、砖墙全掩体（`>=220cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门与铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart` 与 6 个固定 `Probe_*` 摄像机。
+* **玩法切片内容**：
+  * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友，共用官方 `SK_Mannequin` 基座） vs 2 名守卫（地面守卫 + 高台弩手）。
+  * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
+  * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
+* **可验证验收标准**：
+  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）。
+  - [ ] **2 人 Co-op 联机冒烟测试 PASS**：P1/P2 各控 1 名角色，共同推进探索、观战与辅助对话检定、分控回合战斗行动及属性/血量/状态 TAG 同步无错乱。
+  - [ ] **无头回归 PASS**：覆盖 `VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_NavMeshToGridAntiWallSnap`、`VS_CombatHeightLOSAndOA`、`VS_CorpseLootAndDeltaSave`。
+  - [ ] **6 张视觉探针图逐张核验通过**：`Probe_01_NavMeshFollow.png` ~ `Probe_06_CorpseLootAndExploreResume.png`。
+
+### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）
+* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术（含非战斗法术 `Misty Step`/`Charm Person`）与短/长休；完成角色卡/背包/法术书 UI（`UInvalidationBox` 0-Tick）。
+* **验收标准**：
+  - [ ] 5e 规则矩阵正/反 Suite 全 PASS（18 技能、优势劣势抵消、`while` 连升多级、10+ 状态行动拦截、专注打断、短/长休存档一致）；
+  - [ ] `CompileAllBlueprints` 0 错误 + 角色卡/背包视觉探针验收通过。
+
+### M4：横向扩展 II — 跑团高自由度生态、任务网与门禁经济（对齐 Gate 3）
+* **任务**：多 NPC/队友插话优先级网、角色 `Background.*` + `Persona.*` 声誉对话与修正、完整物体多动词矩阵（验尸/撬锁/偷窃/物理破门/环境机关）、`UTCQuestSubsystem` 多路径分支任务汇流与日志 UI、商店买卖议价与偷窃警戒联动、Co-op 远距离独立探索+分批入战与增援插序。
+* **验收标准**：
+  - [ ] 跑团多解回归 PASS（同一核心障碍至少验证社交、潜行撬锁/偷窃、法术绕过、破门强攻 3+ 路径收敛任务）；
+  - [ ] 反向拦截测试 PASS（主线门拒撬锁、`Client` 越权操控非己方角色 RPC 被 Server 拒绝、商店超重/余额不足拒绝成交）；
+  - [ ] 任务/商店/多人分队入战测试与截图验收。
+
+### M5：横向扩展 III — 多层网格深化、AI 战术、管线巡检与封板交付（对齐 Gate 3.5 & Gate 4）
+* **任务**：天桥/阳台双层重叠寻路、跳落坠落伤（`1d6/10ft`）、全形状 AoE 栅格、Utility Tactical AI（追高地/找掩体/避借机/集火治疗）、`TheChiBaCityEditor` 一键巡检（`EntityId` 唯一性 + `Grid ↔ NavMesh` 覆盖检查 + `.sud` Linter + `CompileAllBlueprints`）、Unreal Insights 抓帧与打包测试。
+* **验收标准（Gate 4）**：
+  - [ ] 全量无头回归（正/反向全集）100% PASS；全量视觉探针核验通过；独立 `-game` 与联机打包冒烟零崩溃/零 Ensure；
+  - [ ] Insights 达标（回合切换 `< 16ms`、单次寻路 `< 2ms`、非活跃 UI 0-Tick）；全仓无密钥与本机绝对路径残留。
+
+---
+
+## 3. 下级 Agent 任务分发包模板
+
+### 3.1 C++ 模块开发 Agent 模板
+
+```text
+【任务目标】<所属里程碑与模块名，如 M1 - TCGrid 核心与吸格状态机>
+【必读基准】
+- 架构与决策：docs/01_总体架构与技术决策.md
+- 冻结契约：docs/02_模块接口与数据契约.md（第 X 节）
+- 详细设计与联机：docs/03_核心子系统与联机设计.md（第 X 节）
+- 工程规范：docs/05_工程规范与避坑检查清单.md
+【允许编辑范围（Write Scope）】
+- 源码：Source/<AssignedModule>/... 与 Config/DefaultGameplayTags.ini（仅登记本模块 Tag）
+- 测试：Source/TCAutomation/Private/Suites/<Module>Suite.cpp
+- 禁止改动：Plugins/SUDS/ 源码、Source/TCCore/ 已冻结接口、其他模块私有代码
+【联机与状态要求】所有权威状态变更须加 HasAuthority() 与 Owner 校验，严禁双真相源
+【交付证据（DoD）】
+1. 一类一对 .h/.cpp，TC 前缀，无编译警告；
+2. 至少 1 正向 + 1 反向自动化 Suite（接入 BenchmarkRunner）；
+3. 给出 Build.bat 退出码 0 日志、Regression_Summary.json PASS 截图/输出。
+```
+
+### 3.2 关卡与场景构建 Agent 模板
+
+```text
+【任务目标】<如 M2 - 垂直切片关卡 L_VS_DockyardGate 制作与烘焙>
+【必读基准】
+- 场景开发规范：docs/04_场景设计与Agent关卡开发指南.md
+- 工程避坑：docs/05_工程规范与避坑检查清单.md（Python 脚本禁止 -nullrhi / Z 贴合 / Mannequins 基座保护）
+- 关卡内容规格：docs/06_里程碑Roadmap与Agent分发规约.md（对应里程碑节）
+【允许编辑范围（Write Scope）】
+- 烘焙脚本：Scripts/Levels/bake_<map>.py
+- 关卡资产：Content/Maps/<MapName>.umap（严禁动用 Content/Characters/Mannequins/）
+【交付证据（DoD）】
+1. 可重复幂等执行的 Editor Python 烘焙脚本（无 -nullrhi 运行退出码 0）；
+2. TheChiBaCityEditor 一致性巡检 PASS（EntityId 唯一 + Grid↔NavMesh 重合 + 碰撞 BlockAll）；
+3. CompileAllBlueprints 0 错误 + 无头逻辑回归 PASS + Probe_01~06.png 全套固定机位截图。
+```

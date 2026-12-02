@@ -1,0 +1,105 @@
+// Copyright TheChiBaCity. All Rights Reserved.
+// 服务端权威回合机：先攻 / 回合 / NavMesh<->Grid 切换 / 行动提案校验（docs/03 §3.2）。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "TCCoreTypes.h"
+#include "TCInterfaces.h"
+#include "TCTurnManagerSubsystem.generated.h"
+
+/** 先攻条目 */
+USTRUCT(BlueprintType)
+struct TCCOMBAT_API FTCInitiativeEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FTCEntityId EntityId;
+	UPROPERTY(BlueprintReadOnly) int32 Initiative = 0;
+	UPROPERTY(BlueprintReadOnly) bool bSurprised = false;
+	UPROPERTY(BlueprintReadOnly) int32 PlayerIndex = -1;
+	UPROPERTY(BlueprintReadOnly) bool bAlive = true;
+};
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnCombatPhaseChanged, ETCCombatPhase /*Old*/, ETCCombatPhase /*New*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnTurnStarted, FTCEntityId /*EntityId*/, int32 /*Round*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnTurnEnded, FTCEntityId /*EntityId*/);
+
+UCLASS()
+class TCCOMBAT_API UTCTurnManagerSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+
+	virtual void Deinitialize() override;
+
+	/** 仅 Server：触发一场遭遇（吸格 -> 投先攻 -> 进入回合） */
+	bool StartEncounter(FName EncounterId, const FTCEntityId& InitiatorId, bool bIsAmbushSurprise);
+
+	void EndCombat();
+
+	bool IsInCombat() const { return Phase == ETCCombatPhase::Combat; }
+
+	ETCCombatPhase GetPhase() const { return Phase; }
+
+	const TArray<FTCInitiativeEntry>& GetInitiativeOrder() const { return InitiativeOrder; }
+
+	FTCEntityId GetActiveEntityId() const;
+
+	int32 GetActivePlayerIndex() const;
+
+	int32 GetRoundNumber() const { return RoundNumber; }
+
+	/** 客户端行动提案入口：校验归属 + 预算 + 路径 */
+	bool SubmitProposal(const FTCCombatActionProposal& Proposal, int32 CallerPlayerIndex);
+
+	bool RequestEndTurn(int32 CallerPlayerIndex);
+
+	/** 强制结束当前回合（AI 超时/无合法行动兜底） */
+	void ForceEndActiveTurn();
+
+	bool IsEntityInCombat(const FTCEntityId& EntityId) const;
+
+	FTCOnCombatPhaseChanged OnCombatPhaseChanged;
+	FTCOnTurnStarted OnTurnStarted;
+	FTCOnTurnEnded OnTurnEnded;
+
+private:
+	void SetPhase(ETCCombatPhase NewPhase);
+
+	void GatherAndSnap(const FTCEntityId& InitiatorId, bool bIsAmbushSurprise);
+
+	void RollInitiative(const FTCEntityId& InitiatorId, bool bIsAmbushSurprise);
+
+	void BeginTurnAtIndex(int32 Index);
+
+	void AdvanceTurn();
+
+	int32 FindEntryIndex(const FTCEntityId& EntityId) const;
+
+	void TickTurnEffects(ETCTurnTickPhase TickPhase, const FTCEntityId& EntityId);
+
+	bool AreAllHostilesDefeated() const;
+
+	bool TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
+
+	UPROPERTY()
+	TArray<FTCInitiativeEntry> InitiativeOrder;
+
+	int32 ActiveIndex = INDEX_NONE;
+
+	int32 RoundNumber = 0;
+
+	ETCCombatPhase Phase = ETCCombatPhase::Exploration;
+
+	FName CurrentEncounterId;
+
+	/** 已参战实体（用于 IsEntityInCombat 与增援） */
+	UPROPERTY()
+	TArray<FTCEntityId> CombatantIds;
+};

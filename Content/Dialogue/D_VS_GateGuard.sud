@@ -1,0 +1,30 @@
+# D_VS_GateGuard
+# 码头警岗垂直切片对话（M2 规格，见 docs/06 §M2）
+# 结构：1 条被动内心旁白（Insight 被动 11）+ 1 个白色游说检定（Persuasion DC 12，可解锁）
+#       + 1 个红色威吓检定（Intimidation DC 14，失败触发遭遇 Enc_VS_DockGate）
+# 铁律：白检定的锁态由 TCDialogue 依据 CheckLedger 置灰显示，严禁包进 [if] 隐藏。
+
+Guard: 站住。今夜码头不通行，谁来都一样。
+
+#% IsPassive = true
+#% Skill = Insight
+#% PassiveDC = 11
+#% VoiceColor = #7FB2FF
+Player: （他右手一直按着刀柄，可眼神却总往身后的货箱飘。他在等谁，或者，在怕谁。）
+
+Player: 我想过去。
+
+  * 我只是来找夜班的账房先生，账还没结。
+    #% CheckId = Persuade_DockGate
+    Guard: 账房？这个钟点？……你最好别骗我。
+      Guard: 罢了，进去吧。别让我再看见你。
+      [event TC_SetFact DockGate_Passed 1]
+
+  * 让开，否则我拆了你的岗亭。
+    #% CheckId = Intimidate_DockGate
+    Guard: 你敢威胁税关的人？
+      Guard: 那就别怪我不客气了。
+      [event TC_TriggerEncounter Enc_VS_DockGate]
+
+  * （后退半步，装作走错路）
+    Guard: 下次看清路牌。

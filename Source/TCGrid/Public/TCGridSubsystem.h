@@ -1,0 +1,104 @@
+// Copyright TheChiBaCity. All Rights Reserved.
+// 150cm 稀疏多层网格：单元烘焙、互斥占格、防穿墙吸格、可达性、AoE 取格。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "TCCoreTypes.h"
+#include "TCInterfaces.h"
+#include "TCGridTypes.h"
+#include "TCGridSubsystem.generated.h"
+
+class ATCGridVolume;
+class UTCGridPathfinder;
+class UTCTacticalVisionService;
+
+UCLASS()
+class TCGRID_API UTCGridSubsystem : public UWorldSubsystem, public ITCGridQueryService
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+
+	virtual void Deinitialize() override;
+
+	// ---- 体积与烘焙 ----
+	void RegisterVolume(ATCGridVolume* Volume);
+
+	void UnregisterVolume(ATCGridVolume* Volume);
+
+	void RebuildFromVolumes();
+
+	void BuildCellsInBounds(const FBox& Bounds, float CellSizeCm);
+
+	void ClearAllCells();
+
+	int32 GetCellCount() const { return Cells.Num(); }
+
+	float GetCellSize() const { return CellSizeCm; }
+
+	const FTCGridCellData* GetCell(const FTCCellCoord& Coord) const;
+
+	void GetNeighbors(const FTCCellCoord& Coord, TArray<FTCGridNeighbor>& OutNeighbors) const;
+
+	void SetCellWalkable(const FTCCellCoord& Coord, bool bWalkable);
+
+	/** 直接登记单元（编辑器烘焙与无头用例共用） */
+	void AddCell(const FTCCellCoord& Coord, const FVector& Center, float FloorZ, bool bWalkable, bool bDifficultTerrain = false);
+
+	/** 楼梯/梯子/跳跃等显式格连接（双向） */
+	void AddGridLink(const FTCCellCoord& A, const FTCCellCoord& B);
+
+	bool HasGridLink(const FTCCellCoord& A, const FTCCellCoord& B) const;
+
+	FTCCellCoord FindNearestWalkableCell(const FVector& FootWorldPos, int32 MaxRadius) const;
+
+	// ---- ITCGridQueryService ----
+	virtual FTCCellCoord WorldToCell(const FVector& WorldPos) const override;
+	virtual FVector CellToWorld(const FTCCellCoord& Cell) const override;
+	virtual void RefreshDynamicObstacles(const FBox& Bounds) override;
+	virtual TMap<FTCEntityId, FTCGridSnapResult> AllocateCombatSnapCells(const TArray<FTCSnapCandidate>& OrderedCandidates) override;
+	virtual void ReleaseCombatOccupancyForEncounter(const TArray<FTCEntityId>& Entities) override;
+	virtual TArray<FTCReachableCellInfo> QueryReachableCells(const FTCCellCoord& Origin, int32 MoveBudgetUnits, const FTCGridPathFilter& Filter) const override;
+	virtual FTCGridPathResult FindPath(const FTCCellCoord& From, const FTCCellCoord& To, int32 MaxBudget, const FTCGridPathFilter& Filter) const override;
+	virtual FTCVisionResult QueryVisionAndCover(const FVector& Origin, const FVector& Target) const override;
+	virtual FTCStealthVisionResult QueryStealthDetection(const FVector& ObserverPos, const FVector& ObserverForward, const FVector& TargetPos) const override;
+	virtual TArray<FTCCellCoord> QueryAoECells(const FTCCellCoord& Origin, const FTCCellCoord& Target, ETCAoEShape Shape, int32 RadiusCells) const override;
+
+private:
+	FTCGridCellData* FindMutableCell(const FTCCellCoord& Coord);
+
+	bool IsCellBlockedByObstacle(const FVector& FloorCenter) const;
+
+	/** 胶囊体防穿墙扫掠：撞墙直接判非法 */
+	bool IsSnapSweepClear(const FTCSnapCandidate& Candidate, const FVector& TargetCenter) const;
+
+	void IndexCell(const FTCCellCoord& Coord, const FTCGridCellData& Data);
+
+	UPROPERTY()
+	TMap<FTCCellCoord, FTCGridCellData> Cells;
+
+	/** 列索引：X/Y -> 该列所有层（派生缓存，不参与序列化） */
+	TMap<FIntPoint, TArray<FTCCellCoord>> ColumnIndex;
+
+	UPROPERTY()
+	TSet<FTCCellCoord> ReservedCells;
+
+	/** 显式格连接（楼梯/梯子/跳跃），双向（派生缓存） */
+	TMap<FTCCellCoord, TSet<FTCCellCoord>> GridLinks;
+
+	UPROPERTY()
+	TArray<TObjectPtr<ATCGridVolume>> Volumes;
+
+	UPROPERTY()
+	TObjectPtr<UTCGridPathfinder> Pathfinder;
+
+	UPROPERTY()
+	TObjectPtr<UTCTacticalVisionService> VisionService;
+
+	float CellSizeCm = TCGridConstants::CellSizeCm;
+};

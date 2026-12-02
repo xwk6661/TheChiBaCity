@@ -1,0 +1,22 @@
+# 批处理/命令脚本统一 CRLF，避免双击一闪而过（见 docs/05 症状速查）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 文档与源码统一 LF
+*.md text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.cs text eol=lf
+*.ini text eol=lf
+*.json text eol=lf
+*.py text eol=lf
+*.sud text eol=lf
+# 二进制资产
+*.uasset binary
+*.umap binary
+*.upk binary
+*.uasset filter=lfs diff=lfs merge=lfs -text
+*.umap filter=lfs diff=lfs merge=lfs -text
+*.upk filter=lfs diff=lfs merge=lfs -text
+*.udk filter=lfs diff=lfs merge=lfs -text

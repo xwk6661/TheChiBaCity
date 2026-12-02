@@ -1,0 +1,105 @@
+// Copyright TheChiBaCity. All Rights Reserved.
+// 角色基座：ASC + AttributeSet 唯一权威，等距俯视相机，ITCCombatant 实现。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "AbilitySystemInterface.h"
+#include "TCCoreTypes.h"
+#include "TCInterfaces.h"
+#include "TCCharacterBase.generated.h"
+
+class UTCAbilitySystemComponent;
+class UTCAttributeSet;
+class USpringArmComponent;
+class UCameraComponent;
+
+UCLASS()
+class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant
+{
+	GENERATED_BODY()
+
+public:
+	ATCCharacterBase();
+
+	virtual void BeginPlay() override;
+
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	virtual void PossessedBy(AController* NewController) override;
+
+	virtual void OnRep_Controller() override;
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// ---- IAbilitySystemInterface ----
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+	// ---- ITCCombatant ----
+	virtual FTCEntityId GetEntityId() const override { return EntityId; }
+	virtual int32 GetInitiativeBonus() const override;
+	virtual bool IsCombatAlive() const override;
+	virtual FGameplayTag GetFactionTag() const override { return FactionTag; }
+	virtual int32 GetAssignedPlayerIndex() const override { return AssignedPlayerIndex; }
+
+	UFUNCTION(BlueprintPure, Category = "TC|Character")
+	UTCAttributeSet* GetAttributeSet() const { return AttributeSet; }
+
+	UFUNCTION(BlueprintPure, Category = "TC|Character")
+	UTCAbilitySystemComponent* GetTCAbilitySystem() const { return AbilitySystemComponent; }
+
+	/** 死亡分流：转为可搜刮尸体容器（由 TCWorld 账本记账） */
+	UFUNCTION(BlueprintCallable, Category = "TC|Character")
+	void HandleDeath();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TC|Identity")
+	FTCEntityId EntityId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TC|Identity")
+	FGameplayTag FactionTag;
+
+	/** -1 = AI/中立 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "TC|Identity")
+	int32 AssignedPlayerIndex = -1;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Character")
+	TObjectPtr<UTCAbilitySystemComponent> AbilitySystemComponent;
+
+	UPROPERTY()
+	TObjectPtr<UTCAttributeSet> AttributeSet;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Camera")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Camera")
+	TObjectPtr<UCameraComponent> TopDownCamera;
+
+protected:
+	/** 生成时灌入 5e 属性基值（M2 由 DataTable 驱动） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseStrength = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseDexterity = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseConstitution = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseIntelligence = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseWisdom = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	int32 BaseCharisma = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
+	float BaseWalkSpeed = 300.f;
+
+	/** 注册进 Registry / SceneSetup（BeginPlay 自动执行） */
+	virtual void RegisterWithSubsystems();
+
+	void ApplyBaseAttributes();
+};
