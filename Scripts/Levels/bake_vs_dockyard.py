@@ -152,7 +152,7 @@ def build_destructibles():
     # 可破坏油桶（交互物 + 圆柱网格）
     # 圆柱默认中心 pivot，缩放后高 110cm -> 中心需抬高 55cm 才能落地
     barrel = spawn_entity(CLS_INTERACTABLE, "Prop_OilBarrel_01",
-                          ground(unreal.Vector(300, -900, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
+                          ground(unreal.Vector(300, -750, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
     barrel.mesh_component.set_static_mesh(_cylinder)
     barrel.mesh_component.set_collision_profile_name("BlockAll")
     barrel.set_actor_scale3d(unreal.Vector(0.8, 0.8, 1.1))
@@ -206,7 +206,12 @@ def build_volumes_and_lighting():
     nav_volume.set_folder_path("03_Volumes_And_Lighting")
     nav_volume.set_actor_scale3d(unreal.Vector(26.0, 20.0, 6.0))
 
-    light = actor_subsystem.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 1200), unreal.Rotator(-55, 30, 0))
+    sun_rotation = unreal.Rotator()
+    sun_rotation.pitch = -50.0   # 向下照射，否则地面完全无光
+    sun_rotation.yaw = 35.0
+    sun_rotation.roll = 0.0
+
+    light = actor_subsystem.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 1200), sun_rotation)
     light.set_actor_label("Light_Directional")
     light.set_folder_path("03_Volumes_And_Lighting")
     # 关键：不烘焙光照贴图，光源必须是 Movable，否则运行时全黑
@@ -229,7 +234,7 @@ def build_volumes_and_lighting():
         sky_component.set_editor_property("real_time_capture", True)
         sky_component.set_intensity(1.0)
         light_component = light.get_component_by_class(unreal.DirectionalLightComponent)
-        light_component.set_intensity(6.0)
+        light_component.set_intensity(50000.0)
     except Exception as exc:  # noqa: BLE001
         log("灯光参数设置告警：%s" % exc)
 
@@ -267,7 +272,7 @@ def build_probe_cameras():
         ("Probe_01_NavMeshFollow", unreal.Vector(-1500, -900, 900), unreal.Vector(-300, 0, 100)),
         ("Probe_02_DialogueWhiteLock", unreal.Vector(-1100, -500, 500), unreal.Vector(-900, 700, 110)),
         ("Probe_03_GridSnap", unreal.Vector(0, 0, 1400), unreal.Vector(0, 0, 0)),
-        ("Probe_04_HeightLOS", unreal.Vector(400, -1200, 800), unreal.Vector(900, 0, 150)),
+        ("Probe_04_HeightLOS", unreal.Vector(250, -700, 700), unreal.Vector(900, 0, 120)),
         ("Probe_05_CorpseLoot", unreal.Vector(500, 500, 700), unreal.Vector(0, 0, 80)),
         ("Probe_06_ExploreResume", unreal.Vector(1200, 900, 1000), unreal.Vector(900, 0, 100)),
     ]

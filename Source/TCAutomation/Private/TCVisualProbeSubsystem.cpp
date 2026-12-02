@@ -6,6 +6,8 @@
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
+#include "Engine/StaticMeshActor.h"
+#include "Components/StaticMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "UnrealClient.h"
@@ -16,14 +18,22 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "TimerManager.h"
+#include "Engine/SceneCapture2D.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "PixelFormat.h"
+#include "ImageUtils.h"
+#include "TextureResource.h"
 
 void UTCVisualProbeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 }
 
-void UTCVisualProbeSubsystem::StartProbes()
+void UTCVisualProbeSubsystem::StartProbes(bool bInUseSceneCapture)
 {
+	bUseSceneCapture = bInUseSceneCapture;
 	if (bRunning)
 	{
 		return;
@@ -67,9 +77,27 @@ void UTCVisualProbeSubsystem::StartProbes()
 	bRunning = true;
 	CurrentIndex = 0;
 
-	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 开始视觉探针：%d 个机位，输出 %s"), ProbeCameras.Num(), *OutputDir);
+	int32 MeshActorCount = 0;
+	int32 MeshWithAssetCount = 0;
+	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+	{
+		++MeshActorCount;
+		if (It->GetStaticMeshComponent() && It->GetStaticMeshComponent()->GetStaticMesh())
+		{
+			++MeshWithAssetCount;
+		}
+	}
+
+	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 场景静态网格 Actor=%d（有资产 %d）；机位 %d；输出 %s"),
+		MeshActorCount, MeshWithAssetCount, ProbeCameras.Num(), *OutputDir);
 
 	// 首次 D3D12 运行需要 PSO 预热，过早截图会拿到全黑帧
+	if (bUseSceneCapture)
+	{
+		World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture, 2.0f, false);
+		return;
+	}
+
 	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::SetNextViewTarget, 4.0f, false);
 }
 
@@ -133,6 +161,115 @@ void UTCVisualProbeSubsystem::CaptureCurrent()
 
 	++CurrentIndex;
 	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::SetNextViewTarget, 0.4f, false);
+}
+
+void UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture()
+{
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (!World)
+	{
+		FinishProbes();
+		return;
+	}
+
+	if (!ProbeCameras.IsValidIndex(CurrentIndex))
+	{
+		FinishProbes();
+		return;
+	}
+
+	ACameraActor* Camera = ProbeCameras[CurrentIndex].Get();
+	if (!Camera)
+	{
+		++CurrentIndex;
+		World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture, 0.1f, false);
+		return;
+	}
+
+	PendingShotName = FString::Printf(TEXT("Probe_%02d"), CurrentIndex + 1);
+	if (Camera->Tags.Num() > 0)
+	{
+		PendingShotName = Camera->Tags.Last().ToString();
+	}
+
+	if (!CaptureActor)
+	{
+		CaptureTarget = NewObject<UTextureRenderTarget2D>(this);
+		CaptureTarget->InitCustomFormat(1280, 720, PF_B8G8R8A8, false);
+		CaptureTarget->ClearColor = FLinearColor::Black;
+		CaptureTarget->UpdateResourceImmediate(true);
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CaptureActor = World->SpawnActor<ASceneCapture2D>(
+			ASceneCapture2D::StaticClass(), Camera->GetActorLocation(), Camera->GetActorRotation(), SpawnParams);
+	}
+
+	if (CaptureActor && CaptureActor->GetCaptureComponent2D())
+	{
+		USceneCaptureComponent2D* Capture = CaptureActor->GetCaptureComponent2D();
+		Capture->TextureTarget = CaptureTarget;
+		Capture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+		Capture->bCaptureEveryFrame = true;
+		Capture->bCaptureOnMovement = true;
+		Capture->FOVAngle = 90.f;
+
+		// SceneCapture 不做眼睛适应：固定手动曝光，避免 10 万 lux 日光把画面烤成纯白
+		Capture->PostProcessSettings.bOverride_AutoExposureMethod = true;
+		Capture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+		Capture->PostProcessSettings.bOverride_AutoExposureBias = true;
+		Capture->PostProcessSettings.AutoExposureBias = -1.0f;
+		Capture->PostProcessBlendWeight = 1.f;
+
+		CaptureActor->SetActorLocationAndRotation(Camera->GetActorLocation(), Camera->GetActorRotation());
+	}
+
+	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::ReadCurrentSceneCapture, 0.35f, false);
+}
+
+void UTCVisualProbeSubsystem::ReadCurrentSceneCapture()
+{
+	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+	if (!World)
+	{
+		FinishProbes();
+		return;
+	}
+
+	FlushRenderingCommands();
+
+	FTextureRenderTargetResource* Resource = CaptureTarget ? CaptureTarget->GameThread_GetRenderTargetResource() : nullptr;
+	if (Resource)
+	{
+		TArray<FColor> Pixels;
+		if (Resource->ReadPixels(Pixels, FReadSurfaceDataFlags(), FIntRect(0, 0, 1280, 720)) && Pixels.Num() == 1280 * 720)
+		{
+			int64 LumaSum = 0;
+			for (int32 Index = 0; Index < Pixels.Num(); Index += 97)
+			{
+				LumaSum += Pixels[Index].R + Pixels[Index].G + Pixels[Index].B;
+			}
+			const int32 SampleCount = FMath::Max(1, Pixels.Num() / 97);
+			const float MeanLuma = static_cast<float>(LumaSum) / (3.f * SampleCount);
+
+			TArray<FColor> Flipped;
+			Flipped.SetNumUninitialized(Pixels.Num());
+			for (int32 Row = 0; Row < 720; ++Row)
+			{
+				FMemory::Memcpy(&Flipped[Row * 1280], &Pixels[(719 - Row) * 1280], sizeof(FColor) * 1280);
+			}
+
+			TArray64<uint8> Compressed;
+			FImageUtils::PNGCompressImageArray(1280, 720, TArrayView64<const FColor>(Flipped.GetData(), Flipped.Num()), Compressed);
+
+			const FString ShotPath = FPaths::Combine(OutputDir, PendingShotName + TEXT(".png"));
+			FFileHelper::SaveArrayToFile(Compressed, *ShotPath);
+			UE_LOG(LogTCAutomation, Log, TEXT("[Probe] %s 平均亮度 %.1f -> %s"), *PendingShotName, MeanLuma, *ShotPath);
+		}
+	}
+
+	++CurrentIndex;
+	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture, 0.1f, false);
 }
 
 void UTCVisualProbeSubsystem::FinishProbes()

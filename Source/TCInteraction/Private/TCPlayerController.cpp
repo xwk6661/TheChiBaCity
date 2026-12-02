@@ -23,6 +23,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 ATCPlayerController::ATCPlayerController()
 {
@@ -60,6 +61,16 @@ void ATCPlayerController::BeginPlay()
 		bShowMouseCursor = true;
 	}
 
+	if (HasAuthority() && GetWorld())
+	{
+		FTimerHandle CameraDiagTimer;
+		GetWorld()->GetTimerManager().SetTimer(
+			CameraDiagTimer,
+			FTimerDelegate::CreateUObject(this, &ATCPlayerController::LogCameraDiagnostics),
+			1.5f,
+			false);
+	}
+
 	// Server：订阅对话视图广播，逐帧转发给本客户端（含观战队友）
 	if (HasAuthority())
 	{
@@ -84,6 +95,19 @@ void ATCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void ATCPlayerController::LogCameraDiagnostics()
+{
+	FVector ViewLocation = FVector::ZeroVector;
+	FRotator ViewRotation = FRotator::ZeroRotator;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+	APawn* ControlledPawn = GetPawn();
+	UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] Pawn=%s PawnLoc=%s View=%s Rot=%s"),
+		ControlledPawn ? *ControlledPawn->GetName() : TEXT("NULL"),
+		ControlledPawn ? *ControlledPawn->GetActorLocation().ToString() : TEXT("N/A"),
+		*ViewLocation.ToString(), *ViewRotation.ToString());
 }
 
 void ATCPlayerController::HandleDialogueViewUpdated(const FTCDialogueClientView& View)

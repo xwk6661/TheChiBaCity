@@ -19,7 +19,7 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
 	/** 收集探针机位并开始逐机位截图 */
-	void StartProbes();
+	void StartProbes(bool bInUseSceneCapture = false);
 
 	bool IsProbing() const { return bRunning; }
 
@@ -30,6 +30,11 @@ private:
 
 	void CaptureCurrent();
 
+	/** SceneCapture2D -> RenderTarget -> PNG，绕开视口截图（视口截图在部分环境返回全黑/纯绿） */
+	void CaptureCurrentViaSceneCapture();
+
+	void ReadCurrentSceneCapture();
+
 	void FinishProbes();
 
 	TArray<TWeakObjectPtr<ACameraActor>> ProbeCameras;
@@ -38,7 +43,17 @@ private:
 
 	bool bRunning = false;
 
+	bool bUseSceneCapture = false;
+
 	FString OutputDir;
+
+	UPROPERTY()
+	TObjectPtr<class ASceneCapture2D> CaptureActor;
+
+	UPROPERTY()
+	TObjectPtr<class UTextureRenderTarget2D> CaptureTarget;
+
+	FString PendingShotName;
 
 	FTimerHandle StepTimer;
 };

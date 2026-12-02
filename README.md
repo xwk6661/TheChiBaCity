@@ -152,9 +152,9 @@ TheChiBaCity/
 | `Run_Visual_Probes.bat` | 6 机位截图 | 遍历 `Probe_*` 机位输出 `Saved/Screenshots/L_VS_DockyardGate/` |
 | `Run_Regression.bat` | 逻辑回归 | `-TCRunRegression`，输出 `Regression_Summary.json` |
 
-> **截图通道说明**：`-game` 与 `-Cmd` 截图都依赖 GPU 呈现。在无交互桌面（自动化/远程会话）下会得到全黑或纯绿帧；
-> 需在**已登录的桌面会话**双击 `Run_Visual_Probes.bat`。若仍异常，用编辑器视口通道：
-> `UnrealEditor-Cmd.exe <Project>.uproject -ExecutePythonScript="Scripts/Levels/capture_probes.py" -unattended -nosplash`。
+> **截图通道说明**：引擎自带的视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿帧。
+> 探针已改为 **SceneCapture2D → RenderTarget → PNG**（`-TCSceneCapture`），并输出每张图平均亮度用于自动校验（正常 100~170，全黑约 1）。
+> 若 SceneCapture 仍异常，再退回编辑器视口通道 `Scripts/Levels/capture_probes.py`。
 
 ### 6.1 已通过的门禁证据
 

@@ -81,6 +81,9 @@ protected:
 
 	void HandleDebugAction();
 
+	/** 黑屏定位：打印 Pawn / ViewPoint / 相机组件状态 */
+	void LogCameraDiagnostics();
+
 	void HandleMoveForward(const FInputActionValue& Value);
 	void HandleMoveBackward(const FInputActionValue& Value);
 	void HandleMoveLeft(const FInputActionValue& Value);
