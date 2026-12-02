@@ -1,6 +1,6 @@
 # 06 里程碑 Roadmap 与 Agent 分发规约
 
-> **状态**：`规划态（研发排期与验收基准）` | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
+> **状态**：`执行中（M0/M1 已交付，M2 底座已打通，单人优先）` | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
 
 ---
 
@@ -28,7 +28,7 @@
 * **可验证验收标准（设备B 实测证据）**：
   - [x] `Scripts/build.bat` 全量编译退出码 `0`（`Result: Succeeded`，114 actions / 61s；增量 4~16s）。
   - [x] `-game -nullrhi -unattended -nosplash` 启动空白图退出码 `0`，日志 `Game class is 'TCGameMode'`、9 个子系统初始化完成。
-  - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（3/3 套件）。
+  - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（M0 当时 3/3 套件；现为 4 套）。
   - [x] 原生 `-ExecCmds="Automation RunTests SUDSTest; Quit"` 全部 PASS（46/46，0 失败）。
 
 ### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架已落地，待补资产与联机冒烟
@@ -42,24 +42,28 @@
   - [x] `m1_baseline` 无头回归 `Regression_Summary.json` `Status == "PASS"`，0 `Handled ensure`（`VS_RuleMath` / `VS_NavMeshToGridAntiWallSnap` / `VS_CorpseLootAndDeltaSave`）。
   - [x] **存档正/反测试 PASS**：往返一致、`SaveSeed` 字符串存取无精度丢失、篡改 Checksum 被拒绝；`.tmp/.bak` 原子写已实现（截断文件回退 `.bak` 用例待补）。
   - [x] **吸格与联机基线测试 PASS（单机部分）**：3 人同点互斥吸格、跨层 `ΔZ>120cm` 不误吸、不可通行目标拒绝寻路全部 PASS。
-  - [ ] ListenServer + 1 Client PIE 联机冒烟（需先有 `.umap` 与 Pawn 摆放，M2 一并验证）。
+  - [ ] ListenServer + 1 Client PIE 联机冒烟 —— **按当前优先级暂缓（先保单人可玩）**；`.umap` 与 Pawn 已就位，随时可补。
 
-### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 关卡/数据/战斗链路已通，待联机冒烟与探针截图
+### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人底座可玩，待内容资产与闭环
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
-  * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、连接楼梯（`GridLink`）、半身箱子掩体（`95~110cm`）、砖墙全掩体（`>=220cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门与铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart` 与 6 个固定 `Probe_*` 摄像机。
+  * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、6 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
-  * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友，共用官方 `SK_Mannequin` 基座） vs 2 名守卫（地面守卫 + 高台弩手）。
+  * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友） vs 2 名守卫（地面守卫 + 高台弩手）；当前用圆柱占位网格，正式 `SK_Mannequin` 接入后替换。
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
-  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（33 Actor / 200 战斗格 / 4 出生点 / 6 探针机位）。
+  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
   - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
   - [x] **战斗链路**：原生 Infinite 状态 GE（Prone/Poisoned/半掩体/四分之三掩体）+ ServerOnly 攻击能力接入 `SubmitProposal`。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
-  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）——需 `.sud` 资产导入与 GE/GA 资产挂接。
-  - [ ] **2 人 Co-op 联机冒烟测试 PASS**：P1/P2 各控 1 名角色，共同推进探索、观战与辅助对话检定、分控回合战斗行动及属性/血量/状态 TAG 同步无错乱。
-  - [ ] **无头回归 PASS**：覆盖 `VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_NavMeshToGridAntiWallSnap`、`VS_CombatHeightLOSAndOA`、`VS_CorpseLootAndDeltaSave`。
-  - [ ] **6 张视觉探针图逐张核验通过**：`Probe_01_NavMeshFollow.png` ~ `Probe_06_CorpseLootAndExploreResume.png`。
+  - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
+  - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（59~158，无全黑/过曝）。
+  - [x] **渲染基线修复**：方向光朝向/强度（10 lux）+ 后处理曝光（-1.3EV）+ 灰色网格材质；黑屏与过曝两个阻断问题已闭环。
+  - [x] **无头回归 PASS（当前 4 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`。
+  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）——需 `.sud` 资产导入与 `UTCDialogueCheckTable` 挂接。
+  - [ ] **待补回归套件**：`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`。
+  - [ ] **6 张探针图人工核验**（构图/遮挡/穿模终审）——自动亮度校验已通过，人工终审待做。
+  - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
 ### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）
 * **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术（含非战斗法术 `Misty Step`/`Charm Person`）与短/长休；完成角色卡/背包/法术书 UI（`UInvalidationBox` 0-Tick）。

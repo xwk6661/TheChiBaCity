@@ -1,6 +1,8 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 已交付 + M1 骨架落地 + M2 切片底座打通（2026-12-02，设备B实测）`；M2 剩余：联机冒烟与视觉探针
+> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡 底座打通（2026-12-02 设备B实测）`——单人可玩、6 机位视觉探针、几何巡检已通；
+> M2 剩余：`.sud` 资产导入与 `CheckTable` 挂接、GE/GA 资产替换过渡直伤、5 分钟双路线闭环、探针图人工核验。
+> **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
 > **更新日期**：2026-12-02
@@ -14,7 +16,7 @@
 | 编号 | 文档路径 | 定位与职责 | 核心读者 |
 |---|---|---|---|
 | **00** | [README.md](README.md) | 总览入口、信源裁决优先级、角色阅读路径 | 全员 |
-| **01** | [docs/01_总体架构与技术决策.md](docs/01_总体架构与技术决策.md) | 引擎与 `UE-SUDS` 版本核验、核心架构决策（ADR-01~05）、9 模块 DAG 划分、端到端数据流 | 架构师、全员 |
+| **01** | [docs/01_总体架构与技术决策.md](docs/01_总体架构与技术决策.md) | 引擎与 `UE-SUDS` 版本核验、核心架构决策（ADR-01~06）、11 模块 DAG 划分、端到端数据流 | 架构师、全员 |
 | **02** | [docs/02_模块接口与数据契约.md](docs/02_模块接口与数据契约.md) | `TCCore` 冻结结构体/服务接口、RPC 边界、GAS 属性与状态契约、DataAsset/Tag/SUDS/存档 Schema | 并行模块开发 Agent |
 | **03** | [docs/03_核心子系统与联机设计.md](docs/03_核心子系统与联机设计.md) | D&D 5e+GAS 回合驱动设计、DE 叙事精髓×跑团自由度、`NavMesh↔Grid` 切换状态机、多人联机复制与增量存档 | RPG/对话/网格/战斗/联机 Agent |
 | **04** | [docs/04_场景设计与Agent关卡开发指南.md](docs/04_场景设计与Agent关卡开发指南.md) | 网格对齐空间规范、高低差/掩体/屋顶遮挡、多人出生点、Agent Editor Python 烘焙流水线与一致性巡检 | 关卡 Agent、策划、QA |
@@ -81,7 +83,7 @@
 | 项 | 实测结论 | 处理动作 |
 |---|---|---|
 | 主机/系统 | `LAPTOP-OJV03A5F`；Windows 10 家庭中文版 19045 x64；12 逻辑核 / 15.6GB RAM | 两端编译均须 `-WaitMutex -NoHotReload`；并发 6 需结合 16GB 内存观察 |
-| 工程根 | `E:\E-Download\TheChiBaCity`（**2026-12-02 已落地**：`.uproject` + `Source/`（11 模块）+ `Config/` + `Plugins/SUDS` + `Scripts/` + `Content/Dialogue`，尚未 `git init`） | 与A端通过版本控制同步，禁止直接复制A端本机配置 |
+| 工程根 | `E:\E-Download\TheChiBaCity`（**2026-12-02 已落地**：`.uproject` + `Source/`（11 模块）+ `Config/` + `Plugins/SUDS` + `Scripts/` + `Content/`，已 `git init` 并提交） | 与A端通过版本控制同步，禁止直接复制A端本机配置 |
 | 引擎 | `F:\UnrealEngine\UE_5.6`，`Build.version` = 5.6.1 / CL `44394996` / `++UE5+Release-5.6`；**`D:\UnrealEngine` 不存在** | A端 `D:` 路径在B端无效；脚本只读 `UE_ENGINE_ROOT`，环境变量未设时按 A→B 顺序探测回退 |
 | `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | **已设置**：用户级 `UE_ENGINE_ROOT=F:\UnrealEngine\UE_5.6`；用户级 `UE_SDKS_ROOT=E:\UE_AutoSDK`（UBT 实测识别 `VS2022\14.44.35219` + WinSDK 10.0.26100.0） | 保留 AutoSDK 变量，**均不入仓库** |
 | 工具链 | `vswhere.exe` 存在但查询返回空；`C:/D:/F:` 常见路径下无 VS2022。`E:\UE_AutoSDK\HostWin64\Win64\{VS2022\14.44.35207, DIA SDK\VS2022}` 存在，`cl.exe` 可找到 | B端依赖 AutoSDK 供 UBT 使用；不沿用A端“VS2022 已注册”结论，M0 以 `Build.bat` 全量 0 错误为准 |
@@ -98,13 +100,20 @@
 4. **表述规范**：后续文档写“设备A/设备B”；单独出现“本机”时指读者当前所在设备，环境结论必须附实测日期与设备名。
 5. **变更留痕**：环境事实只更新本节与 `docs/01` §2；A/B 各自维护自己那一列，不替对方“推测”实测值。
 
-### 5.5 当前阶段状态（2026-12-02 晚）
+### 5.5 当前阶段状态（2026-12-02 更新）
 
-* **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`TC.RunRegression` 3 套件 `Status=PASS`；`SUDSTest` 已随工程编译。
-* **M1 骨架已落地**：11 个模块（8 Runtime + TCAutomation + 主壳 + Editor）全部编译通过，契约层 `TCCore` 冻结类型/接口/标签已实现，L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行。
-* **M2 待制作**：`.umap` 关卡、`.sud` 资产导入、GAS 能力/GE 资产、DataTable 资产、视觉探针截图。
-* **共享仓库尚未建立**：源码已就绪，首次 `git init` 在本轮收尾执行；`.gitignore` 已覆盖构建产物与本机配置。
-* 模块分工、A端半成品状态、A端环境变量的实际设置均不在本阶段处理。
+* **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` 46/46 PASS。
+* **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行；吸格/存档/规则数学/关卡烘焙 4 套回归 PASS。
+* **M2 底座已打通（单人优先）**：
+  * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
+  * **数据**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库（尚未接入运行时）。
+  * **战斗**：原生 Infinite 状态 GE（Prone / Poisoned / 半掩体 +2AC / 四分之三掩体 +5AC / 高地）+ ServerOnly 攻击能力，已接入 `SubmitProposal`；伤害走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（ExecCalc 资产待 M3）。
+  * **单人可玩**：`Run_Playable_Demo.bat` 独立窗口启动，WASD/点地移动、E 交互、C 潜行、**F 触发遭遇或攻击最近敌人**、空格结束回合；角色用圆柱占位网格。
+  * **验收**：4 套回归全 PASS；几何巡检 14 项 0 问题；6 机位 SceneCapture 探针出图并自带平均亮度自检。
+  * **渲染基线**：方向光 `pitch=-50 / yaw=35`、强度 `10 lux`；无界后处理 `AutoExposureBias=-1.3`；地面 `WorldGridMaterial` 灰色网格。
+* **M2 待办**：`.sud` 资产导入与 `UTCDialogueCheckTable` 挂接、GE/GA 蓝图资产替换过渡直伤、单机 5 分钟双路线闭环、6 张探针图人工核验。
+* **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
+* **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
 
 ---
 
@@ -114,7 +123,7 @@
 TheChiBaCity/
 ├── TheChiBaCity.uproject          # 11 模块 + GameplayAbilities/EnhancedInput/SUDS/Python
 ├── Source/
-│   ├── TCCore/                    # L0：值类型 / 6 大服务接口 / GameplayTags / 确定性随机 / 服务注册表
+│   ├── TCCore/                    # L0：值类型 / 7 个跨模块接口 / GameplayTags / 确定性随机 / 服务注册表
 │   ├── TCWorld/                   # L1：世界账本 / 任务 / 增量原子存档 / 场景装配
 │   ├── TCRPG/                     # L1：AttributeSet / ASC / 5e 规则库 / 规则查询 / 角色注册
 │   ├── TCGrid/                    # L1：150cm 多层网格 / 防穿墙吸格 / 高度 A* / LOS 掩体
@@ -122,7 +131,7 @@ TheChiBaCity/
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
 │   ├── TCUI/                      # L3：本地模态栈 / 对话与战斗 HUD 视图模型（0-Tick）
-│   ├── TCAutomation/              # L3：无头回归 Runner + 3 套件 + TC.RunRegression
+│   ├── TCAutomation/              # L3：无头回归 Runner + 4 套件 + 视觉探针 + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
@@ -136,10 +145,12 @@ TheChiBaCity/
 │       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId）
 │       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
 │       ├── audit_level.py         # Actor 分类 + EntityId 缺失
+│       ├── audit_lights.py        # 光源 Mobility/强度/天光/后处理巡检
+│       ├── audit_meshes.py        # 静态网格资产赋值巡检
 │       ├── audit_scene.py         # 几何巡检：落地贴合 / 掩体分级 / 取景 / 穿插
 │       └── capture_probes.py      # 编辑器视口截图（-game 截图不可用时的备选通道）
 └── Content/
-    ├── Maps/L_VS_DockyardGate.umap   # 垂直切片白盒关卡（33 Actor / 4 出生点 / 6 探针机位）
+    ├── Maps/L_VS_DockyardGate.umap   # 垂直切片白盒关卡（34 Actor / 4 出生点 / 6 探针机位）
     ├── Data/DT_Skills.csv, DT_Backgrounds.csv   # 唯一权威源（.uasset 由脚本生成，不入库）
     └── Dialogue/D_VS_GateGuard.sud              # 被动旁白 + 白/红检定剧本
 ```
@@ -153,7 +164,8 @@ TheChiBaCity/
 | `Run_Regression.bat` | 逻辑回归 | `-TCRunRegression`，输出 `Regression_Summary.json` |
 
 > **截图通道说明**：引擎自带的视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿帧。
-> 探针已改为 **SceneCapture2D → RenderTarget → PNG**（`-TCSceneCapture`），并输出每张图平均亮度用于自动校验（正常 100~170，全黑约 1）。
+> 探针已改为 **SceneCapture2D → RenderTarget → PNG**（`-TCSceneCapture`），并输出每张图平均亮度用于自动校验
+> （固定曝光正常 100~160、世界曝光 59~90（含大片黑天空）、全黑约 1、过曝 253）。
 > 若 SceneCapture 仍异常，再退回编辑器视口通道 `Scripts/Levels/capture_probes.py`。
 >
 > **光照基线（白盒）**：方向光 `pitch=-50 / yaw=35`、强度 **10 lux**（UE 默认，配合自动曝光）；
@@ -166,10 +178,38 @@ TheChiBaCity/
 |---|---|---|
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0（114 actions / 61s） |
 | 无头启动 | `Scripts\run_headless.bat` | 退出码 0，`Game class is 'TCGameMode'`，IMC 运行时装配成功 |
-| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，3/3 套件通过 |
+| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**4/4** 套件通过 |
 | 模块自检 | 日志 | 9 个子系统全部 `初始化完成`，`InitGlobalData 完成（GAS 就绪）` |
-| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功（清空 33 Actor 后重建），产出 `L_VS_DockyardGate.umap` |
+| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功（载入并清空 34 Actor 后重建），产出 `L_VS_DockyardGate.umap` |
 | 关卡验收 | `-TCRunRegression`（切片关卡） | `VS_LevelBakeAndGridCoverage` PASS：网格 225 格 / 实体 8 个 0 重复 / 出生点 4 / 探针机位 6 |
 | 数据资产 | `import_data_tables.py` | `DT_Skills` 18 行、`DT_Backgrounds` 6 行 |
 | 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 14 / 问题 0：落地贴合、掩体分级、取景、穿插全部 PASS |
 | 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 启动；WASD/点地移动、E 交互、C 潜行、F 触发遭遇/攻击、空格结束回合 |
+| 视觉探针 | `Run_Visual_Probes.bat` | 6 张图落盘 `Saved/Screenshots/L_VS_DockyardGate/`，亮度自检 59~158（无全黑/过曝） |
+| 渲染基线 | 关卡内光源/后处理 | 方向光 `10 lux`（`pitch=-50`，Movable）、`SkyAtmosphere` + `SkyLight` 实时捕获、PP `AutoExposureBias=-1.3` |
+
+### 6.2 已知限制（当前版本）
+
+1. **无正式美术资产**：角色/道具为引擎基础形状占位（圆柱/方块），无动画与骨骼网格；正式 `SK_Mannequin` 接入后替换 `PlaceholderMesh`。
+2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产在 M3 补齐。
+3. **对话未接运行时**：`D_VS_GateGuard.sud` 已入库，但 `.sud` 导入流程与 `UTCDialogueCheckTable` 资产尚未接线，`E` 交互目前只覆盖门/容器/油桶。
+4. **联机未验证**：代码路径已按 Listen Server 权威实现，但未做 2 人 PIE 冒烟。
+5. **NavMesh 覆盖断言为条件跳过**：运行时 `Dynamic` 生成，回归启动过早时打印"NavMesh 尚未生成"并跳过断言。
+
+---
+
+## 七、文档同步记录
+
+| 日期 | 变更 | 影响文档 |
+|---|---|---|
+| 2026-12-02 | 首次建立 6 份规范 + 归档索引；M0 环境与 SUDS 版本锚点 | 全部 |
+| 2026-12-02 | M1 骨架落地：11 模块编译通过、契约冻结、吸格/存档回归 PASS | 01/02/05/06 |
+| 2026-12-02 | M2 底座打通：关卡烘焙、DataTable、GAS 攻击、对话观战复制、单人可玩、SceneCapture 探针、几何巡检；**黑屏（方向光朝向）与过曝（10 lux + PP 曝光）两个阻断问题闭环** | 全部 |
+| 2026-12-02 | 本次一致性校准：删除"规划态/待制作"旧表述、模块数统一为 11、修正容器/门 pivot 规则、移除不存在的 `BuildPaths` 口径、把 `GridLink`/`CameraFade` 标注为 M5 规划项、补"已知限制" | 全部 |
+
+### 7.1 文档一致性自检（每次改动后执行）
+
+1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
+2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。
+3. 文档提到的类/命令必须能在 `Source/` 或 `Scripts/` 里 grep 到；查不到的一律标 `⏳ 规划项`。
+4. 每次验收跑完，先更新 `README §6.1` 证据表，再改 `docs/06` 勾选项，最后改 `docs/05` Gate 清单，避免三处口径打架。

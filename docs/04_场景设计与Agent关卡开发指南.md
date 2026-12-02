@@ -1,6 +1,6 @@
 # 04 场景设计与 Agent 关卡开发指南
 
-> **状态**：`规划态（关卡开发规范）` | **配套避坑**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md) | **验收规格**：[06_里程碑Roadmap与Agent分发规约.md](06_里程碑Roadmap与Agent分发规约.md)
+> **状态**：`规范已落地（L_VS_DockyardGate 按本规范产出并验收通过）` | **配套避坑**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md) | **验收规格**：[06_里程碑Roadmap与Agent分发规约.md](06_里程碑Roadmap与Agent分发规约.md)
 
 > **核心目的**：让负责关卡开发的下级 Agent 能够脱离手工瞎摆，通过 **标准化空间度量 + Editor Python 自动化烘焙脚本 + 静态入图/Find-Or-Spawn + 一致性巡检 + 固定机位视觉探针**，可重复、零浮空、零穿墙地交付兼顾 **NavMesh 自由探索** 与 **150cm 立体网格战斗** 的 CRPG 关卡。
 
@@ -15,8 +15,8 @@
 | **基准格网对齐** | 全局以 `(0, 0, 0)` 为基准点，主要地板、墙体、掩体、门洞边缘全部对齐 **`150 cm`（5ft）整数倍** | 确保视觉地面边缘与 `TCGrid`（150cm）格线 1:1 吻合，避免半格穿插或站位悬空 |
 | **高差层级（Elevation）** | • 无惩罚跨步：`<= 60 cm`<br>• 翻越/陡坡：`60 cm < ΔZ <= 150 cm`<br>• **标准高台（High Ground）**：`+200 cm`（触发 `+2` 远程高地加值）<br>• **标准二层楼面/摔落阶梯**：`+300 cm`（10ft，跌落 `1d6` 伤）<br>• **多层重叠净空**：上下两层可站面间距 **`>= 220 cm`** | 让高低差成为真正可计算的战术博弈维度，并防止多层角色胶囊碰撞冲突 |
 | **掩体尺寸（Cover）** | • **半身掩体（Half Cover, +2 AC）**：高度 `95 ~ 110 cm`（木箱/矮墙），占据整格或置于格边界<br>• **四分之三掩体（ThreeQuarters, +5 AC）**：高度 `145 ~ 165 cm`（石柱/叠箱）<br>• **全掩体（Total Cover）**：高度 **`>= 220 cm`**（砖墙/集装箱） | 与人物站立胸口（`90cm`）/头部（`150cm`）多点 LOS 射线采样高度精确匹配 |
-| **通道、楼梯与门洞** | • 通行走廊净宽 **`>= 150 cm`**（单人战线）或 **`>= 300 cm`**（双人并排/避免吸格死锁）<br>• 楼梯/斜坡倾角 **`<= 38°`**，宽 `>= 150 cm`，并在两端放置 `ATCGridLinkActor` | 既保证 `NavMesh` 平滑上楼，又保证战斗时明确可跳/可爬格连接 |
-| **俯视角遮挡处理** | 室内或屋檐上方的建筑构件必须挂载 **`UTCCameraFadeComponent` / `Tag: CameraOccludeFade`** | 防止等轴俯视角摄像机（Pitch `-45°~-60°`）拉高时被屋顶彻底遮死画面 |
+| **通道、楼梯与门洞** | • 通行走廊净宽 **`>= 150 cm`**（单人战线）或 **`>= 300 cm`**（双人并排/避免吸格死锁）<br>• 楼梯/斜坡倾角 **`<= 38°`**，宽 `>= 150 cm`；⏳ `ATCGridLinkActor` 为 M5 规划项（当前用 45cm 台阶让 NavMesh 直接连通） | 既保证 `NavMesh` 平滑上楼，又保证战斗时明确可跳/可爬格连接 |
+| **俯视角遮挡处理** | 室内或屋檐上方的建筑构件必须挂载 **`UTCCameraFadeComponent` / `Tag: CameraOccludeFade`**（⏳ M5 规划项，当前白盒无屋顶） | 防止等轴俯视角摄像机（Pitch `-45°~-60°`）拉高时被屋顶彻底遮死画面 |
 | **多人联机出生点** | 每张可玩关卡放置 **4 个 `PlayerStart`**（Tag `CoopStart_0~3`），两两中心距 **`>= 165 cm`** | 支持 1–4 名 Co-op 玩家及开局小队扇形站位，开局不叠人 |
 
 ---
@@ -62,12 +62,20 @@ World Outliner (L_<AreaName>.umap)
    * 工程类在 Python 中用 `unreal.load_class(None, "/Script/TCInteraction.TCInteractableActor")` 获取，不要依赖 `unreal.ATCInteractableActor` 模块属性（不可靠）。
 3. **地面与碰撞设置**：所有地面构件强制设 `BlockAll`；对不可行走的装饰柱/低矮杂物明确标记碰撞通道，防止角色脚底踩空或视线射线漏穿。
 4. **统一 Z 贴合公式（禁止手填估算 Z 值）**：
-   * 烘焙脚本统一从预置点上方往下做 `LineTraceSingle` 打中地面 `ImpactPoint.Z`：
-     * **可拾取物品 / 小道具**：`FinalZ = ImpactPoint.Z + 15.0`
-     * **角色 / NPC**：`FinalZ = ImpactPoint.Z + CapsuleHalfHeight`（如标准 Mannequin `96.0f + 2cm 余量 = 98.0f`）
-     * **容器 / 油桶 / 门框**：按底部 Pivot 锚点严格落于 `ImpactPoint.Z`
+   * 烘焙脚本统一从预置点上方往下做 `LineTraceSingle` 打中地面 `ImpactPoint.Z`，并按 **pivot 位置**决定偏移：
+     * **可拾取物品 / 小道具**（中心 pivot）：`FinalZ = ImpactPoint.Z + 15.0`
+     * **角色 / NPC**（胶囊中心 pivot）：`FinalZ = ImpactPoint.Z + CapsuleHalfHeight + 2cm`（标准 `96 + 2 = 98`）
+     * **容器 / 油桶 / 门框**（**方块与圆柱默认都是中心 pivot**）：`FinalZ = ImpactPoint.Z + (ScaleZ × 100) / 2`
+       * ⚠️ 实测坑：按"底部锚点"直接放在 `ImpactPoint.Z` 会让门/箱/桶**半截入土**（曾导致油桶陷地 55cm、侧门陷地 110cm）。
+   * 统一入口：`UTCTerrainLibrary::SnapCharacterToGround(World, Loc, HalfHeight)` / `SnapBaseToGround(World, Loc)`（内部对编辑器世界做回退，Python 传 `None` 即可）。
 5. **自动化生成 `EntityId` 与 `Guid`**：脚本为每个实体按 `<Type>_<MapCode>_<Index>` 生成稳定 ID，并写入确定性 `Guid`（由 ID 字符串做确定性哈希，确保重跑脚本不改变存档兼容性！）。
-6. **自动保存与构建导航**：脚本结尾调用 `unreal.EditorLevelLibrary.save_current_level()`，并触发 `BuildPaths` 重建 `NavMesh` 及导出/校验 `ATCGridVolume` 静态格数据。
+6. **自动保存与导航口径**：
+   * 脚本结尾调用 `unreal.LevelEditorSubsystem.save_current_level()` 保存 `.umap`。
+   * **不在脚本里 `BuildPaths`**：项目 `NavMesh` 为 `Runtime Generation = Dynamic`，运行时按 `NavMeshBoundsVolume` 自动生成；
+     战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 200 格）。
+7. **灯光与曝光基线（白盒）**：方向光必须 `Mobility = Movable`（不烘焙光照贴图），`Intensity = 10 lux`（UE 默认，超出会自动曝光钳制导致全白）；
+   朝向用**逐字段赋值** `pitch=-50 / yaw=35 / roll=0`；配 `SkyAtmosphere` + `SkyLight(实时捕获)` + 无界 `PostProcessVolume(AutoExposureBias=-1.3)`；
+   地面/掩体用 `WorldGridMaterial` 灰色网格便于判读。
 
 ---
 
@@ -81,12 +89,16 @@ World Outliner (L_<AreaName>.umap)
    * 全关卡 `EntityId` / `Guid` 无重复；
    * 全部地面无 `NoCollision` 漏洞；
    * **`Grid ↔ NavMesh` 一致性通过**：`TCGrid` 全部可通行格中心点均位于有效 `NavMesh` 内（误差 `< 25cm`），楼梯连接处上下层 `GridLink` 双向可达；
-   * 所有 `ATCPartyCharacter` / `ATCNPCCharacter` 使用官方受保护骨架基座（`Content/Characters/Mannequins/`）或合规重定向资产，0 悬空/陷地。
+   * 角色当前用 **圆柱占位网格**（`PlaceholderMesh`，无骨骼/动画），0 悬空/陷地；接入正式 `SK_Mannequin` 后替换该组件，禁止改动受保护骨架资产。
 2. **全量蓝图编译**：
    ```powershell
    & "$env:UE_ENGINE_ROOT\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectRoot>\TheChiBaCity.uproject" -run=CompileAllBlueprints -unattended -nullrhi -nosplash
    ```
 3. **无头逻辑回归验证（`-nullrhi`）**：
    * 加载该关卡运行无头回归（验证 `NavMesh -> Grid` 吸格防穿墙、高低差寻路、LOS 掩体分级、容器/门禁多动词、联机 2 人出生点）。
-4. **固定机位视觉探针人工/自动截图验收**：
-   * 通过 `05_Probe_Cameras` 中预设机位自动截图落盘 `Saved/Screenshots/<Map>/Probe_01~06.png` 并自动退出，逐张核查：**无半身入土、无浮空道具、高台楼梯连接合理、屋顶透明不遮挡、UI 不重叠**。
+4. **固定机位视觉探针截图验收**：
+   * 命令：`Run_Visual_Probes.bat`（内部 `-TCVisualProbes -TCSceneCapture`）；截图落盘 `Saved/Screenshots/<Map>/Probe_01~06.png` 后自动退出。
+   * **通道说明**：引擎视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿，故改用
+     `SceneCapture2D → RenderTexture → PNG`（手动曝光 `bias=11.3` 便于判读）；加 `-TCWorldExposure` 可切换为世界自动曝光（等价玩家所见）。
+   * **自动校验**：每张图打印平均亮度；固定曝光正常 `100~160`、世界曝光 `59~90`、全黑约 `1`、过曝 `253` —— 越界即视为探针失败。
+   * **人工核验**：无半身入土、无浮空道具、高台楼梯连接合理、机位不怼墙/不朝空处、UI 不重叠。
