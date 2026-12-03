@@ -18,6 +18,28 @@ namespace TCWorldLedgerJson
 	static const FString KeyContainers(TEXT("Containers"));
 	static const FString KeyQuests(TEXT("Quests"));
 	static const FString KeyCorpses(TEXT("Corpses"));
+	static const FString KeyEquipment(TEXT("Equipment"));
+
+	static FString EquipSlotToString(ETCEquipSlot Slot)
+	{
+		switch (Slot)
+		{
+		case ETCEquipSlot::MainHand: return TEXT("MainHand");
+		case ETCEquipSlot::OffHand: return TEXT("OffHand");
+		case ETCEquipSlot::Armor: return TEXT("Armor");
+		case ETCEquipSlot::Accessory: return TEXT("Accessory");
+		default: return TEXT("None");
+		}
+	}
+
+	static ETCEquipSlot EquipSlotFromString(const FString& Value)
+	{
+		if (Value.Equals(TEXT("MainHand"), ESearchCase::IgnoreCase)) return ETCEquipSlot::MainHand;
+		if (Value.Equals(TEXT("OffHand"), ESearchCase::IgnoreCase)) return ETCEquipSlot::OffHand;
+		if (Value.Equals(TEXT("Armor"), ESearchCase::IgnoreCase)) return ETCEquipSlot::Armor;
+		if (Value.Equals(TEXT("Accessory"), ESearchCase::IgnoreCase)) return ETCEquipSlot::Accessory;
+		return ETCEquipSlot::None;
+	}
 
 	static FString AlertToString(ETCAlertLevel Level)
 	{
@@ -178,6 +200,132 @@ void UTCWorldLedgerSubsystem::AddItemToContainer(FName ContainerId, FName ItemId
 
 	FTCContainerRecord& Record = Containers.FindOrAdd(ContainerId);
 	Record.Items.FindOrAdd(ItemId) += Count;
+	OnInventoryChanged.Broadcast();
+}
+
+bool UTCWorldLedgerSubsystem::ConsumeItem(FName ContainerId, FName ItemId, int32 Count)
+{
+	if (ContainerId.IsNone() || ItemId.IsNone() || Count <= 0)
+	{
+		return false;
+	}
+
+	FTCContainerRecord* Record = Containers.Find(ContainerId);
+	if (!Record)
+	{
+		return false;
+	}
+
+	int32* Existing = Record->Items.Find(ItemId);
+	if (!Existing || *Existing < Count)
+	{
+		return false;
+	}
+
+	*Existing -= Count;
+	if (*Existing <= 0)
+	{
+		Record->Items.Remove(ItemId);
+	}
+
+	OnInventoryChanged.Broadcast();
+	return true;
+}
+
+void UTCWorldLedgerSubsystem::SetEquippedItem(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId)
+{
+	if (!CharacterId.IsValid() || Slot == ETCEquipSlot::None)
+	{
+		return;
+	}
+
+	FTCEquipmentLoadout& Loadout = EquipmentLoadouts.FindOrAdd(CharacterId);
+	if (ItemId.IsNone())
+	{
+		Loadout.Slots.Remove(Slot);
+	}
+	else
+	{
+		Loadout.Slots.Add(Slot, ItemId);
+	}
+	OnEquipmentChanged.Broadcast(CharacterId);
+	OnInventoryChanged.Broadcast();
+}
+
+bool UTCWorldLedgerSubsystem::EquipItemFromContainer(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId, FName ContainerId)
+{
+	if (!CharacterId.IsValid() || Slot == ETCEquipSlot::None || ItemId.IsNone())
+	{
+		return false;
+	}
+
+	if (!ConsumeItem(ContainerId, ItemId, 1))
+	{
+		return false;
+	}
+
+	FTCEquipmentLoadout& Loadout = EquipmentLoadouts.FindOrAdd(CharacterId);
+	if (const FName* OldItem = Loadout.Slots.Find(Slot))
+	{
+		if (!OldItem->IsNone())
+		{
+			FTCContainerRecord& TargetContainer = Containers.FindOrAdd(ContainerId);
+			TargetContainer.Items.FindOrAdd(*OldItem) += 1;
+		}
+	}
+
+	Loadout.Slots.Add(Slot, ItemId);
+	OnEquipmentChanged.Broadcast(CharacterId);
+	OnInventoryChanged.Broadcast();
+	return true;
+}
+
+bool UTCWorldLedgerSubsystem::UnequipSlotToContainer(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ContainerId)
+{
+	if (!CharacterId.IsValid() || Slot == ETCEquipSlot::None)
+	{
+		return false;
+	}
+
+	FTCEquipmentLoadout* Loadout = EquipmentLoadouts.Find(CharacterId);
+	if (!Loadout)
+	{
+		return false;
+	}
+
+	FName OldItem;
+	if (!Loadout->Slots.RemoveAndCopyValue(Slot, OldItem) || OldItem.IsNone())
+	{
+		return false;
+	}
+
+	FTCContainerRecord& TargetContainer = Containers.FindOrAdd(ContainerId);
+	TargetContainer.Items.FindOrAdd(OldItem) += 1;
+
+	OnEquipmentChanged.Broadcast(CharacterId);
+	OnInventoryChanged.Broadcast();
+	return true;
+}
+
+FName UTCWorldLedgerSubsystem::GetEquippedItem(const FTCEntityId& CharacterId, ETCEquipSlot Slot) const
+{
+	if (const FTCEquipmentLoadout* Loadout = EquipmentLoadouts.Find(CharacterId))
+	{
+		if (const FName* Found = Loadout->Slots.Find(Slot))
+		{
+			return *Found;
+		}
+	}
+	return NAME_None;
+}
+
+FTCEquipmentLoadout UTCWorldLedgerSubsystem::GetEquipmentLoadout(const FTCEntityId& CharacterId) const
+{
+	if (const FTCEquipmentLoadout* Loadout = EquipmentLoadouts.Find(CharacterId))
+	{
+		return *Loadout;
+	}
+	return FTCEquipmentLoadout();
 }
 
 int32 UTCWorldLedgerSubsystem::LootAllItems(FName FromContainer, FName ToContainer)
@@ -257,6 +405,7 @@ bool UTCWorldLedgerSubsystem::MoveItem(FName FromContainer, FName ToContainer, F
 	Event.PayloadName = ItemId;
 	Event.PayloadInt = Count;
 	EmitWorldEvent(Event);
+	OnInventoryChanged.Broadcast();
 
 	return true;
 }
@@ -404,6 +553,24 @@ bool UTCWorldLedgerSubsystem::ExportSaveSection(TSharedPtr<FJsonObject>& OutSect
 	}
 	Section->SetArrayField(TCWorldLedgerJson::KeyCorpses, CorpseArray);
 
+	TArray<TSharedPtr<FJsonValue>> EquipArray;
+	for (const TPair<FTCEntityId, FTCEquipmentLoadout>& Pair : EquipmentLoadouts)
+	{
+		TSharedPtr<FJsonObject> Item = MakeShared<FJsonObject>();
+		Item->SetStringField(TEXT("EntityId"), Pair.Key.ToString());
+		TSharedPtr<FJsonObject> SlotsJson = MakeShared<FJsonObject>();
+		for (const TPair<ETCEquipSlot, FName>& SlotPair : Pair.Value.Slots)
+		{
+			if (!SlotPair.Value.IsNone())
+			{
+				SlotsJson->SetStringField(TCWorldLedgerJson::EquipSlotToString(SlotPair.Key), SlotPair.Value.ToString());
+			}
+		}
+		Item->SetObjectField(TEXT("Slots"), SlotsJson);
+		EquipArray.Add(MakeShared<FJsonValueObject>(Item));
+	}
+	Section->SetArrayField(TCWorldLedgerJson::KeyEquipment, EquipArray);
+
 	OutSection = Section;
 	return true;
 }
@@ -423,6 +590,7 @@ bool UTCWorldLedgerSubsystem::ImportSaveSection(const TSharedPtr<FJsonObject>& I
 	TMap<FName, FTCContainerRecord> NewContainers;
 	TMap<FName, FName> NewQuests;
 	TSet<FTCEntityId> NewCorpses;
+	TMap<FTCEntityId, FTCEquipmentLoadout> NewEquipment;
 
 	const TSharedPtr<FJsonObject>* FactsJson = nullptr;
 	if (InSection->TryGetObjectField(TCWorldLedgerJson::KeyFacts, FactsJson) && FactsJson && FactsJson->IsValid())
@@ -580,6 +748,39 @@ bool UTCWorldLedgerSubsystem::ImportSaveSection(const TSharedPtr<FJsonObject>& I
 		}
 	}
 
+	const TArray<TSharedPtr<FJsonValue>>* EquipArray = nullptr;
+	if (InSection->TryGetArrayField(TCWorldLedgerJson::KeyEquipment, EquipArray) && EquipArray)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *EquipArray)
+		{
+			const TSharedPtr<FJsonObject>* Item = nullptr;
+			if (!Value.IsValid() || !Value->TryGetObject(Item) || !Item)
+			{
+				continue;
+			}
+			FString EntityIdStr;
+			if (!(*Item)->TryGetStringField(TEXT("EntityId"), EntityIdStr))
+			{
+				continue;
+			}
+			FTCEquipmentLoadout Loadout;
+			const TSharedPtr<FJsonObject>* SlotsJson = nullptr;
+			if ((*Item)->TryGetObjectField(TEXT("Slots"), SlotsJson) && SlotsJson && SlotsJson->IsValid())
+			{
+				for (const TPair<FString, TSharedPtr<FJsonValue>>& SlotPair : (*SlotsJson)->Values)
+				{
+					FString ItemIdStr;
+					const ETCEquipSlot Slot = TCWorldLedgerJson::EquipSlotFromString(SlotPair.Key);
+					if (Slot != ETCEquipSlot::None && SlotPair.Value.IsValid() && SlotPair.Value->TryGetString(ItemIdStr))
+					{
+						Loadout.Slots.Add(Slot, FName(*ItemIdStr));
+					}
+				}
+			}
+			NewEquipment.Add(FTCEntityId(FName(*EntityIdStr)), Loadout);
+		}
+	}
+
 	Facts = MoveTemp(NewFacts);
 	AlertLevels = MoveTemp(NewAlerts);
 	PersonaTags = MoveTemp(NewPersona);
@@ -587,6 +788,13 @@ bool UTCWorldLedgerSubsystem::ImportSaveSection(const TSharedPtr<FJsonObject>& I
 	Containers = MoveTemp(NewContainers);
 	QuestStages = MoveTemp(NewQuests);
 	Corpses = MoveTemp(NewCorpses);
+	EquipmentLoadouts = MoveTemp(NewEquipment);
+
+	OnInventoryChanged.Broadcast();
+	for (const TPair<FTCEntityId, FTCEquipmentLoadout>& Pair : EquipmentLoadouts)
+	{
+		OnEquipmentChanged.Broadcast(Pair.Key);
+	}
 
 	UE_LOG(LogTCWorld, Log, TEXT("[WorldLedger] 导入完成：facts=%d checks=%d containers=%d corpses=%d"),
 		Facts.Num(), CheckLedger.Num(), Containers.Num(), Corpses.Num());

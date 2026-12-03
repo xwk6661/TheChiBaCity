@@ -91,6 +91,22 @@ namespace TCTags
 		TCCORE_API extern FNativeGameplayTag Invisible;
 		TCCORE_API extern FNativeGameplayTag Concentration;
 		TCCORE_API extern FNativeGameplayTag Dead;
+		TCCORE_API extern FNativeGameplayTag Bless;
+		TCCORE_API extern FNativeGameplayTag Burning;
+		TCCORE_API extern FNativeGameplayTag Dodging;
+		TCCORE_API extern FNativeGameplayTag Disengaged;
+	}
+
+	namespace Combat
+	{
+		TCCORE_API extern FNativeGameplayTag Ranged;
+		TCCORE_API extern FNativeGameplayTag HighGround;
+	}
+
+	namespace Data
+	{
+		TCCORE_API extern FNativeGameplayTag Damage;
+		TCCORE_API extern FNativeGameplayTag Healing;
 	}
 
 	namespace Resource

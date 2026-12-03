@@ -1,7 +1,7 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成（2026-12-03 设备B实测）`——单人可玩、SUDS 对话检定闭环、6 机位视觉探针、几何巡检、8 套回归与 `CompileAllBlueprints` 均已通过；
-> M2 剩余：GE `ExecCalc` 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩复核。
+> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成 / M3 核心战斗与 UI 骨架已落地（2026-12-03 设备B实测）`——单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 13 动作法术、模块化全套 Slate UI（背包/18技能角色表/日志/拾取/暂停存读档/头顶铭牌）、9 套无头回归、`CompileAllBlueprints` 与 6 机位视觉探针均已通过；
+> M2 剩余：独立 `-game` 5 分钟双路线实机手玩复核。
 > **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
@@ -100,19 +100,22 @@
 4. **表述规范**：后续文档写“设备A/设备B”；单独出现“本机”时指读者当前所在设备，环境结论必须附实测日期与设备名。
 5. **变更留痕**：环境事实只更新本节与 `docs/01` §2；A/B 各自维护自己那一列，不替对方“推测”实测值。
 
-### 5.5 当前阶段状态（2026-12-02 更新）
+### 5.5 当前阶段状态（2026-12-03 更新）
 
-* **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` 46/46 PASS。
-* **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行；吸格/存档/规则数学/关卡烘焙 4 套回归 PASS。
-* **M2 单人闭环主干已打通**：
-  * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner；修正台阶接至高台西沿、补给箱/油桶内移、静态小队角色接管不重刷占位缸）。
-  * **数据与对话**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`import_dialogue.py` 已导入 `D_VS_GateGuard.sud`（含 `D_VS_GateGuardStrings`）并生成 `DT_Checks_VS`；`NPC_DockGuard_01` 挂载 `Talk` / `Pickpocket` / 尸体 `Loot` 动词，支持被动内心旁白、`Help`/`Guidance` 辅助、白检定锁态/线索解锁与红检定触发遭遇。
-  * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。**进战吸格已精确落格心**（防穿墙扫掠忽略自身胶囊、改用未缩放胶囊半高、SmoothStep 归位 + 精确落位），沿格移动改为"每段走到点 + 平滑转向 + 终点吸附"，战斗操作有浮动提示（未命中/超出触及/移动力不足/非我方回合）。
-  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动；HUD 按 CausalWorld 视觉语言重写（黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill、顶部浮动提示），对话改为贴底 960×344 电影化控制台（标题横幅 / 4px 强调条台词框 / 掷骰横幅 / 选项卡片 / 协助按钮）；`Party_Cleric` 自动扇形跟随；角色接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`。
-  * **潜行姿态**：参考 CausalWorld 方案——`bCanCrouch` + 胶囊蹲伏 + 切 `ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（过渡期锁速），资产位于 `Content/Combat/Animations/Crouch/`。
-  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 159.8~190.8）；HUD/对话/战斗/潜行四张实机截图核验通过。
-* **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
-* **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
+* **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` PASS。
+* **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行。
+* **M2 / M3 核心重构已交付**：
+  * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
+  * **战斗规则与前后台重构**：
+    * 补齐 GAS `UTCDamageExecution` (`ExecCalc`)、`UTCGE_Damage_Instant`、`UTCGE_Healing_Instant` 与 UE 5.6 `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Bless`/`Burning`/`Dodging`/`Disengaged`/`Prone`/`HighGround`），`UTCAttributeSet` 支持 `TempHealth` 优先吸收伤害与 `Dash` 移动上限翻倍；
+    * 新增 `UTCCombatActionCatalog`（13 个动作与法术：`Attack`、`RangedAttack`、`PowerStrike`、`Shove`、`SacredFlame`、`CureWounds`、`HealingWord`、`Bless`、`FireBomb` 1 格 AoE、`UsePotion`、`Dash`、`Disengage`、`Dodge`）及 `UTCItemCatalog`（14 件物品与装备系统：武器/护甲/盾牌/饰品自动重算 AC 与武器骰），并实现全 5e 优势/劣势抵消、高地 `+2`、半/3/4/全掩体、祝福 `+1d4` 与燃烧 `1d4` 回合初结算；
+    * 修复足底坐标原点偏高导致的射线越掩体 Bug 与 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为 `INDEX_NONE` 的坐标 Bug；前端支持鼠标实时悬停命中率/伤害区间/掩体/借机威胁格预测、路径折线、AoE 预览与调试射线反馈、`[1-9]` 选招+点击释放、战时 AI 高地/掩体/推撞决策及 `0.45s` 动作停顿。
+  * **完整游戏标准模块化 UI（0-Tick Slate + 头顶 3D 铭牌）**：
+    * 按黑曜石+暗金视觉规范拆分为 `TCUIStyle`、`STCInventoryPanel`（纸娃娃装备槽 + 分类筛选 + 详情检查 + 负重/金币）、`STCCharacterSheetPanel`（六维/AC 拆解 + `DT_Skills` 18 项技能与内心声线 + 战斗技能法术书）、`STCQuestJournalPanel`（任务阶段/线索事实/守卫警戒）、`STCLootPanel`（箱子与阵亡尸体战利品弹窗）、`STCPauseMenuPanel`（3 槽原子存读档）及重构 `STCHUDOverlayWidget`（BG3 风格先攻条、小队卡、动作经济点、实时悬停预测卡、1–9 技能栏与可折叠战况日志）；
+    * 场景角色接入屏幕空间 `UWidgetComponent` 头顶动态血条与状态铭牌（`-nullrhi`/`-TCVisualProbes` 下自动跳过）。
+  * **潜行姿态**：`bCanCrouch` + 胶囊蹲伏 + `ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇。
+  * **验收**：**9** 套无头回归全 PASS（`Status=PASS`，`SuiteCount=9`，`FailureCount=0`）；`CompileAllBlueprints` 0 错误 0 警告；6 机位 SceneCapture 探针退出码 0；战斗 HUD / 背包 / 角色属性 1600×900 实机截图核验通过。
+* **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验（含装备/卸装/消耗品/拾取/存读档/取消专注 Server RPC）、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
@@ -129,7 +132,7 @@
 
 ---
 
-## 六、已落地工程结构（2026-12-02，设备B）
+## 六、已落地工程结构（2026-12-03，设备B）
 
 ```text
 TheChiBaCity/
@@ -142,8 +145,8 @@ TheChiBaCity/
 │   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
-│   ├── TCUI/                      # L3：本地模态栈 / STCHUDOverlayWidget（CausalWorld 风格）/ 浮动提示
-│   ├── TCAutomation/              # L3：无头回归 Runner + 8 套件 + 视觉探针 + TC.RunRegression
+│   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/背包装备/18技能角色表/日志/拾取/暂停存读档）
+│   ├── TCAutomation/              # L3：无头回归 Runner + 9 套件 + 视觉探针 + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
@@ -194,8 +197,8 @@ TheChiBaCity/
 
 > **联调/截图入口（仅带参生效，不影响正常启动）**：
 > `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
-> `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句（露出三个选项卡片）；
-> `-TCDemoCombat` 自动触发 `Enc_VS_DockGate`；`-TCDemoCrouch` 自动进入潜行姿态。
+> `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句；`-TCDemoCombat` 自动触发 `Enc_VS_DockGate` 并演示悬停预测卡片；
+> `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态。
 > 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
 
 ### 6.1 已通过的门禁证据
@@ -203,28 +206,18 @@ TheChiBaCity/
 | 门禁 | 命令 | 结果 |
 |---|---|---|
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
-| 无头启动 | `Scripts\run_headless.bat` | 退出码 0，`Game class is 'TCGameMode'`，IMC 运行时装配成功 |
-| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**8/8** 套件通过（含对话锁态/防 S/L 回退/高地 LOS 借机专注/玩家 Pawn 身份与潜行） |
-| SUDS 插件用例 | `-ExecCmds="Automation RunTests SUDSTest; Quit"` | 退出码 0 |
-| 模块自检 | 日志 | 9 个子系统全部 `初始化完成`，`InitGlobalData 完成（GAS 就绪）` |
-| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功，产出 `L_VS_DockyardGate.umap`（StarterContent 石板地面/砖墙/海面/码头建筑与照明 + Manny/Quinn 角色） |
-| 关卡验收 | `-TCRunRegression`（切片关卡） | `VS_LevelBakeAndGridCoverage` PASS：网格 225 格 / 实体 8 个 0 重复 / 出生点 4 / 探针机位 6 |
-| 数据与对话 | `import_data_tables.py` / `import_dialogue.py` | `DT_Skills`(18) / `DT_Backgrounds`(6)；`D_VS_GateGuard` + `D_VS_GateGuardStrings` + `DT_Checks_VS`(2) |
-| 蓝图编译 | `-run=CompileAllBlueprints -nullrhi` | `0 errors, 0 warnings, 0 failed to load`（含 `ABP_Unarmed` 与 Mannequins/StarterContent） |
-| 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 15 / 问题 0：落地贴合、掩体分级、取景、穿插、光源朝向全部 PASS |
-| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + CausalWorld 风格 0-Tick Slate HUD（先攻条 / 小队卡 / 任务卡 / 动作栏 / 战况日志 / 贴底对话控制台 / 浮动提示）；独立 `ATCCameraRigActor`（`WASD` 平移镜头、滚轮缩放、中键/`Q`/`R` 旋转、`F` 回中）；左键地面 NavMesh 寻路（战中 150cm 格移动）、左/右键守卫开战、`C` 潜行（`ABP_Crouch`）、多动词交互弹窗、`Tab`/左侧头像切人、`Space` 推进对话/结束回合 |
-| HUD / 对话控制台 | `-TCHudShot -TCDemoDialogue` | 贴底 960×344 电影化控制台：标题横幅（徽章 + 说话人 + 副标题）/ 4px 强调条台词框 / 掷骰横幅 / 三张选项卡（技能 · DC · 成功率 · 红检定标记）/ 协助与继续按钮；截图核验通过 |
-| 战斗 HUD | `-TCHudShot -TCDemoCombat` | 先攻序列条（第 N 轮 + 4 名参战者卡）+ 顶部浮动提示「遭遇战开始：4 名参战者，第 1 轮」+ 移动力/行动点/结束回合 + 敌方格框；截图核验通过 |
-| 潜行姿态 | `-TCHudShot -TCDemoCrouch` | `ABP_Crouch` 生效，角色明显压低屈膝；过渡期锁速；截图核验通过 |
-| 视觉探针 | `Run_Visual_Probes.bat` | 6 张图落盘 `Saved/Screenshots/L_VS_DockyardGate/`，人工多模态审图通过（Manny/Quinn 阵营分色、石板铺装、海面与海港雾效正常，无浮空/过曝/切边） |
-| 渲染基线 | 关卡内光源/后处理 | 方向光 `4.5`（`pitch=-50`，Movable）、`SkyAtmosphere` + `SkyLight(0.65)`、`ExponentialHeightFog`、暖色灯盏 `PointLight(12)`、PP `AutoExposureBias=-1.6` |
+| 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | `Regression_Summary.json` → `Status=PASS`，**9/9** 套件通过（含 `VS_CombatActionsEquipmentAndUI`：`ExecCalc`/TempHP/装备AC存档/Dash·Bless·悬停预测/18技能与UI模态） |
+| 蓝图编译 | `-run=CompileAllBlueprints -unattended -nullrhi` | `0 errors, 0 warnings, 0 failed to load` |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / 贴底对话控制台 / 背包装备 `[I]` / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 |
+| 战斗与 UI 实机核验 | `-TCHudShot -TCDemoCombat` / `-TCDemoInventory` / `-TCDemoCharSheet` | 悬停预测卡（命中%/豁免 DC/掩体提示）、动作经济栏（`结束回合 [Space]` 无遮挡）、3 栏纸娃娃背包装备、18 项技能与内心声线角色表 1600×900 截图核验通过 |
+| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/` |
+| 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（225 格 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
 
 ### 6.2 已知限制（当前版本）
 
-1. **骨骼动画待丰富**：已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（攻击/受击/死亡）与 `ABP_Crouch`（潜行待机/潜行/横移/起落过渡）；暂缺武器/法术手部装备模型与专属施法动画。
-2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产与 `GameplayCue` 在 M3 补齐。
-3. **联机未验证**：代码路径已按 Listen Server 权威实现（单人 `NM_Standalone` 允许 P0 代控小队队友回合），未做 2 人 PIE 冒烟。
-4. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向，曾在工程根生成 0 字节垃圾文件；`Scripts/*.bat` 已统一为英文输出，中文说明保留在 `docs/` 与 `rem` 之外的文档里。
+1. **骨骼动画待丰富**：已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed` 与 `ABP_Crouch`；暂缺武器/法术手部装备模型与专属施法/投掷蒙太奇。
+2. **联机未验证**：代码路径已按 Listen Server 权威与 `AssignedPlayerIndex` 归属校验实现（单人 `NM_Standalone` 允许 P0 代控小队队友），未做 2 人 PIE 冒烟。
+3. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向；`Scripts/*.bat` 已统一为纯 ASCII 英文输出。
 
 ---
 
@@ -243,6 +236,7 @@ TheChiBaCity/
 | 2026-12-03 | **UI 重构 + 蹲伏动画 + 战斗修复**：① HUD 按 CausalWorld 视觉语言重写（黑曜石/暖金/投影、标题横幅+徽章、卡片+强调条、检定 pill、浮动提示），对话改为贴底 960×344 电影化控制台；② 蹲伏接入 `ABP_Crouch` + 起身/下蹲过渡蒙太奇（资产自 CausalWorld 移植到 `Content/Combat/Animations/Crouch/`）；③ **吸格不落格心根因**：防穿墙扫掠未忽略自身胶囊 → 100% 退化为"足下临时格"，修复后 `fallback=0` 且回归新增"脚底距格心 ≤5cm"断言；④ 沿格移动重写（精确到点 + 平滑转向 + 终点吸附），攻击/移动被拒时给出中文浮动提示；⑤ 批处理脚本转纯 ASCII（cmd 按 OEM 码页解析中文会断行并误重定向） | README/03/05 |
 
 | 2026-12-03 | **全量一致性校准 + 仓库整理**：同步 HUD 重构 / 蹲伏姿态 / 战斗反馈 / 吸格修复的当前实现；`TCCore` 接口数 7→8（新增 `ITCCombatFeedbackSink`）并在 `02` 补齐契约；`03` 补「流程 C 操作拒绝与反馈」与吸格扫掠红线；`04/05/06` 同步资产入库与门禁项；README 新增 §5.6 版本控制与 Git LFS 规约、§6.0 联调截图入口、§6.1 三条视觉证据行；`.gitignore` 按 UE 标准重写、`.gitattributes` 启用 Git LFS | 全部 |
+| 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 

@@ -22,7 +22,10 @@ public:
 private:
 	void ExecuteTurn();
 
+	void FinishTurnWithBeat(const FTCEntityId& TargetEntityId, FName AttackAbilityId);
+
 	FTCEntityId CurrentEntityId;
 
 	FTimerHandle TurnTimer;
+	FTimerHandle PostActionTimer;
 };

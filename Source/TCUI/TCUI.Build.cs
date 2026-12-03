@@ -22,7 +22,8 @@ public class TCUI : ModuleRules
 			"GameplayTags",
 			"UMG",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			"InputCore"
 		});
 	}
 }

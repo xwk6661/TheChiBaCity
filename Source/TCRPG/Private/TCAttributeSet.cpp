@@ -42,6 +42,7 @@ UTCAttributeSet::UTCAttributeSet()
 	InitSpellSlot_Lv3(0.f);
 
 	InitIncomingDamage(0.f);
+	InitIncomingHealing(0.f);
 }
 
 void UTCAttributeSet::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -91,7 +92,7 @@ void UTCAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, fl
 	}
 	else if (Attribute == GetMovementBudgetUnitsAttribute())
 	{
-		NewValue = FMath::Clamp(NewValue, 0.f, FMath::Max(GetMaxMovementUnits(), 0.f));
+		NewValue = FMath::Clamp(NewValue, 0.f, FMath::Max(GetMaxMovementUnits() * 2.f, 0.f));
 	}
 	else if (Attribute == GetActionPointsAttribute() || Attribute == GetBonusActionPointsAttribute() || Attribute == GetReactionPointsAttribute())
 	{
@@ -122,14 +123,19 @@ void UTCAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 
 		if (LocalDamage > 0.f)
 		{
-			const float NewHealth = FMath::Clamp(GetHealth() - LocalDamage, 0.f, GetMaxHealth());
-			SetHealth(NewHealth);
+			ApplyDirectDamage(LocalDamage, Data.EffectSpec.GetContext());
+		}
+		return;
+	}
 
-			UE_LOG(LogTCRPG, Verbose, TEXT("[AttributeSet] 受到 %.1f 伤害，剩余 %.1f/%.1f"),
-				LocalDamage, GetHealth(), GetMaxHealth());
+	if (Data.EvaluatedData.Attribute == GetIncomingHealingAttribute())
+	{
+		const float LocalHealing = GetIncomingHealing();
+		SetIncomingHealing(0.f);
 
-			CheckConcentrationSave(LocalDamage);
-			OnDamaged.Broadcast(LocalDamage, Data.EffectSpec.GetContext());
+		if (LocalHealing > 0.f)
+		{
+			ApplyDirectHealing(LocalHealing);
 		}
 		return;
 	}
@@ -150,11 +156,40 @@ void UTCAttributeSet::ApplyDirectDamage(float Damage, const FGameplayEffectConte
 		return;
 	}
 
-	const float NewHealth = FMath::Clamp(GetHealth() - Damage, 0.f, GetMaxHealth());
-	SetHealth(NewHealth);
+	float RemainingDamage = Damage;
+	const float CurrentTemp = GetTempHealth();
+	if (CurrentTemp > 0.f)
+	{
+		const float Absorbed = FMath::Min(CurrentTemp, RemainingDamage);
+		SetTempHealth(CurrentTemp - Absorbed);
+		RemainingDamage -= Absorbed;
+	}
+
+	if (RemainingDamage > 0.f)
+	{
+		const float NewHealth = FMath::Clamp(GetHealth() - RemainingDamage, 0.f, GetMaxHealth());
+		SetHealth(NewHealth);
+	}
+
+	UE_LOG(LogTCRPG, Verbose, TEXT("[AttributeSet] 受到 %.1f 伤害（TempHP=%.1f，HP=%.1f/%.1f）"),
+		Damage, GetTempHealth(), GetHealth(), GetMaxHealth());
 
 	CheckConcentrationSave(Damage);
 	OnDamaged.Broadcast(Damage, Context);
+}
+
+void UTCAttributeSet::ApplyDirectHealing(float Healing)
+{
+	if (Healing <= 0.f)
+	{
+		return;
+	}
+
+	const float NewHealth = FMath::Clamp(GetHealth() + Healing, 0.f, GetMaxHealth());
+	SetHealth(NewHealth);
+
+	UE_LOG(LogTCRPG, Verbose, TEXT("[AttributeSet] 恢复 %.1f 生命（%.1f/%.1f）"),
+		Healing, GetHealth(), GetMaxHealth());
 }
 
 void UTCAttributeSet::CheckConcentrationSave(float Damage)

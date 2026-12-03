@@ -132,14 +132,21 @@ public:
 	FGameplayAttributeData IncomingDamage;
 	TC_ATTRIBUTE_ACCESSORS(UTCAttributeSet, IncomingDamage);
 
+	UPROPERTY(BlueprintReadOnly, Category = "TC|Attributes")
+	FGameplayAttributeData IncomingHealing;
+	TC_ATTRIBUTE_ACCESSORS(UTCAttributeSet, IncomingHealing);
+
 	/** 伤害落地回调（TCCombat 用于专注 CON 豁免与死亡分流） */
 	FTCOnAttributeDamaged OnDamaged;
 
 	/** 回合开始重置行动/附赠/反应/移动预算 */
 	void ResetTurnResources(bool bIsSurprised);
 
-	/** 服务端直接结算伤害（M2 过渡：GE ExecCalc 资产就绪后由 GE 接管，仍是本 Set 唯一权威） */
+	/** 服务端直接结算伤害（仅兼容过渡或非 GE 场景；正式战斗走 UTCGE_Damage_Instant + UTCDamageExecution） */
 	void ApplyDirectDamage(float Damage, const FGameplayEffectContextHandle& Context);
+
+	/** 服务端直接治疗 */
+	void ApplyDirectHealing(float Healing);
 
 	/** 受伤后专注 CON 豁免（DC = max(10, floor(Damage/2))，失败移除全部专注 GE） */
 	void CheckConcentrationSave(float Damage);

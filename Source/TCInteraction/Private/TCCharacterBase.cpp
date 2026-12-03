@@ -9,6 +9,8 @@
 #include "TCDialogueManagerSubsystem.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCGameplayAbility_Attack.h"
+#include "TCItemCatalog.h"
+#include "TCRuleResolver.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
@@ -20,6 +22,14 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
+#include "Styling/AppStyle.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Text/STextBlock.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -111,6 +121,14 @@ ATCCharacterBase::ATCCharacterBase()
 	TopDownCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("TopDownCamera"));
 	TopDownCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	TopDownCamera->bUsePawnControlRotation = false;
+
+	OverheadPlateComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("OverheadPlate"));
+	OverheadPlateComponent->SetupAttachment(GetCapsuleComponent());
+	OverheadPlateComponent->SetRelativeLocation(FVector(0.f, 0.f, 122.f));
+	OverheadPlateComponent->SetWidgetSpace(EWidgetSpace::Screen);
+	OverheadPlateComponent->SetDrawAtDesiredSize(true);
+	OverheadPlateComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OverheadPlateComponent->SetVisibility(false);
 }
 
 void ATCCharacterBase::OnConstruction(const FTransform& Transform)
@@ -141,6 +159,7 @@ void ATCCharacterBase::BeginPlay()
 
 	RegisterWithSubsystems();
 	ApplyBaseAttributes();
+	InitStarterEquipmentAndInventory();
 
 	if (HasAuthority() && AbilitySystemComponent)
 	{
@@ -168,8 +187,49 @@ void ATCCharacterBase::BeginPlay()
 			{
 				Self->PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01"), false);
 			}
+			Self->RefreshOverheadPlate();
 		});
 	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			TWeakObjectPtr<ATCCharacterBase> WeakOwner(this);
+			Ledger->OnEquipmentChanged.AddWeakLambda(this, [WeakOwner](const FTCEntityId& ChangedId)
+			{
+				if (ATCCharacterBase* Self = WeakOwner.Get())
+				{
+					if (Self->EntityId == ChangedId)
+					{
+						Self->SyncArmorClassFromEquipment();
+						Self->RefreshOverheadPlate();
+					}
+				}
+			});
+		}
+
+		if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+		{
+			TWeakObjectPtr<ATCCharacterBase> WeakOwner(this);
+			TurnManager->OnTurnStarted.AddWeakLambda(this, [WeakOwner](FTCEntityId, int32)
+			{
+				if (ATCCharacterBase* Self = WeakOwner.Get())
+				{
+					Self->RefreshOverheadPlate();
+				}
+			});
+			TurnManager->OnCombatPhaseChanged.AddWeakLambda(this, [WeakOwner](ETCCombatPhase, ETCCombatPhase)
+			{
+				if (ATCCharacterBase* Self = WeakOwner.Get())
+				{
+					Self->RefreshOverheadPlate();
+				}
+			});
+		}
+	}
+
+	InitOverheadPlate();
 }
 
 void ATCCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -487,6 +547,7 @@ void ATCCharacterBase::SetStealthMode(bool bEnable)
 
 	// 3. 播放过渡蒙太奇，过渡期间锁速，避免"蹲着滑行"
 	PlayStanceTransition(bEnable);
+	RefreshOverheadPlate();
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Stance] %s %s（过渡 %.2fs）"),
 		*EntityId.ToString(), bEnable ? TEXT("进入潜行") : TEXT("退出潜行"), 0.52f);
@@ -604,6 +665,12 @@ void ATCCharacterBase::HandleDeath()
 			if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
 			{
 				Ledger->AddItemToContainer(CorpseId, FName(TEXT("Key_DockGate")), 1);
+				Ledger->AddItemToContainer(CorpseId, FName(TEXT("Potion_Healing")), 1);
+			}
+			else if (EntityId.Id == FName(TEXT("NPC_DockGuard_02")))
+			{
+				Ledger->AddItemToContainer(CorpseId, FName(TEXT("Weapon_LightCrossbow")), 1);
+				Ledger->AddItemToContainer(CorpseId, FName(TEXT("Bomb_AlchemistFire")), 1);
 			}
 
 			FTCWorldEvent DeathEvent;
@@ -614,8 +681,203 @@ void ATCCharacterBase::HandleDeath()
 		}
 	}
 
+	RefreshOverheadPlate();
+
 	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 阵亡，已转尸体容器 Corpse_%s"),
 		*EntityId.ToString(), *EntityId.ToString());
+}
+
+void ATCCharacterBase::InitStarterEquipmentAndInventory()
+{
+	if (!HasAuthority() || !EntityId.IsValid())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger)
+	{
+		return;
+	}
+
+	// 仅在尚未装配过装备时写入初始配置（保护读档结果）
+	const FTCEquipmentLoadout Existing = Ledger->GetEquipmentLoadout(EntityId);
+	if (Existing.Slots.Num() == 0)
+	{
+		if (EntityId.Id == FName(TEXT("Party_Investigator")))
+		{
+			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::MainHand, FName(TEXT("Weapon_Longsword")));
+			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::Armor, FName(TEXT("Armor_Leather")));
+			// 仅在首次初始化小队背包时补发初始物资（避免读档或测试污染）
+			if (Ledger->GetContainer(FName(TEXT("Player_Inventory"))) == nullptr)
+			{
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Weapon_LightCrossbow")), 1);
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Potion_Healing")), 2);
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Bomb_AlchemistFire")), 1);
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Tool_ThievesTools")), 1);
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")), 25);
+			}
+		}
+		else if (EntityId.Id == FName(TEXT("Party_Cleric")))
+		{
+			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::MainHand, FName(TEXT("Weapon_Mace")));
+			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::Armor, FName(TEXT("Armor_ScaleMail")));
+			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::OffHand, FName(TEXT("Shield_Buckler")));
+		}
+	}
+
+	SyncArmorClassFromEquipment();
+}
+
+void ATCCharacterBase::SyncArmorClassFromEquipment()
+{
+	if (!HasAuthority() || !AttributeSet || !AbilitySystemComponent || !EntityId.IsValid())
+	{
+		return;
+	}
+
+	const FTCEquipmentLoadout Loadout = GetWorld() && GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>()
+		? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>()->GetEquipmentLoadout(EntityId)
+		: FTCEquipmentLoadout();
+	if (Loadout.Slots.Num() == 0)
+	{
+		return;
+	}
+
+	const int32 DexMod = UTCRuleResolver::GetAbilityModifierFromASC(AbilitySystemComponent, TCTags::Ability::Dexterity);
+	const int32 BaseFallback = FMath::RoundToInt(AttributeSet->GetArmorClass());
+	const int32 ComputedAC = UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, BaseFallback, ETCCoverLevel::None, nullptr);
+	AttributeSet->SetArmorClass(static_cast<float>(ComputedAC));
+}
+
+void ATCCharacterBase::InitOverheadPlate()
+{
+	if (!OverheadPlateComponent
+		|| IsRunningDedicatedServer()
+		|| FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCVisualProbes")))
+	{
+		return;
+	}
+
+	OverheadPlateBox = SNew(SVerticalBox);
+	OverheadPlateComponent->SetSlateWidget(OverheadPlateBox.ToSharedRef());
+	OverheadPlateComponent->SetVisibility(true);
+	RefreshOverheadPlate();
+}
+
+void ATCCharacterBase::RefreshOverheadPlate()
+{
+	if (!OverheadPlateBox.IsValid() || !OverheadPlateComponent)
+	{
+		return;
+	}
+
+	OverheadPlateBox->ClearChildren();
+
+	if (!IsCombatAlive())
+	{
+		OverheadPlateComponent->SetVisibility(false);
+		return;
+	}
+	OverheadPlateComponent->SetVisibility(true);
+
+	const float HP = AttributeSet ? AttributeSet->GetHealth() : 0.f;
+	const float MaxHP = AttributeSet ? FMath::Max(1.f, AttributeSet->GetMaxHealth()) : 1.f;
+	const float TempHP = AttributeSet ? AttributeSet->GetTempHealth() : 0.f;
+	const int32 AC = AttributeSet ? FMath::RoundToInt(AttributeSet->GetArmorClass()) : 10;
+
+	const bool bIsParty = (AssignedPlayerIndex >= 0);
+	const UWorld* World = GetWorld();
+	const UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	const bool bActiveTurn = TurnManager && TurnManager->IsInCombat() && (TurnManager->GetActiveEntityId() == EntityId);
+
+	const FLinearColor BarColor = bIsParty
+		? FLinearColor(0.25f, 0.85f, 0.45f, 1.f)
+		: FLinearColor(0.88f, 0.24f, 0.24f, 1.f);
+	const FLinearColor BorderColor = bActiveTurn
+		? FLinearColor(1.0f, 0.85f, 0.30f, 1.f)
+		: (bIsParty ? FLinearColor(0.32f, 0.62f, 0.92f, 0.85f) : FLinearColor(0.70f, 0.22f, 0.22f, 0.85f));
+
+	const float Ratio = FMath::Clamp(HP / MaxHP, 0.f, 1.f);
+	constexpr float BarWidth = 86.f;
+
+	FString StatusSuffix;
+	if (bIsStealthMode)
+	{
+		StatusSuffix += TEXT(" [潜行]");
+	}
+	if (AbilitySystemComponent)
+	{
+		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Prone)) StatusSuffix += TEXT(" [倒地]");
+		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Burning)) StatusSuffix += TEXT(" [燃烧]");
+		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Bless)) StatusSuffix += TEXT(" [祝福]");
+		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dodging)) StatusSuffix += TEXT(" [回避]");
+	}
+
+	const FString DisplayName = UTCItemCatalog::GetCharacterProfile(EntityId).DisplayName + StatusSuffix;
+
+	OverheadPlateBox->AddSlot()
+	.AutoHeight()
+	[
+		SNew(SBorder)
+		.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+		.BorderBackgroundColor(BorderColor)
+		.Padding(FMargin(1.f))
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.85f))
+			.Padding(FMargin(6.f, 3.f))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(FString::Printf(TEXT("%s%s"), bActiveTurn ? TEXT("▶ ") : TEXT(""), *DisplayName)))
+					.ColorAndOpacity(FSlateColor(bActiveTurn ? FLinearColor(1.f, 0.88f, 0.40f) : FLinearColor(0.95f, 0.96f, 0.98f)))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[
+						SNew(SBox)
+						.WidthOverride(BarWidth)
+						.HeightOverride(5.f)
+						[
+							SNew(SBorder)
+							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+							.BorderBackgroundColor(FLinearColor(0.08f, 0.09f, 0.12f, 1.f))
+							.Padding(FMargin(1.f))
+							[
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot().AutoWidth()
+								[
+									SNew(SBox)
+									.WidthOverride(BarWidth * Ratio)
+									[
+										SNew(SBorder)
+										.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+										.BorderBackgroundColor(BarColor)
+									]
+								]
+							]
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(5.f, 0.f, 0.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(TempHP > 0.f
+							? FString::Printf(TEXT("%.0f+%.0f/%.0f · AC%d"), HP, TempHP, MaxHP, AC)
+							: FString::Printf(TEXT("%.0f/%.0f · AC%d"), HP, MaxHP, AC)))
+						.ColorAndOpacity(FSlateColor(FLinearColor(0.75f, 0.80f, 0.88f)))
+					]
+				]
+			]
+		]
+	];
 }
 
 TArray<FTCAffordanceOption> ATCCharacterBase::GetAffordanceOptions(const FTCEntityId& InteractorId) const

@@ -9,6 +9,9 @@
 #include "TCGridSubsystem.h"
 #include "TCRuleResolver.h"
 #include "TCGameplayAbility_Attack.h"
+#include "TCCombatActionCatalog.h"
+#include "TCItemCatalog.h"
+#include "TCStatusEffects.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCSaveSubsystem.h"
@@ -33,6 +36,19 @@ namespace
 	constexpr float EncounterPullRadiusCm = 2400.f;
 	constexpr float SnapTransitionSeconds = 0.3f;
 	constexpr int32 InitiativeSurprisedPenalty = -100;
+
+	FTCCellCoord ResolveCellWithFallback(const ITCGridQueryService* Grid, const FVector& FootPos)
+	{
+		FTCCellCoord Cell = Grid ? Grid->WorldToCell(FootPos) : FTCCellCoord::Invalid();
+		if (!Cell.IsValid())
+		{
+			Cell = FTCCellCoord(
+				FMath::FloorToInt(FootPos.X / 150.f),
+				FMath::FloorToInt(FootPos.Y / 150.f),
+				FootPos.Z > 100.f ? 1 : 0);
+		}
+		return Cell;
+	}
 }
 
 bool UTCTurnManagerSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -68,9 +84,37 @@ void UTCTurnManagerSubsystem::Deinitialize()
 
 	InitiativeOrder.Reset();
 	CombatantIds.Reset();
+	ActiveHoverPreview = FTCCombatHoverPreview();
+	ActiveHoverPath.Reset();
+	ActiveHoverAoECells.Reset();
 	ActiveIndex = INDEX_NONE;
 	Phase = ETCCombatPhase::Exploration;
 	Super::Deinitialize();
+}
+
+namespace
+{
+	FVector GetActorFootWorldPos(const AActor* Actor)
+	{
+		if (!Actor)
+		{
+			return FVector::ZeroVector;
+		}
+		float HalfHeight = 96.f;
+		if (const ACharacter* Char = Cast<ACharacter>(Actor))
+		{
+			if (const UCapsuleComponent* Cap = Char->GetCapsuleComponent())
+			{
+				HalfHeight = Cap->GetUnscaledCapsuleHalfHeight();
+			}
+		}
+		return Actor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight);
+	}
+
+	int32 GetGridChebyshev(const FTCCellCoord& A, const FTCCellCoord& B)
+	{
+		return FMath::Max(FMath::Abs(A.X - B.X), FMath::Abs(A.Y - B.Y));
+	}
 }
 
 void UTCTurnManagerSubsystem::PushCombatFeedback(const FText& Message, bool bIsError)
@@ -499,6 +543,33 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	}
 
 	TickTurnEffects(ETCTurnTickPhase::OnSourceTurnStart, Entry.EntityId);
+	ProcessStartOfTurnStatusEffects(Entry.EntityId);
+
+	// 燃烧持续伤害可能让当前单位倒地/阵亡
+	if (Registry)
+	{
+		if (const AActor* Actor = Registry->FindCharacter(Entry.EntityId))
+		{
+			const ITCCombatant* Combatant = Cast<ITCCombatant>(Actor);
+			if (Combatant && !Combatant->IsCombatAlive())
+			{
+				Entry.bAlive = false;
+				if (UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>())
+				{
+					Grid->ClearOccupant(Entry.EntityId);
+				}
+				if (AreAllHostilesDefeated() || AreAllPartyDefeated())
+				{
+					EndCombat();
+					return;
+				}
+				AdvanceTurn();
+				return;
+			}
+		}
+	}
+
+	ClearHoverPreview();
 
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 第 %d 轮，%s 开始行动"), RoundNumber, *Entry.EntityId.ToString());
 	OnTurnStarted.Broadcast(Entry.EntityId, RoundNumber);
@@ -648,52 +719,7 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 		Waypoints.Add(Grid->CellToWorld(PathResult.Path[Index]) + FVector(0.f, 0.f, HalfHeight));
 	}
 
-	// 借机攻击威胁格：从敌对单位邻接格（Chebyshev<=1）离开至非邻接格（>1）时触发断点
-	TArray<FTCCellCoord> OpportunityCells;
-	const bool bDisengaged = ASC && ASC->HasMatchingGameplayTag(TCTags::Action::Disengage);
-	if (!bDisengaged)
-	{
-		for (const FTCInitiativeEntry& Other : InitiativeOrder)
-		{
-			if (Other.EntityId == Entry.EntityId || !Other.bAlive)
-			{
-				continue;
-			}
-
-			AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
-			ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
-			ITCCombatant* SelfCombatant = Cast<ITCCombatant>(Actor);
-			UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
-			UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
-			if (!OtherActor || !OtherCombatant || !SelfCombatant || OtherCombatant->GetFactionTag() == SelfCombatant->GetFactionTag())
-			{
-				continue;
-			}
-
-			if (!OtherCombatant->IsCombatAlive() || !OtherAttrs || OtherAttrs->GetReactionPoints() < 1.f)
-			{
-				continue;
-			}
-
-			if (OtherASC && OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated))
-			{
-				continue;
-			}
-
-			const FTCCellCoord ThreatCell = Grid->WorldToCell(OtherActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
-			for (int32 StepIdx = 1; StepIdx < PathResult.Path.Num(); ++StepIdx)
-			{
-				const FTCCellCoord& PrevCell = PathResult.Path[StepIdx - 1];
-				const FTCCellCoord& NextCell = PathResult.Path[StepIdx];
-				const int32 PrevCheb = FMath::Max(FMath::Abs(PrevCell.X - ThreatCell.X), FMath::Abs(PrevCell.Y - ThreatCell.Y));
-				const int32 NextCheb = FMath::Max(FMath::Abs(NextCell.X - ThreatCell.X), FMath::Abs(NextCell.Y - ThreatCell.Y));
-				if (PrevCheb <= 1 && NextCheb > 1 && !OpportunityCells.Contains(NextCell))
-				{
-					OpportunityCells.Add(NextCell);
-				}
-			}
-		}
-	}
+	TArray<FTCCellCoord> OpportunityCells = FindThreateningCellsForPath(Entry.EntityId, Actor, PathResult.Path);
 
 	UTCCombatMovementComponent* Movement = Actor->FindComponentByClass<UTCCombatMovementComponent>();
 	if (!Movement)
@@ -713,7 +739,7 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	}
 
 	Attributes->SetMovementBudgetUnits(FMath::Max(0.f, static_cast<float>(Budget - PathResult.TotalCostUnits)));
-	RefreshCombatGridVisuals();
+	ClearHoverPreview();
 
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 移动 %s -> %s（%d 段，消耗 %d）"),
 		*Entry.EntityId.ToString(), *FromCell.ToString(), *Proposal.TargetCell.ToString(),
@@ -721,6 +747,77 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 
 	(void)ASC;
 	return true;
+}
+
+TArray<FTCCellCoord> UTCTurnManagerSubsystem::FindThreateningCellsForPath(const FTCEntityId& MoverId, const AActor* MoverActor, const TArray<FTCCellCoord>& Path) const
+{
+	TArray<FTCCellCoord> OpportunityCells;
+	if (!MoverActor || Path.Num() < 2)
+	{
+		return OpportunityCells;
+	}
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	ITCGridQueryService* Grid = TCGetGridQueryService(this);
+	if (!Registry || !Grid)
+	{
+		return OpportunityCells;
+	}
+
+	const UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(MoverId);
+	if (ASC && (ASC->HasMatchingGameplayTag(TCTags::Action::Disengage) || ASC->HasMatchingGameplayTag(TCTags::State::Disengaged)))
+	{
+		return OpportunityCells;
+	}
+
+	const ITCCombatant* SelfCombatant = Cast<ITCCombatant>(MoverActor);
+	if (!SelfCombatant)
+	{
+		return OpportunityCells;
+	}
+
+	for (const FTCInitiativeEntry& Other : InitiativeOrder)
+	{
+		if (Other.EntityId == MoverId || !Other.bAlive)
+		{
+			continue;
+		}
+
+		AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
+		const ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
+		const UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
+		const UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
+		if (!OtherActor || !OtherCombatant || OtherCombatant->GetFactionTag() == SelfCombatant->GetFactionTag())
+		{
+			continue;
+		}
+
+		if (!OtherCombatant->IsCombatAlive() || !OtherAttrs || OtherAttrs->GetReactionPoints() < 1.f)
+		{
+			continue;
+		}
+
+		if (OtherASC && (OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated) || OtherASC->HasMatchingGameplayTag(TCTags::State::Stunned)))
+		{
+			continue;
+		}
+
+		const FTCCellCoord ThreatCell = Grid->WorldToCell(GetActorFootWorldPos(OtherActor));
+		for (int32 StepIdx = 1; StepIdx < Path.Num(); ++StepIdx)
+		{
+			const FTCCellCoord& PrevCell = Path[StepIdx - 1];
+			const FTCCellCoord& NextCell = Path[StepIdx];
+			const int32 PrevCheb = GetGridChebyshev(PrevCell, ThreatCell);
+			const int32 NextCheb = GetGridChebyshev(NextCell, ThreatCell);
+			if (PrevCheb <= 1 && NextCheb > 1 && !OpportunityCells.Contains(NextCell))
+			{
+				OpportunityCells.Add(NextCell);
+			}
+		}
+	}
+
+	return OpportunityCells;
 }
 
 bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry)
@@ -734,7 +831,8 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 
 	UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(Entry.EntityId);
 	UTCAttributeSet* Attributes = Registry->FindAttributeSet(Entry.EntityId);
-	if (!ASC || !Attributes)
+	AActor* SourceActor = Registry->FindCharacter(Entry.EntityId);
+	if (!ASC || !Attributes || !SourceActor)
 	{
 		return false;
 	}
@@ -753,8 +851,17 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 		return false;
 	}
 
-	// 服务端权威：把目标塞进 ASC，由 ServerOnly 能力自行做触及校验与伤害结算
+	// 预先按统一规则校验触及与 LOS，避免能力中止后白白扣掉行动点
+	const FTCCombatHoverPreview Check = PreviewCombatTarget(Entry.EntityId, Proposal.AbilityId, Proposal.TargetEntityId, Proposal.TargetCell);
+	if (!Check.bExecutable)
+	{
+		EmitFeedback(Check.BlockedReason.IsEmpty() ? NSLOCTEXT("TC", "AttackIllegal", "无法攻击该目标") : Check.BlockedReason, true);
+		return false;
+	}
+
+	// 服务端权威：把目标与技能 ID 塞进 ASC，由 ServerOnly 能力走 ExecCalc 结算
 	ASC->SetPendingCombatTarget(Proposal.TargetEntityId);
+	ASC->SetPendingCombatAbilityId(Proposal.AbilityId);
 	const bool bActivated = ASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
 	ASC->ClearPendingCombatTarget();
 
@@ -766,11 +873,14 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 	}
 
 	Attributes->SetActionPoints(0.f);
-	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 攻击 %s（行动已消耗）"),
-		*Entry.EntityId.ToString(), *Proposal.TargetEntityId.ToString());
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 使用 %s 攻击 %s（行动已消耗）"),
+		*Entry.EntityId.ToString(), *Proposal.AbilityId.ToString(), *Proposal.TargetEntityId.ToString());
 
 	if (AActor* TargetActor = Registry->FindCharacter(Proposal.TargetEntityId))
 	{
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 45.f),
+			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 45.f), FColor(255, 200, 75));
+
 		const ITCCombatant* TargetCombatant = Cast<ITCCombatant>(TargetActor);
 		if (TargetCombatant && !TargetCombatant->IsCombatAlive())
 		{
@@ -781,12 +891,646 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 		}
 	}
 
-	RefreshCombatGridVisuals();
+	ClearHoverPreview();
 
 	if (AreAllHostilesDefeated() || AreAllPartyDefeated())
 	{
 		EndCombat();
 	}
+	return true;
+}
+
+bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry)
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	ITCGridQueryService* Grid = TCGetGridQueryService(this);
+	if (!World || !Registry)
+	{
+		return false;
+	}
+
+	AActor* SourceActor = Registry->FindCharacter(Entry.EntityId);
+	UTCAbilitySystemComponent* SourceASC = Registry->FindAbilitySystem(Entry.EntityId);
+	UTCAttributeSet* SourceAttrs = Registry->FindAttributeSet(Entry.EntityId);
+	const FTCCombatActionDef* ActionDef = UTCCombatActionCatalog::FindActionDef(Proposal.AbilityId);
+	if (!SourceActor || !SourceASC || !SourceAttrs || !ActionDef)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "UnknownSkill", "未知的战斗动作"), true);
+		return false;
+	}
+
+	// 1) 资源校验
+	if (ActionDef->CostType == ETCActionCostType::Action && SourceAttrs->GetActionPoints() < 1.f)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "NoActionPoint", "主行动点已用尽，结束回合后恢复"), true);
+		return false;
+	}
+	if (ActionDef->CostType == ETCActionCostType::BonusAction && SourceAttrs->GetBonusActionPoints() < 1.f)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "NoBonusActionPoint", "附赠动作已用尽，结束回合后恢复"), true);
+		return false;
+	}
+	if (ActionDef->SpellLevel == 1 && SourceAttrs->GetSpellSlot_Lv1() < 1.f)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "NoSpellSlot1", "一环法术位已耗尽"), true);
+		return false;
+	}
+	if (!ActionDef->RequiredItemId.IsNone())
+	{
+		const int32 Count = Ledger ? Ledger->GetItemCount(FName(TEXT("Player_Inventory")), ActionDef->RequiredItemId) : 0;
+		if (Count <= 0)
+		{
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "MissingConsumable", "背包中没有足够的 {0}"),
+				FText::FromString(UTCItemCatalog::GetItemDisplayName(ActionDef->RequiredItemId))), true);
+			return false;
+		}
+	}
+
+	auto ConsumeActionCost = [SourceAttrs, ActionDef, Ledger]()
+	{
+		if (ActionDef->CostType == ETCActionCostType::Action)
+		{
+			SourceAttrs->SetActionPoints(0.f);
+		}
+		else if (ActionDef->CostType == ETCActionCostType::BonusAction)
+		{
+			SourceAttrs->SetBonusActionPoints(0.f);
+		}
+		if (ActionDef->SpellLevel == 1)
+		{
+			SourceAttrs->SetSpellSlot_Lv1(FMath::Max(0.f, SourceAttrs->GetSpellSlot_Lv1() - 1.f));
+		}
+		if (!ActionDef->RequiredItemId.IsNone() && Ledger)
+		{
+			Ledger->ConsumeItem(FName(TEXT("Player_Inventory")), ActionDef->RequiredItemId, 1);
+		}
+	};
+
+	int64 SaveSeed = 0;
+	if (const UGameInstance* GI = World->GetGameInstance())
+	{
+		if (const UTCSaveSubsystem* SaveSub = GI->GetSubsystem<UTCSaveSubsystem>())
+		{
+			SaveSeed = SaveSub->GetSaveSeed();
+		}
+	}
+	const int64 ActionSeed = FTCDeterministicRandom::MakeSeed(
+		SaveSeed,
+		Entry.EntityId.DeterministicGuid,
+		FName(*FString::Printf(TEXT("%s:%.2f"), *Proposal.AbilityId.ToString(), World->GetTimeSeconds())));
+
+	// 2) 自我辅助动作：Dash / Disengage / Dodge / UsePotion
+	if (Proposal.AbilityId == FName(TEXT("Dash")))
+	{
+		ConsumeActionCost();
+		const float ExtraMove = FMath::Max(30.f, SourceAttrs->GetMaxMovementUnits());
+		SourceAttrs->SetMovementBudgetUnits(SourceAttrs->GetMovementBudgetUnits() + ExtraMove);
+		EmitFeedback(NSLOCTEXT("TC", "DashSuccess", "疾走：本回合移动力已增加 +30ft"), false);
+		RefreshCombatGridVisuals();
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("Disengage")))
+	{
+		ConsumeActionCost();
+		const FGameplayEffectContextHandle Ctx = SourceASC->MakeEffectContext();
+		const FActiveGameplayEffectHandle Handle = SourceASC->ApplyGameplayEffectToSelf(
+			UTCGE_Action_Disengage::StaticClass()->GetDefaultObject<UGameplayEffect>(), 1.f, Ctx);
+		if (Handle.IsValid())
+		{
+			FTCTurnEffectSpec Spec;
+			Spec.InstanceId = FGuid::NewGuid();
+			Spec.StatusId = FName(TEXT("Disengaged"));
+			Spec.ConditionTag = TCTags::State::Disengaged;
+			Spec.SourceId = Entry.EntityId;
+			Spec.TargetId = Entry.EntityId;
+			Spec.RemainingRounds = 1;
+			Spec.TickPhase = ETCTurnTickPhase::OnSourceTurnStart;
+			SourceASC->RegisterTurnEffect(Spec, Handle);
+		}
+		EmitFeedback(NSLOCTEXT("TC", "DisengageSuccess", "撤离：本回合移动不会触发借机攻击"), false);
+		RefreshCombatGridVisuals();
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("Dodge")))
+	{
+		ConsumeActionCost();
+		const FGameplayEffectContextHandle Ctx = SourceASC->MakeEffectContext();
+		const FActiveGameplayEffectHandle Handle = SourceASC->ApplyGameplayEffectToSelf(
+			UTCGE_Action_Dodge::StaticClass()->GetDefaultObject<UGameplayEffect>(), 1.f, Ctx);
+		if (Handle.IsValid())
+		{
+			FTCTurnEffectSpec Spec;
+			Spec.InstanceId = FGuid::NewGuid();
+			Spec.StatusId = FName(TEXT("Dodging"));
+			Spec.ConditionTag = TCTags::State::Dodging;
+			Spec.SourceId = Entry.EntityId;
+			Spec.TargetId = Entry.EntityId;
+			Spec.RemainingRounds = 1;
+			Spec.TickPhase = ETCTurnTickPhase::OnSourceTurnStart;
+			SourceASC->RegisterTurnEffect(Spec, Handle);
+		}
+		EmitFeedback(NSLOCTEXT("TC", "DodgeSuccess", "回避：直到下回合前受击处于劣势"), false);
+		RefreshCombatGridVisuals();
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("UsePotion")))
+	{
+		ConsumeActionCost();
+		FTCDiceExpr HealDice;
+		HealDice.Count = 2;
+		HealDice.Sides = 4;
+		HealDice.FlatBonus = 2;
+		const int32 HealAmount = FMath::Max(4, UTCDnDRuleLibrary::RollDiceExpr(HealDice, ActionSeed));
+		UTCCombatActionCatalog::ApplyGasHealing(SourceASC, SourceASC, static_cast<float>(HealAmount));
+		if (Ledger)
+		{
+			FTCWorldEvent HealEvent;
+			HealEvent.EventTag = TCTags::Cue::CombatHeal;
+			HealEvent.InstigatorId = Entry.EntityId;
+			HealEvent.TargetId = Entry.EntityId;
+			HealEvent.PayloadInt = HealAmount;
+			HealEvent.PayloadName = FName(TEXT("Potion_Healing"));
+			Ledger->EmitWorldEvent(HealEvent);
+		}
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "DrinkPotion", "饮用治疗药水，恢复 {0} 点生命"), FText::AsNumber(HealAmount)), false);
+		RefreshCombatGridVisuals();
+		return true;
+	}
+
+	// 3) 范围投掷：FireBomb
+	if (Proposal.AbilityId == FName(TEXT("FireBomb")))
+	{
+		if (!Grid)
+		{
+			return false;
+		}
+		const FTCCellCoord SourceCell = ResolveCellWithFallback(Grid, GetActorFootWorldPos(SourceActor));
+		FTCCellCoord CenterCell = Proposal.TargetCell;
+		if (!CenterCell.IsValid() && Proposal.TargetEntityId.IsValid())
+		{
+			if (const AActor* TargetActor = Registry->FindCharacter(Proposal.TargetEntityId))
+			{
+				CenterCell = ResolveCellWithFallback(Grid, GetActorFootWorldPos(TargetActor));
+			}
+		}
+		if (!SourceCell.IsValid() || !CenterCell.IsValid() || GetGridChebyshev(SourceCell, CenterCell) > ActionDef->RangeCells)
+		{
+			EmitFeedback(NSLOCTEXT("TC", "BombOutOfRange", "投掷点超出 6 格射程"), true);
+			return false;
+		}
+
+		ConsumeActionCost();
+		const TArray<FTCCellCoord> BlastCells = Grid->QueryAoECells(SourceCell, CenterCell, ETCAoEShape::Sphere, ActionDef->AoERadiusCells);
+		const FVector CenterWorld = Grid->CellToWorld(CenterCell);
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 55.f), CenterWorld + FVector(0.f, 0.f, 20.f), FColor(255, 115, 35));
+
+		FTCDiceExpr FireDice;
+		FireDice.Count = 1;
+		FireDice.Sides = 6;
+		FireDice.DamageTypeTag = TCTags::Damage::Fire;
+
+		int32 HitCount = 0;
+		for (const FTCInitiativeEntry& Other : InitiativeOrder)
+		{
+			if (!Other.bAlive)
+			{
+				continue;
+			}
+			AActor* UnitActor = Registry->FindCharacter(Other.EntityId);
+			if (!UnitActor)
+			{
+				continue;
+			}
+			const FTCCellCoord UnitCell = Grid->WorldToCell(GetActorFootWorldPos(UnitActor));
+			if (BlastCells.Contains(UnitCell) || FVector::Dist2D(UnitActor->GetActorLocation(), CenterWorld) <= 230.f)
+			{
+				UTCAbilitySystemComponent* TargetASC = Registry->FindAbilitySystem(Other.EntityId);
+				if (TargetASC)
+				{
+					const int32 Dmg = FMath::Max(1, UTCDnDRuleLibrary::RollDiceExpr(FireDice, FTCDeterministicRandom::DeriveSubSeed(ActionSeed, Other.EntityId.Id)));
+					UTCCombatActionCatalog::ApplyGasDamage(SourceASC, TargetASC, static_cast<float>(Dmg));
+					++HitCount;
+
+					if (const ITCCombatant* C = Cast<ITCCombatant>(UnitActor); C && C->IsCombatAlive())
+					{
+						const FGameplayEffectContextHandle BurnCtx = SourceASC->MakeEffectContext();
+						const FActiveGameplayEffectHandle BurnHandle = SourceASC->ApplyGameplayEffectToTarget(
+							UTCGE_Status_Burning::StaticClass()->GetDefaultObject<UGameplayEffect>(), TargetASC, 1.f, BurnCtx);
+						if (BurnHandle.IsValid())
+						{
+							FTCTurnEffectSpec Spec;
+							Spec.InstanceId = FGuid::NewGuid();
+							Spec.StatusId = FName(TEXT("Burning"));
+							Spec.ConditionTag = TCTags::State::Burning;
+							Spec.SourceId = Entry.EntityId;
+							Spec.TargetId = Other.EntityId;
+							Spec.RemainingRounds = 2;
+							Spec.TickPhase = ETCTurnTickPhase::OnTargetTurnStart;
+							TargetASC->RegisterTurnEffect(Spec, BurnHandle);
+						}
+					}
+					else if (UTCGridSubsystem* GridSub = World->GetSubsystem<UTCGridSubsystem>())
+					{
+						GridSub->ClearOccupant(Other.EntityId);
+					}
+
+					if (Ledger)
+					{
+						FTCWorldEvent HitEv;
+						HitEv.EventTag = TCTags::Cue::CombatHit;
+						HitEv.InstigatorId = Entry.EntityId;
+						HitEv.TargetId = Other.EntityId;
+						HitEv.PayloadInt = Dmg;
+						HitEv.PayloadName = FName(TEXT("AlchemistFire_1d6"));
+						Ledger->EmitWorldEvent(HitEv);
+					}
+				}
+			}
+		}
+
+		// 若爆炸范围内有可引爆油桶，通过 L0 ITCInteractable 解耦引爆
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Prop = *It;
+			if (!Prop || !Prop->Implements<UTCInteractable>())
+			{
+				continue;
+			}
+			if (FVector::Dist2D(Prop->GetActorLocation(), CenterWorld) <= 260.f)
+			{
+				if (ITCInteractable* Inter = Cast<ITCInteractable>(Prop))
+				{
+					const TArray<FTCAffordanceOption> Opts = Inter->GetAffordanceOptions(Entry.EntityId);
+					for (const FTCAffordanceOption& Opt : Opts)
+					{
+						if (Opt.VerbId == FName(TEXT("Ignite")) && Opt.bEnabled)
+						{
+							Inter->Server_ExecuteAffordance(Entry.EntityId, FName(TEXT("Ignite")));
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "FireBombHit", "投掷炼金烈火瓶，引燃并波及 {0} 名单位！"), FText::AsNumber(HitCount)), false);
+		ClearHoverPreview();
+		if (AreAllHostilesDefeated() || AreAllPartyDefeated())
+		{
+			EndCombat();
+		}
+		return true;
+	}
+
+	// 4) 单体目标法术/技能：Shove / SacredFlame / CureWounds / HealingWord / Bless
+	const FTCEntityId EffectiveTargetId = Proposal.TargetEntityId.IsValid()
+		? Proposal.TargetEntityId
+		: (ActionDef->TargetMode == ETCCombatTargetMode::Ally ? Entry.EntityId : FTCEntityId());
+
+	if (!EffectiveTargetId.IsValid())
+	{
+		EmitFeedback(NSLOCTEXT("TC", "NeedTarget", "请选择一个有效目标"), true);
+		return false;
+	}
+
+	const FTCCombatHoverPreview Check = PreviewCombatTarget(Entry.EntityId, Proposal.AbilityId, EffectiveTargetId, Proposal.TargetCell);
+	if (!Check.bExecutable)
+	{
+		EmitFeedback(Check.BlockedReason.IsEmpty() ? NSLOCTEXT("TC", "SkillBlocked", "无法对该目标施放") : Check.BlockedReason, true);
+		return false;
+	}
+
+	AActor* TargetActor = Registry->FindCharacter(EffectiveTargetId);
+	UTCAbilitySystemComponent* TargetASC = Registry->FindAbilitySystem(EffectiveTargetId);
+	if (!TargetActor || !TargetASC)
+	{
+		return false;
+	}
+
+	// 转向目标
+	const FVector AimDir(TargetActor->GetActorLocation().X - SourceActor->GetActorLocation().X,
+		TargetActor->GetActorLocation().Y - SourceActor->GetActorLocation().Y, 0.f);
+	if (!AimDir.IsNearlyZero())
+	{
+		SourceActor->SetActorRotation(AimDir.Rotation());
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("Shove")))
+	{
+		ConsumeActionCost();
+		const int32 AtkAth = UTCRuleResolver::GetSkillModifierFromASC(SourceASC, TCTags::Skill::Athletics, nullptr);
+		const int32 DefAth = UTCRuleResolver::GetSkillModifierFromASC(TargetASC, TCTags::Skill::Athletics, nullptr);
+		const int32 DefAcr = UTCRuleResolver::GetSkillModifierFromASC(TargetASC, TCTags::Skill::Acrobatics, nullptr);
+		const int32 RollAtk = FTCDeterministicRandom::RollDie(20, ActionSeed) + AtkAth;
+		const int32 RollDef = FTCDeterministicRandom::RollDie(20, FTCDeterministicRandom::DeriveSubSeed(ActionSeed, FName(TEXT("Def")))) + FMath::Max(DefAth, DefAcr);
+
+		if (RollAtk >= RollDef)
+		{
+			const FGameplayEffectContextHandle ProneCtx = SourceASC->MakeEffectContext();
+			const FActiveGameplayEffectHandle Handle = SourceASC->ApplyGameplayEffectToTarget(
+				UTCGE_Status_Prone::StaticClass()->GetDefaultObject<UGameplayEffect>(), TargetASC, 1.f, ProneCtx);
+			if (Handle.IsValid())
+			{
+				FTCTurnEffectSpec Spec;
+				Spec.InstanceId = FGuid::NewGuid();
+				Spec.StatusId = FName(TEXT("Prone"));
+				Spec.ConditionTag = TCTags::State::Prone;
+				Spec.SourceId = Entry.EntityId;
+				Spec.TargetId = EffectiveTargetId;
+				Spec.RemainingRounds = 1;
+				Spec.TickPhase = ETCTurnTickPhase::OnTargetTurnEnd;
+				TargetASC->RegisterTurnEffect(Spec, Handle);
+			}
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "ShoveSuccess", "推撞成功（{0} vs {1}）：目标倒地！近战攻击获得优势"),
+				FText::AsNumber(RollAtk), FText::AsNumber(RollDef)), false);
+		}
+		else
+		{
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "ShoveFail", "推撞被格挡（{0} ＜ {1}）"),
+				FText::AsNumber(RollAtk), FText::AsNumber(RollDef)), false);
+		}
+		ClearHoverPreview();
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("SacredFlame")))
+	{
+		ConsumeActionCost();
+		const int32 WisMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Wisdom);
+		const int32 Prof = FMath::RoundToInt(SourceASC->GetNumericAttribute(UTCAttributeSet::GetProficiencyBonusAttribute()));
+		const int32 SaveDC = 8 + Prof + WisMod;
+		const int32 TargetDexMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, TCTags::Ability::Dexterity);
+		const int32 SaveRoll = FTCDeterministicRandom::RollDie(20, ActionSeed);
+		const int32 SaveTotal = SaveRoll + TargetDexMod;
+
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 70.f),
+			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 50.f), FColor(255, 235, 110));
+
+		if (SaveTotal >= SaveDC)
+		{
+			if (Ledger)
+			{
+				FTCWorldEvent Ev;
+				Ev.EventTag = TCTags::Cue::CombatMiss;
+				Ev.InstigatorId = Entry.EntityId;
+				Ev.TargetId = EffectiveTargetId;
+				Ev.PayloadName = FName(TEXT("SacredFlame_Saved"));
+				Ledger->EmitWorldEvent(Ev);
+			}
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "SacredFlameSaved", "圣火术被目标敏捷豁免（{0} >= DC {1}）"),
+				FText::AsNumber(SaveTotal), FText::AsNumber(SaveDC)), false);
+		}
+		else
+		{
+			FTCDiceExpr RadiantDice;
+			RadiantDice.Count = 1;
+			RadiantDice.Sides = 8;
+			RadiantDice.DamageTypeTag = TCTags::Damage::Radiant;
+			const int32 Dmg = FMath::Max(1, UTCDnDRuleLibrary::RollDiceExpr(RadiantDice, FTCDeterministicRandom::DeriveSubSeed(ActionSeed, FName(TEXT("Dmg")))));
+			UTCCombatActionCatalog::ApplyGasDamage(SourceASC, TargetASC, static_cast<float>(Dmg));
+			if (Ledger)
+			{
+				FTCWorldEvent Ev;
+				Ev.EventTag = TCTags::Cue::CombatHit;
+				Ev.InstigatorId = Entry.EntityId;
+				Ev.TargetId = EffectiveTargetId;
+				Ev.PayloadInt = Dmg;
+				Ev.PayloadName = FName(TEXT("SacredFlame_1d8_Radiant"));
+				Ledger->EmitWorldEvent(Ev);
+			}
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "SacredFlameHit", "圣火术命中（豁免 {0} ＜ DC {1}），造成 {2} 点光耀伤害！"),
+				FText::AsNumber(SaveTotal), FText::AsNumber(SaveDC), FText::AsNumber(Dmg)), false);
+
+			const ITCCombatant* C = Cast<ITCCombatant>(TargetActor);
+			if (C && !C->IsCombatAlive() && Grid)
+			{
+				if (UTCGridSubsystem* GridSub = World->GetSubsystem<UTCGridSubsystem>())
+				{
+					GridSub->ClearOccupant(EffectiveTargetId);
+				}
+			}
+		}
+
+		ClearHoverPreview();
+		if (AreAllHostilesDefeated() || AreAllPartyDefeated())
+		{
+			EndCombat();
+		}
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("CureWounds")) || Proposal.AbilityId == FName(TEXT("HealingWord")))
+	{
+		ConsumeActionCost();
+		const int32 WisMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Wisdom);
+		FTCDiceExpr HealDice;
+		HealDice.Count = 1;
+		HealDice.Sides = (Proposal.AbilityId == FName(TEXT("CureWounds"))) ? 8 : 4;
+		HealDice.FlatBonus = FMath::Max(1, WisMod);
+		const int32 Heal = FMath::Max(2, UTCDnDRuleLibrary::RollDiceExpr(HealDice, ActionSeed));
+		UTCCombatActionCatalog::ApplyGasHealing(SourceASC, TargetASC, static_cast<float>(Heal));
+
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 60.f),
+			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 60.f), FColor(90, 235, 140));
+
+		if (Ledger)
+		{
+			FTCWorldEvent Ev;
+			Ev.EventTag = TCTags::Cue::CombatHeal;
+			Ev.InstigatorId = Entry.EntityId;
+			Ev.TargetId = EffectiveTargetId;
+			Ev.PayloadInt = Heal;
+			Ev.PayloadName = Proposal.AbilityId;
+			Ledger->EmitWorldEvent(Ev);
+		}
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "HealCast", "{0}：为 {1} 恢复 {2} 点生命"),
+			ActionDef->DisplayName, FText::FromString(UTCItemCatalog::GetCharacterProfile(EffectiveTargetId).DisplayName), FText::AsNumber(Heal)), false);
+		ClearHoverPreview();
+		return true;
+	}
+
+	if (Proposal.AbilityId == FName(TEXT("Bless")))
+	{
+		ConsumeActionCost();
+		// 专注互斥：先顶掉旧专注
+		SourceASC->RemoveAllConcentrationEffects();
+		if (SourceASC->HasMatchingGameplayTag(TCTags::State::Concentration))
+		{
+			SourceASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
+		}
+
+		// 给目标友军与附近另一名队友（小队整体受福）挂载 Bless
+		int32 BlessedCount = 0;
+		for (const FTCInitiativeEntry& UnitEntry : InitiativeOrder)
+		{
+			if (UnitEntry.PlayerIndex < 0 || !UnitEntry.bAlive)
+			{
+				continue;
+			}
+			if (UTCAbilitySystemComponent* AllyASC = Registry->FindAbilitySystem(UnitEntry.EntityId))
+			{
+				const FGameplayEffectContextHandle BlessCtx = SourceASC->MakeEffectContext();
+				const FActiveGameplayEffectHandle Handle = SourceASC->ApplyGameplayEffectToTarget(
+					UTCGE_Status_Bless::StaticClass()->GetDefaultObject<UGameplayEffect>(), AllyASC, 1.f, BlessCtx);
+				if (Handle.IsValid())
+				{
+					FTCTurnEffectSpec Spec;
+					Spec.InstanceId = FGuid::NewGuid();
+					Spec.StatusId = FName(TEXT("Bless"));
+					Spec.ConditionTag = TCTags::State::Bless;
+					Spec.SourceId = Entry.EntityId;
+					Spec.TargetId = UnitEntry.EntityId;
+					Spec.RemainingRounds = 3;
+					Spec.TickPhase = ETCTurnTickPhase::OnSourceTurnStart;
+					Spec.bIsConcentration = true;
+					AllyASC->RegisterTurnEffect(Spec, Handle);
+					++BlessedCount;
+				}
+			}
+		}
+		SourceASC->AddLooseGameplayTag(TCTags::State::Concentration);
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 60.f),
+			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 60.f), FColor(255, 220, 90));
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "BlessCast", "祝福术（专注）：已赐福 {0} 名队友命中 +1d4（持续 3 轮）"), FText::AsNumber(BlessedCount)), false);
+		ClearHoverPreview();
+		return true;
+	}
+
+	return false;
+}
+
+void UTCTurnManagerSubsystem::ProcessStartOfTurnStatusEffects(const FTCEntityId& EntityId)
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!Registry)
+	{
+		return;
+	}
+
+	UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(EntityId);
+	if (!ASC)
+	{
+		return;
+	}
+
+	if (ASC->HasMatchingGameplayTag(TCTags::State::Burning))
+	{
+		FTCDiceExpr BurnDice;
+		BurnDice.Count = 1;
+		BurnDice.Sides = 4;
+		BurnDice.DamageTypeTag = TCTags::Damage::Fire;
+		const int64 Seed = FTCDeterministicRandom::MakeSeed(RoundNumber * 97, EntityId.DeterministicGuid, FName(TEXT("BurnTick")));
+		const int32 BurnDmg = FMath::Max(1, UTCDnDRuleLibrary::RollDiceExpr(BurnDice, Seed));
+		UTCCombatActionCatalog::ApplyGasDamage(nullptr, ASC, static_cast<float>(BurnDmg));
+
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			FTCWorldEvent BurnEv;
+			BurnEv.EventTag = TCTags::Cue::CombatHit;
+			BurnEv.InstigatorId = EntityId;
+			BurnEv.TargetId = EntityId;
+			BurnEv.PayloadInt = BurnDmg;
+			BurnEv.PayloadName = FName(TEXT("Burning_1d4_Fire"));
+			Ledger->EmitWorldEvent(BurnEv);
+		}
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "BurnTick", "{0} 受到燃烧持续伤害 {1} 点"),
+			FText::FromString(UTCItemCatalog::GetCharacterProfile(EntityId).DisplayName), FText::AsNumber(BurnDmg)), false);
+	}
+}
+
+bool UTCTurnManagerSubsystem::CancelConcentration(const FTCEntityId& EntityId)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return false;
+	}
+
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	UTCAbilitySystemComponent* SourceASC = Registry ? Registry->FindAbilitySystem(EntityId) : nullptr;
+	if (!SourceASC)
+	{
+		return false;
+	}
+
+	int32 TotalRemoved = 0;
+	for (const FTCEntityId& UnitId : Registry->GetAllEntityIds())
+	{
+		if (UTCAbilitySystemComponent* UnitASC = Registry->FindAbilitySystem(UnitId))
+		{
+			TotalRemoved += UnitASC->RemoveAllConcentrationEffects();
+		}
+	}
+	if (SourceASC->HasMatchingGameplayTag(TCTags::State::Concentration))
+	{
+		SourceASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
+	}
+
+	if (TotalRemoved > 0)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "ConcDropped", "已主动取消专注法术"), false);
+		OnTurnStarted.Broadcast(GetActiveEntityId(), RoundNumber);
+		return true;
+	}
+	return false;
+}
+
+bool UTCTurnManagerSubsystem::UseConsumableItem(const FTCEntityId& ActorId, FName ItemId)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return false;
+	}
+
+	const FTCItemDef* ItemDef = UTCItemCatalog::FindItem(ItemId);
+	if (!ItemDef || !ItemDef->bConsumable)
+	{
+		return false;
+	}
+
+	if (IsInCombat())
+	{
+		FTCCombatActionProposal Proposal;
+		Proposal.ActorId = ActorId;
+		Proposal.AbilityId = ItemDef->UseAbilityId.IsNone() ? FName(TEXT("UsePotion")) : ItemDef->UseAbilityId;
+		Proposal.TargetEntityId = ActorId;
+		const int32 CallerIdx = GetActivePlayerIndex() >= 0 ? GetActivePlayerIndex() : 0;
+		return SubmitProposal(Proposal, World->GetNetMode() == NM_Standalone ? 0 : CallerIdx);
+	}
+
+	// 非战斗自由使用（如饮用治疗药水）
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+	UTCAbilitySystemComponent* ASC = Registry ? Registry->FindAbilitySystem(ActorId) : nullptr;
+	if (!Ledger || !ASC)
+	{
+		return false;
+	}
+
+	if (!Ledger->ConsumeItem(FName(TEXT("Player_Inventory")), ItemId, 1))
+	{
+		EmitFeedback(NSLOCTEXT("TC", "NoItemToUse", "背包内没有该物品"), true);
+		return false;
+	}
+
+	if (ItemDef->HealDice.Sides > 0)
+	{
+		const int64 Seed = FTCDeterministicRandom::MakeSeed(FMath::RoundToInt(World->GetTimeSeconds() * 100.f), ActorId.DeterministicGuid, ItemId);
+		const int32 Heal = FMath::Max(1, UTCDnDRuleLibrary::RollDiceExpr(ItemDef->HealDice, Seed));
+		UTCCombatActionCatalog::ApplyGasHealing(ASC, ASC, static_cast<float>(Heal));
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "ExplorePotion", "{0} 使用 {1}，恢复 {2} 点生命"),
+			FText::FromString(UTCItemCatalog::GetCharacterProfile(ActorId).DisplayName),
+			FText::FromString(ItemDef->DisplayName), FText::AsNumber(Heal)), false);
+		return true;
+	}
+
 	return true;
 }
 
@@ -838,9 +1582,13 @@ void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Ce
 		if (FVector::Dist2D(OtherActor->GetActorLocation(), MoverActor->GetActorLocation()) <= TCGridConstants::CellSizeCm * 2.2f)
 		{
 			OtherASC->SetPendingCombatTarget(MoverId);
+			OtherASC->SetPendingCombatAbilityId(FName(TEXT("Attack")));
 			OtherASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
 			OtherASC->ClearPendingCombatTarget();
 			OtherAttrs->SetReactionPoints(0.f);
+
+			DrawActionTracer(OtherActor->GetActorLocation() + FVector(0.f, 0.f, 45.f),
+				MoverActor->GetActorLocation() + FVector(0.f, 0.f, 45.f), FColor(255, 80, 80));
 
 			UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击：%s 截击脱离的 %s（格 %s）"),
 				*Other.EntityId.ToString(), *MoverId.ToString(), *Cell.ToString());
@@ -885,7 +1633,7 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	if (!(Entry.EntityId == Proposal.ActorId))
 	{
 		EmitFeedback(FText::Format(NSLOCTEXT("TC", "NotActiveActor", "现在是 {0} 的回合"),
-			FText::FromName(Entry.EntityId.Id)), true);
+			FText::FromString(UTCItemCatalog::GetCharacterProfile(Entry.EntityId).DisplayName)), true);
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：%s 不是当前行动者 %s"),
 			*Proposal.ActorId.ToString(), *Entry.EntityId.ToString());
 		return false;
@@ -905,23 +1653,294 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 		return TryHandleMoveProposal(Proposal, Entry);
 	}
 
-	if (Proposal.AbilityId == FName(TEXT("Attack")))
+	if (Proposal.AbilityId == FName(TEXT("Attack"))
+		|| Proposal.AbilityId == FName(TEXT("RangedAttack"))
+		|| Proposal.AbilityId == FName(TEXT("PowerStrike")))
 	{
 		return TryHandleAttackProposal(Proposal, Entry);
 	}
 
-	// 技能/攻击：M2 接入 GAS TryActivateAbility（此处仅校验行动预算）
-	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
-	UTCAttributeSet* Attributes = Registry ? Registry->FindAttributeSet(Entry.EntityId) : nullptr;
-	if (Attributes && Attributes->GetActionPoints() < 1.f)
+	return TryHandleSpellOrUtilityProposal(Proposal, Entry);
+}
+
+FTCCombatHoverPreview UTCTurnManagerSubsystem::PreviewCombatTarget(
+	const FTCEntityId& ActorId,
+	FName AbilityId,
+	const FTCEntityId& TargetEntityId,
+	const FTCCellCoord& TargetCell) const
+{
+	FTCCombatHoverPreview Preview;
+	Preview.AbilityId = AbilityId;
+	Preview.TargetEntityId = TargetEntityId;
+	Preview.TargetCell = TargetCell;
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	ITCGridQueryService* Grid = TCGetGridQueryService(this);
+	if (!World || !Registry || !Grid || !IsInCombat())
 	{
-		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：%s 行动已耗尽"), *Entry.EntityId.ToString());
-		return false;
+		return Preview;
 	}
 
-	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 接受技能提案 %s（%s -> %s）"),
-		*Proposal.AbilityId.ToString(), *Entry.EntityId.ToString(), *Proposal.TargetEntityId.ToString());
-	return true;
+	AActor* SourceActor = Registry->FindCharacter(ActorId);
+	UTCAbilitySystemComponent* SourceASC = Registry->FindAbilitySystem(ActorId);
+	UTCAttributeSet* SourceAttrs = Registry->FindAttributeSet(ActorId);
+	if (!SourceActor || !SourceASC || !SourceAttrs)
+	{
+		return Preview;
+	}
+
+	const FTCCellCoord SourceCell = ResolveCellWithFallback(Grid, GetActorFootWorldPos(SourceActor));
+
+	// 1) 移动路径预览
+	if (AbilityId == FName(TEXT("Move")))
+	{
+		Preview.bValid = TargetCell.IsValid();
+		Preview.bIsMovePreview = true;
+		Preview.ActionTitle = NSLOCTEXT("TC", "PreviewMove", "移动至目标格");
+
+		if (!SourceCell.IsValid() || !TargetCell.IsValid() || SourceCell == TargetCell)
+		{
+			Preview.bExecutable = false;
+			return Preview;
+		}
+
+		const int32 Budget = FMath::RoundToInt(SourceAttrs->GetMovementBudgetUnits());
+		FTCGridPathFilter Filter;
+		Filter.IgnoredEntities.Add(ActorId);
+		const FTCGridPathResult Path = Grid->FindPath(SourceCell, TargetCell, Budget, Filter);
+
+		Preview.RemainingBudgetUnits = Budget;
+		Preview.MoveCostUnits = Path.TotalCostUnits;
+		Preview.bExecutable = Path.bSuccess && Path.Path.Num() >= 2;
+		if (!Preview.bExecutable)
+		{
+			Preview.BlockedReason = (Budget <= 0)
+				? NSLOCTEXT("TC", "PrevNoMove", "移动力已用尽")
+				: NSLOCTEXT("TC", "PrevBlocked", "超出移动力或目标格不可通行");
+		}
+		else
+		{
+			Preview.bProvokesOpportunityAttack = FindThreateningCellsForPath(ActorId, SourceActor, Path.Path).Num() > 0;
+		}
+		return Preview;
+	}
+
+	// 2) AoE 炸弹预览
+	if (AbilityId == FName(TEXT("FireBomb")))
+	{
+		const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(AbilityId);
+		Preview.bValid = TargetCell.IsValid();
+		Preview.ActionTitle = Def ? Def->DisplayName : NSLOCTEXT("TC", "PrevFireBomb", "烈火瓶");
+		Preview.EffectDiceText = TEXT("1d6 火焰 + 燃烧");
+		Preview.MinEffect = 1;
+		Preview.MaxEffect = 6;
+		const int32 Dist = (SourceCell.IsValid() && TargetCell.IsValid()) ? GetGridChebyshev(SourceCell, TargetCell) : 999;
+		if (SourceAttrs->GetActionPoints() < 1.f)
+		{
+			Preview.BlockedReason = NSLOCTEXT("TC", "PrevNoAP", "主行动点已耗尽");
+		}
+		else if (Def && Dist > Def->RangeCells)
+		{
+			Preview.BlockedReason = FText::Format(NSLOCTEXT("TC", "PrevOutRange", "超出射程（{0} > {1} 格）"), FText::AsNumber(Dist), FText::AsNumber(Def->RangeCells));
+		}
+		else
+		{
+			Preview.bExecutable = true;
+		}
+		return Preview;
+	}
+
+	// 3) 单体目标动作/法术预览
+	AActor* TargetActor = Registry->FindCharacter(TargetEntityId);
+	if (!TargetActor)
+	{
+		return Preview;
+	}
+
+	const FName EffectiveAbility = AbilityId.IsNone()
+		? (SourceASC->HasMatchingGameplayTag(TCTags::Combat::Ranged) ? FName(TEXT("RangedAttack")) : FName(TEXT("Attack")))
+		: AbilityId;
+	const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(EffectiveAbility);
+	const int32 RangeCells = Def ? FMath::Max(1, Def->RangeCells) : 1;
+
+	Preview.bValid = true;
+	Preview.AbilityId = EffectiveAbility;
+	Preview.ActionTitle = Def ? Def->DisplayName : NSLOCTEXT("TC", "PrevAttack", "攻击");
+
+	const FVector SourceFoot = GetActorFootWorldPos(SourceActor);
+	const FVector TargetFoot = GetActorFootWorldPos(TargetActor);
+	const FTCCellCoord TargetUnitCell = ResolveCellWithFallback(Grid, TargetFoot);
+	const int32 DistCells = (SourceCell.IsValid() && TargetUnitCell.IsValid()) ? GetGridChebyshev(SourceCell, TargetUnitCell) : 999;
+
+	const FTCVisionResult Vision = Grid->QueryVisionAndCover(SourceFoot, TargetFoot);
+	Preview.CoverLevel = Vision.Cover;
+	Preview.bHighGround = Vision.bHighGroundBonus;
+
+	// 资源检查
+	if (Def)
+	{
+		if (Def->CostType == ETCActionCostType::Action && SourceAttrs->GetActionPoints() < 1.f)
+		{
+			Preview.BlockedReason = NSLOCTEXT("TC", "PrevNoAP", "主行动点已耗尽");
+		}
+		else if (Def->CostType == ETCActionCostType::BonusAction && SourceAttrs->GetBonusActionPoints() < 1.f)
+		{
+			Preview.BlockedReason = NSLOCTEXT("TC", "PrevNoBA", "附赠动作已耗尽");
+		}
+		else if (Def->SpellLevel == 1 && SourceAttrs->GetSpellSlot_Lv1() < 1.f)
+		{
+			Preview.BlockedReason = NSLOCTEXT("TC", "PrevNoSlot1", "一环法术位已耗尽");
+		}
+	}
+
+	if (Preview.BlockedReason.IsEmpty() && DistCells > RangeCells)
+	{
+		Preview.BlockedReason = FText::Format(NSLOCTEXT("TC", "PrevOutRange", "超出触及/射程（{0} 格 > {1} 格）"),
+			FText::AsNumber(DistCells), FText::AsNumber(RangeCells));
+	}
+	else if (Preview.BlockedReason.IsEmpty()
+		&& EffectiveAbility != FName(TEXT("SacredFlame"))
+		&& EffectiveAbility != FName(TEXT("Bless"))
+		&& (!Vision.bHasLineOfSight || Vision.Cover == ETCCoverLevel::Total))
+	{
+		Preview.BlockedReason = NSLOCTEXT("TC", "PrevBlockedLOS", "视线被全掩体阻挡");
+	}
+
+	// 治疗/祝福预览
+	if (EffectiveAbility == FName(TEXT("CureWounds")) || EffectiveAbility == FName(TEXT("HealingWord")))
+	{
+		const int32 WisMod = FMath::Max(1, UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Wisdom));
+		const int32 Sides = (EffectiveAbility == FName(TEXT("CureWounds"))) ? 8 : 4;
+		Preview.HitChancePct = 100;
+		Preview.MinEffect = 1 + WisMod;
+		Preview.MaxEffect = Sides + WisMod;
+		Preview.EffectDiceText = FString::Printf(TEXT("治疗 1d%d+%d"), Sides, WisMod);
+		Preview.bExecutable = Preview.BlockedReason.IsEmpty();
+		return Preview;
+	}
+
+	if (EffectiveAbility == FName(TEXT("Bless")))
+	{
+		Preview.HitChancePct = 100;
+		Preview.EffectDiceText = TEXT("全队攻击 +1d4 (专注)");
+		Preview.bExecutable = Preview.BlockedReason.IsEmpty();
+		return Preview;
+	}
+
+	if (EffectiveAbility == FName(TEXT("SacredFlame")))
+	{
+		const int32 WisMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Wisdom);
+		const int32 Prof = FMath::RoundToInt(SourceASC->GetNumericAttribute(UTCAttributeSet::GetProficiencyBonusAttribute()));
+		const int32 SaveDC = 8 + Prof + WisMod;
+		const UTCAbilitySystemComponent* TargetASC = Registry->FindAbilitySystem(TargetEntityId);
+		const int32 TargetDexMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, TCTags::Ability::Dexterity);
+		// 目标敏捷豁免失败率 = (SaveDC - 1 - TargetDexMod) / 20
+		const int32 FailCount = FMath::Clamp(SaveDC - 1 - TargetDexMod, 1, 19);
+		Preview.HitChancePct = FMath::RoundToInt(static_cast<float>(FailCount) * 5.f);
+		Preview.MinEffect = 1;
+		Preview.MaxEffect = 8;
+		Preview.EffectDiceText = FString::Printf(TEXT("1d8 光耀 (DEX DC %d)"), SaveDC);
+		Preview.bExecutable = Preview.BlockedReason.IsEmpty();
+		return Preview;
+	}
+
+	if (EffectiveAbility == FName(TEXT("Shove")))
+	{
+		Preview.HitChancePct = 55;
+		Preview.EffectDiceText = TEXT("击倒 (运动对抗)");
+		Preview.bExecutable = Preview.BlockedReason.IsEmpty();
+		return Preview;
+	}
+
+	// 攻击类公式求解
+	const FTCResolvedAttackFormula Formula = UTCCombatActionCatalog::ResolveAttackFormula(
+		this, ActorId, TargetEntityId, EffectiveAbility, Vision);
+	Preview.TargetAC = Formula.TargetAC;
+	Preview.AdvantageMode = Formula.AdvMode;
+	Preview.HitChancePct = Formula.HitChancePct;
+	Preview.MinEffect = FMath::Max(1, Formula.DamageDice.GetMinRoll());
+	Preview.MaxEffect = FMath::Max(1, Formula.DamageDice.GetMaxRoll());
+	Preview.EffectDiceText = Formula.DamageDice.ToString();
+	Preview.Modifiers = Formula.Modifiers;
+	Preview.bExecutable = Preview.BlockedReason.IsEmpty();
+	return Preview;
+}
+
+void UTCTurnManagerSubsystem::SetHoverPreview(const FTCCombatHoverPreview& InPreview)
+{
+	const bool bChanged = (ActiveHoverPreview.bValid != InPreview.bValid)
+		|| (ActiveHoverPreview.bIsMovePreview != InPreview.bIsMovePreview)
+		|| (ActiveHoverPreview.AbilityId != InPreview.AbilityId)
+		|| !(ActiveHoverPreview.TargetEntityId == InPreview.TargetEntityId)
+		|| !(ActiveHoverPreview.TargetCell == InPreview.TargetCell)
+		|| (ActiveHoverPreview.bExecutable != InPreview.bExecutable)
+		|| (ActiveHoverPreview.HitChancePct != InPreview.HitChancePct);
+
+	ActiveHoverPreview = InPreview;
+	ActiveHoverPath.Reset();
+	ActiveHoverAoECells.Reset();
+
+	if (IsInCombat() && InitiativeOrder.IsValidIndex(ActiveIndex))
+	{
+		if (ITCGridQueryService* Grid = TCGetGridQueryService(this))
+		{
+			if (UTCCharacterRegistrySubsystem* Registry = GetWorld() ? GetWorld()->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr)
+			{
+				const FTCEntityId ActiveId = InitiativeOrder[ActiveIndex].EntityId;
+				if (const AActor* ActiveActor = Registry->FindCharacter(ActiveId))
+				{
+					const FTCCellCoord StartCell = Grid->WorldToCell(GetActorFootWorldPos(ActiveActor));
+					if (InPreview.bValid && InPreview.bIsMovePreview && InPreview.bExecutable && StartCell.IsValid() && InPreview.TargetCell.IsValid())
+					{
+						const UTCAttributeSet* Attrs = Registry->FindAttributeSet(ActiveId);
+						const int32 Budget = Attrs ? FMath::RoundToInt(Attrs->GetMovementBudgetUnits()) : 60;
+						FTCGridPathFilter Filter;
+						Filter.IgnoredEntities.Add(ActiveId);
+						const FTCGridPathResult Path = Grid->FindPath(StartCell, InPreview.TargetCell, Budget, Filter);
+						if (Path.bSuccess)
+						{
+							ActiveHoverPath = Path.Path;
+						}
+					}
+					else if (InPreview.bValid && InPreview.AbilityId == FName(TEXT("FireBomb")) && StartCell.IsValid() && InPreview.TargetCell.IsValid())
+					{
+						ActiveHoverAoECells = Grid->QueryAoECells(StartCell, InPreview.TargetCell, ETCAoEShape::Sphere, 1);
+					}
+				}
+			}
+		}
+	}
+
+	if (bChanged)
+	{
+		RefreshCombatGridVisuals();
+		OnHoverPreviewChanged.Broadcast();
+	}
+}
+
+void UTCTurnManagerSubsystem::ClearHoverPreview()
+{
+	const bool bWasValid = ActiveHoverPreview.bValid || ActiveHoverPath.Num() > 0 || ActiveHoverAoECells.Num() > 0;
+	ActiveHoverPreview = FTCCombatHoverPreview();
+	ActiveHoverPath.Reset();
+	ActiveHoverAoECells.Reset();
+	if (bWasValid)
+	{
+		RefreshCombatGridVisuals();
+		OnHoverPreviewChanged.Broadcast();
+	}
+}
+
+void UTCTurnManagerSubsystem::DrawActionTracer(const FVector& FromWorld, const FVector& ToWorld, const FColor& Color) const
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || FParse::Param(FCommandLine::Get(), TEXT("TCVisualProbes")))
+	{
+		return;
+	}
+	DrawDebugLine(World, FromWorld, ToWorld, Color, false, 0.7f, 0, 4.5f);
+	DrawDebugSphere(World, ToWorld, 18.f, 10, Color, false, 0.7f, 0, 2.5f);
 }
 
 bool UTCTurnManagerSubsystem::AreAllHostilesDefeated() const
@@ -1013,20 +2032,14 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 		return;
 	}
 
-	float HalfHeight = 96.f;
-	if (const ACharacter* Char = Cast<ACharacter>(ActiveActor))
-	{
-		HalfHeight = Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
-	}
-
-	const FTCCellCoord ActiveCell = Grid->WorldToCell(ActiveActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
+	const FTCCellCoord ActiveCell = Grid->WorldToCell(GetActorFootWorldPos(ActiveActor));
 	if (ActiveCell.IsValid())
 	{
 		const FVector Center = Grid->CellToWorld(ActiveCell) + FVector(0.f, 0.f, 4.f);
 		DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), FColor(0, 220, 255), true, -1.f, 0, 3.5f);
 	}
 
-	// 玩家回合时绘制可达格与敌方位置框
+	// 玩家回合时绘制可达格
 	if (ActiveEntry.PlayerIndex >= 0 && ActiveCell.IsValid())
 	{
 		const UTCAttributeSet* Attrs = Registry->FindAttributeSet(ActiveEntry.EntityId);
@@ -1042,26 +2055,53 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 				continue;
 			}
 			const FVector Center = Grid->CellToWorld(Info.Cell) + FVector(0.f, 0.f, 2.f);
-			DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f - 2.f, TCGridConstants::CellSizeCm * 0.5f - 2.f, 2.f), FColor(60, 210, 110), true, -1.f, 0, 1.5f);
+			DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f - 4.f, TCGridConstants::CellSizeCm * 0.5f - 4.f, 2.f), FColor(50, 195, 105), true, -1.f, 0, 1.4f);
 		}
 	}
 
+	// 悬停移动路径线 + 终点高亮（有借机警告显示琥珀红）
+	if (ActiveHoverPath.Num() >= 2)
+	{
+		const FColor PathColor = ActiveHoverPreview.bProvokesOpportunityAttack ? FColor(255, 145, 30) : FColor(255, 225, 85);
+		for (int32 i = 1; i < ActiveHoverPath.Num(); ++i)
+		{
+			const FVector P0 = Grid->CellToWorld(ActiveHoverPath[i - 1]) + FVector(0.f, 0.f, 14.f);
+			const FVector P1 = Grid->CellToWorld(ActiveHoverPath[i]) + FVector(0.f, 0.f, 14.f);
+			DrawDebugLine(World, P0, P1, PathColor, true, -1.f, 0, 4.0f);
+		}
+		const FVector EndCenter = Grid->CellToWorld(ActiveHoverPath.Last()) + FVector(0.f, 0.f, 8.f);
+		DrawDebugBox(World, EndCenter, FVector(TCGridConstants::CellSizeCm * 0.45f, TCGridConstants::CellSizeCm * 0.45f, 4.f), PathColor, true, -1.f, 0, 3.5f);
+	}
+
+	// AoE 范围预览格
+	for (const FTCCellCoord& AoECell : ActiveHoverAoECells)
+	{
+		const FVector Center = Grid->CellToWorld(AoECell) + FVector(0.f, 0.f, 6.f);
+		DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.48f, TCGridConstants::CellSizeCm * 0.48f, 3.f), FColor(255, 105, 30), true, -1.f, 0, 3.0f);
+	}
+
+	// 敌方/友方站位标记
 	for (const FTCInitiativeEntry& Other : InitiativeOrder)
 	{
-		if (Other.PlayerIndex >= 0 || !Other.bAlive)
+		if (Other.EntityId == ActiveEntry.EntityId || !Other.bAlive)
 		{
 			continue;
 		}
-		if (AActor* Hostile = Registry->FindCharacter(Other.EntityId))
+		if (AActor* UnitActor = Registry->FindCharacter(Other.EntityId))
 		{
-			const ITCCombatant* Combatant = Cast<ITCCombatant>(Hostile);
+			const ITCCombatant* Combatant = Cast<ITCCombatant>(UnitActor);
 			if (Combatant && Combatant->IsCombatAlive())
 			{
-				const FTCCellCoord EnemyCell = Grid->WorldToCell(Hostile->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
-				if (EnemyCell.IsValid())
+				const FTCCellCoord UnitCell = Grid->WorldToCell(GetActorFootWorldPos(UnitActor));
+				if (UnitCell.IsValid())
 				{
-					const FVector Center = Grid->CellToWorld(EnemyCell) + FVector(0.f, 0.f, 5.f);
-					DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), FColor(235, 65, 65), true, -1.f, 0, 3.0f);
+					const bool bHostile = (Other.PlayerIndex < 0);
+					const bool bHoveredTarget = (ActiveHoverPreview.bValid && ActiveHoverPreview.TargetEntityId == Other.EntityId);
+					const FColor BoxColor = bHoveredTarget
+						? FColor(255, 225, 75)
+						: (bHostile ? FColor(235, 65, 65) : FColor(70, 155, 245));
+					const FVector Center = Grid->CellToWorld(UnitCell) + FVector(0.f, 0.f, 5.f);
+					DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), BoxColor, true, -1.f, 0, bHoveredTarget ? 4.5f : 2.8f);
 				}
 			}
 		}
@@ -1094,6 +2134,15 @@ void UTCTurnManagerSubsystem::EndCombat()
 				if (UTCCombatMovementComponent* Movement = Actor->FindComponentByClass<UTCCombatMovementComponent>())
 				{
 					Movement->StopMovement();
+				}
+			}
+			// 战后清理临时姿态效果（如 Dodge / Disengage / Cover / 剩余战斗状态）
+			if (UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(EntityId))
+			{
+				ASC->RemoveAllConcentrationEffects();
+				if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration))
+				{
+					ASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
 				}
 			}
 		}
@@ -1133,6 +2182,9 @@ void UTCTurnManagerSubsystem::EndCombat()
 
 	InitiativeOrder.Reset();
 	CombatantIds.Reset();
+	ActiveHoverPreview = FTCCombatHoverPreview();
+	ActiveHoverPath.Reset();
+	ActiveHoverAoECells.Reset();
 	ActiveIndex = INDEX_NONE;
 	RoundNumber = 0;
 

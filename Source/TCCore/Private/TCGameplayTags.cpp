@@ -86,6 +86,22 @@ namespace TCTags
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Invisible, "State.Condition.Invisible", "隐形");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Concentration, "State.Condition.Concentration", "专注");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Dead, "State.Condition.Dead", "死亡");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Bless, "State.Condition.Bless", "祝福术 +1d4");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Burning, "State.Condition.Burning", "燃烧");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Dodging, "State.Condition.Dodging", "回避姿态");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Disengaged, "State.Condition.Disengaged", "撤离姿态");
+	}
+
+	namespace Combat
+	{
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Ranged, "Combat.Range.Ranged", "远程攻击倾向");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(HighGround, "Combat.Modifier.HighGround", "高地命中加值");
+	}
+
+	namespace Data
+	{
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage, "Data.Damage", "SetByCaller 伤害");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Healing, "Data.Healing", "SetByCaller 治疗");
 	}
 
 	namespace Resource

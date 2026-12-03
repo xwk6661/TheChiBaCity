@@ -51,7 +51,18 @@ struct TCWORLD_API FTCContainerRecord
 	FTCEntityId OwnerEntityId;
 };
 
+/** 角色装备栏记录（槽位 -> ItemId） */
+USTRUCT(BlueprintType)
+struct TCWORLD_API FTCEquipmentLoadout
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TMap<ETCEquipSlot, FName> Slots;
+};
+
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnWorldEventEmitted, const FTCWorldEvent&);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnEquipmentChanged, const FTCEntityId& /*CharacterId*/);
 
 UCLASS()
 class TCWORLD_API UTCWorldLedgerSubsystem : public UWorldSubsystem, public ITCWorldLedgerService, public ITCSaveParticipant
@@ -101,10 +112,27 @@ public:
 	/** 向已有或新建容器补充物品（掉落/初始物资） */
 	void AddItemToContainer(FName ContainerId, FName ItemId, int32 Count);
 
+	/** 从容器消耗指定数量物品（使用药水/炸弹/工具） */
+	bool ConsumeItem(FName ContainerId, FName ItemId, int32 Count = 1);
+
 	/** 将源容器内所有物品一次性转移至目标容器，返回转移种类数 */
 	int32 LootAllItems(FName FromContainer, FName ToContainer);
 
+	// ---- 角色装备栏管理（Server 权威，随 Delta Save 持久化）----
+	void SetEquippedItem(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId);
+	bool EquipItemFromContainer(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId, FName ContainerId = FName(TEXT("Player_Inventory")));
+	bool UnequipSlotToContainer(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ContainerId = FName(TEXT("Player_Inventory")));
+	FName GetEquippedItem(const FTCEntityId& CharacterId, ETCEquipSlot Slot) const;
+	FTCEquipmentLoadout GetEquipmentLoadout(const FTCEntityId& CharacterId) const;
+
+	// ---- UI 只读全量查询 ----
+	const TMap<FName, int32>& GetAllFacts() const { return Facts; }
+	const TMap<FTCEntityId, ETCAlertLevel>& GetAllAlertLevels() const { return AlertLevels; }
+	const TMap<FName, FName>& GetAllQuestStages() const { return QuestStages; }
+
 	FTCOnWorldEventEmitted OnWorldEventEmitted;
+	FSimpleMulticastDelegate OnInventoryChanged;
+	FTCOnEquipmentChanged OnEquipmentChanged;
 
 private:
 	UPROPERTY()
@@ -121,6 +149,9 @@ private:
 
 	UPROPERTY()
 	TMap<FName, FTCContainerRecord> Containers;
+
+	UPROPERTY()
+	TMap<FTCEntityId, FTCEquipmentLoadout> EquipmentLoadouts;
 
 	UPROPERTY()
 	TMap<FName, FName> QuestStages;

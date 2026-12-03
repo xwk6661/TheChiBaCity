@@ -71,10 +71,14 @@ public:
 
 	FTCEntityId GetPendingCombatTarget() const { return PendingCombatTarget; }
 
-	void ClearPendingCombatTarget() { PendingCombatTarget = FTCEntityId(); }
+	void ClearPendingCombatTarget() { PendingCombatTarget = FTCEntityId(); PendingCombatAbilityId = NAME_None; }
+
+	void SetPendingCombatAbilityId(FName AbilityId) { PendingCombatAbilityId = AbilityId; }
+	FName GetPendingCombatAbilityId() const { return PendingCombatAbilityId; }
 
 private:
 	FTCEntityId PendingCombatTarget;
+	FName PendingCombatAbilityId;
 
 	UPROPERTY()
 	TArray<FTCRegisteredTurnEffect> TurnEffects;

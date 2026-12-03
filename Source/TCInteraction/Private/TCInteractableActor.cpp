@@ -63,11 +63,14 @@ void ATCInteractableActor::BeginPlay()
 				Record.OwnerEntityId = EntityId;
 				Ledger->RegisterContainer(LootContainerId, Record);
 
-				// 垂直切片初始补给箱物资（含线索道具 Clue_DockLedger）
+				// 垂直切片初始补给箱物资（含线索道具 Clue_DockLedger 与药水/武器/指环）
 				if (LootContainerId == FName(TEXT("Cont_Supply_01")))
 				{
 					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Clue_DockLedger")), 1);
 					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Item_Gold")), 15);
+					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Potion_Healing")), 1);
+					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Weapon_Dagger")), 1);
+					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Acc_RingOfProtection")), 1);
 				}
 			}
 		}

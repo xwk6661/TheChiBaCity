@@ -17,6 +17,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
@@ -218,7 +219,7 @@ void ATCGameMode::BeginPlay()
 					{
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
-							PC->Server_ExecuteAffordance(TargetId, VerbId);
+							PC->ExecuteVerbFromUI(TargetId, VerbId);
 						}
 					});
 
@@ -232,12 +233,59 @@ void ATCGameMode::BeginPlay()
 						}
 					});
 
+					LocalPC->OnLootContainerRequested.RemoveAll(this);
+					LocalPC->OnLootContainerRequested.AddWeakLambda(this, [WeakUI](FName ContainerId, const FText& Title)
+					{
+						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
+						{
+							UI->OpenLootModal(ContainerId, Title);
+						}
+					});
+
 					LocalPC->OnChoiceHotkeyPressed.RemoveAll(this);
 					LocalPC->OnChoiceHotkeyPressed.AddWeakLambda(this, [WeakUI](int32 Index)
 					{
 						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
 						{
 							UI->HandleChoiceHotkey(Index);
+						}
+					});
+
+					LocalPC->OnCombatHotbarHotkeyPressed.RemoveAll(this);
+					LocalPC->OnCombatHotbarHotkeyPressed.AddWeakLambda(this, [WeakUI](int32 SlotIdx)
+					{
+						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
+						{
+							UI->HandleCombatHotbarHotkey(SlotIdx);
+						}
+					});
+
+					LocalPC->OnToggleModalRequested.RemoveAll(this);
+					LocalPC->OnToggleModalRequested.AddWeakLambda(this, [WeakUI](FName ModalName)
+					{
+						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
+						{
+							if (ModalName == FName(TEXT("Inventory"))) UI->ToggleModal(ETCModalType::Inventory);
+							else if (ModalName == FName(TEXT("CharacterSheet"))) UI->ToggleModal(ETCModalType::CharacterSheet);
+							else if (ModalName == FName(TEXT("Journal"))) UI->ToggleModal(ETCModalType::Journal);
+						}
+					});
+
+					LocalPC->OnEscapePressed.RemoveAll(this);
+					LocalPC->OnEscapePressed.AddWeakLambda(this, [WeakUI]()
+					{
+						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
+						{
+							UI->HandleEscapePressed();
+						}
+					});
+
+					LocalPC->OnSelectedCombatAbilityChanged.RemoveAll(this);
+					LocalPC->OnSelectedCombatAbilityChanged.AddWeakLambda(this, [WeakUI](FName AbilityId)
+					{
+						if (UTCUIManagerSubsystem* UI = WeakUI.Get())
+						{
+							UI->SetSelectedCombatAbility(AbilityId);
 						}
 					});
 
@@ -259,6 +307,15 @@ void ATCGameMode::BeginPlay()
 						}
 					});
 
+					UIManager->OnModalStackChanged.RemoveAll(this);
+					UIManager->OnModalStackChanged.AddWeakLambda(this, [WeakPC](ETCModalType Top)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->SetWorldInputBlockedByUI(Top != ETCModalType::None && Top != ETCModalType::Dialogue);
+						}
+					});
+
 					UIManager->OnPartyMemberSelected.RemoveAll(this);
 					UIManager->OnPartyMemberSelected.AddWeakLambda(this, [WeakPC](const FTCEntityId& EntityId)
 					{
@@ -274,6 +331,105 @@ void ATCGameMode::BeginPlay()
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
 							PC->ToggleAttackTargetingMode();
+						}
+					});
+
+					UIManager->OnCombatActionSelected.RemoveAll(this);
+					UIManager->OnCombatActionSelected.AddWeakLambda(this, [WeakPC](FName AbilityId)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->SelectCombatAction(AbilityId);
+						}
+					});
+
+					UIManager->OnEquipItemRequested.RemoveAll(this);
+					UIManager->OnEquipItemRequested.AddWeakLambda(this, [WeakPC](const FTCEntityId& CharId, ETCEquipSlot Slot, FName ItemId)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_EquipItem(CharId, Slot, ItemId);
+						}
+					});
+
+					UIManager->OnUnequipSlotRequested.RemoveAll(this);
+					UIManager->OnUnequipSlotRequested.AddWeakLambda(this, [WeakPC](const FTCEntityId& CharId, ETCEquipSlot Slot)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_UnequipSlot(CharId, Slot);
+						}
+					});
+
+					UIManager->OnUseItemRequested.RemoveAll(this);
+					UIManager->OnUseItemRequested.AddWeakLambda(this, [WeakPC](const FTCEntityId& CharId, FName ItemId)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_UseConsumableItem(CharId, ItemId);
+						}
+					});
+
+					UIManager->OnDropItemRequested.RemoveAll(this);
+					UIManager->OnDropItemRequested.AddWeakLambda(this, [WeakPC](FName ItemId, int32 Count)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_DropItem(ItemId, Count);
+						}
+					});
+
+					UIManager->OnLootTakeRequested.RemoveAll(this);
+					UIManager->OnLootTakeRequested.AddWeakLambda(this, [WeakPC](FName ContainerId, FName ItemId, int32 Count)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_TakeItemFromContainer(ContainerId, ItemId, Count);
+						}
+					});
+
+					UIManager->OnLootAllRequested.RemoveAll(this);
+					UIManager->OnLootAllRequested.AddWeakLambda(this, [WeakPC](FName ContainerId)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_LootAllFromContainer(ContainerId);
+						}
+					});
+
+					UIManager->OnCancelConcentrationRequested.RemoveAll(this);
+					UIManager->OnCancelConcentrationRequested.AddWeakLambda(this, [WeakPC](const FTCEntityId& CharId)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_CancelConcentration(CharId);
+						}
+					});
+
+					UIManager->OnQuickSaveRequested.RemoveAll(this);
+					UIManager->OnQuickSaveRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_QuickSave();
+						}
+					});
+
+					UIManager->OnQuickLoadRequested.RemoveAll(this);
+					UIManager->OnQuickLoadRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_QuickLoad();
+						}
+					});
+
+					UIManager->OnQuitGameRequested.RemoveAll(this);
+					UIManager->OnQuitGameRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							UKismetSystemLibrary::QuitGame(PC, PC, EQuitPreference::Quit, false);
 						}
 					});
 
@@ -413,6 +569,43 @@ void ATCGameMode::BeginPlay()
 				TurnManager->StartEncounter(
 					FName(TEXT("Enc_VS_DockGate")),
 					FTCEntityId::FromString(TEXT("Party_Investigator")), false);
+
+				// 演示悬停预测卡片：自动悬停至码头守卫队长
+				const FTCEntityId ActiveId = TurnManager->GetActiveEntityId();
+				const FName DemoSkill = (ActiveId.Id == FName(TEXT("Party_Cleric")))
+					? FName(TEXT("SacredFlame"))
+					: FName(TEXT("RangedAttack"));
+				const FTCCombatHoverPreview DemoPrev = TurnManager->PreviewCombatTarget(
+					ActiveId.IsValid() ? ActiveId : FTCEntityId::FromString(TEXT("Party_Investigator")),
+					DemoSkill,
+					FTCEntityId::FromString(TEXT("NPC_DockGuard_01")),
+					FTCCellCoord::Invalid());
+				TurnManager->SetHoverPreview(DemoPrev);
+			}
+		}, 2.0f, false);
+	}
+
+	// 背包/角色属性 HUD 核验入口：-TCDemoInventory / -TCDemoCharSheet
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInventory")) || FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet")))
+	{
+		const bool bShowCharSheet = FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet"));
+		FTimerHandle DemoModalTimer;
+		World->GetTimerManager().SetTimer(DemoModalTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World), bShowCharSheet]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				if (ULocalPlayer* LP = PC->GetLocalPlayer())
+				{
+					if (UTCUIManagerSubsystem* UI = LP->GetSubsystem<UTCUIManagerSubsystem>())
+					{
+						UI->OpenModal(bShowCharSheet ? ETCModalType::CharacterSheet : ETCModalType::Inventory);
+					}
+				}
 			}
 		}, 2.0f, false);
 	}

@@ -1,0 +1,90 @@
+// Copyright TheChiBaCity. All Rights Reserved.
+// 运行时物品目录与角色档案：武器/防具/消耗品/任务道具/初始职业背景（docs/02 §5 数据驱动补充）。
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/Object.h"
+#include "TCCoreTypes.h"
+#include "TCItemCatalog.generated.h"
+
+/** 物品运行时定义 */
+USTRUCT(BlueprintType)
+struct TCRPG_API FTCItemDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FName ItemId;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString Description;
+	UPROPERTY(BlueprintReadOnly) FString IconBadge;
+	UPROPERTY(BlueprintReadOnly) ETCItemCategory Category = ETCItemCategory::Misc;
+	UPROPERTY(BlueprintReadOnly) ETCEquipSlot EquipSlot = ETCEquipSlot::None;
+	UPROPERTY(BlueprintReadOnly) float WeightLb = 0.5f;
+	UPROPERTY(BlueprintReadOnly) int32 ValueGP = 1;
+
+	// 武器参数
+	UPROPERTY(BlueprintReadOnly) FTCDiceExpr WeaponDice;
+	UPROPERTY(BlueprintReadOnly) int32 RangeCells = 1;
+	UPROPERTY(BlueprintReadOnly) bool bFinesse = false;
+	UPROPERTY(BlueprintReadOnly) bool bRanged = false;
+
+	// 防具/盾牌/饰品参数
+	UPROPERTY(BlueprintReadOnly) int32 ArmorBaseAC = 0;
+	UPROPERTY(BlueprintReadOnly) int32 MaxDexCap = -1;
+	UPROPERTY(BlueprintReadOnly) int32 ACBonus = 0;
+
+	// 消耗品参数
+	UPROPERTY(BlueprintReadOnly) bool bConsumable = false;
+	UPROPERTY(BlueprintReadOnly) FTCDiceExpr HealDice;
+	UPROPERTY(BlueprintReadOnly) FName UseAbilityId;
+};
+
+/** 角色职业/背景档案 */
+USTRUCT(BlueprintType)
+struct TCRPG_API FTCCharacterProfile
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString ClassName;
+	UPROPERTY(BlueprintReadOnly) int32 Level = 1;
+	UPROPERTY(BlueprintReadOnly) FName BackgroundId;
+	UPROPERTY(BlueprintReadOnly) FString BackgroundName;
+	UPROPERTY(BlueprintReadOnly) FString Summary;
+};
+
+UCLASS()
+class TCRPG_API UTCItemCatalog : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	static const TArray<FTCItemDef>& GetAllItems();
+
+	static const FTCItemDef* FindItem(FName ItemId);
+
+	static FString GetItemDisplayName(FName ItemId);
+
+	static FTCCharacterProfile GetCharacterProfile(const FTCEntityId& EntityId);
+
+	/** 由装备栏（护甲/盾牌/饰品）与敏捷调整值计算最终 AC；未穿护甲时沿用 BaseFallbackAC */
+	static int32 ComputeArmorClassWithEquipment(
+		const UObject* WorldContext,
+		const FTCEntityId& EntityId,
+		int32 DexMod,
+		int32 BaseFallbackAC,
+		ETCCoverLevel Cover,
+		TArray<FTCModifierBreakdown>* OutBreakdown = nullptr);
+
+	/** 解析角色当前武器骰子/射程/灵巧属性（结合装备栏与默认原型） */
+	static void ResolveWeaponProfile(
+		const UObject* WorldContext,
+		const FTCEntityId& EntityId,
+		bool bRequestRanged,
+		FTCDiceExpr& OutDice,
+		int32& OutRangeCells,
+		bool& OutFinesse,
+		bool& OutRanged,
+		FString& OutWeaponName);
+};

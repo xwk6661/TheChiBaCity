@@ -5,6 +5,7 @@
 #include "TCAttributeSet.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCRuleResolver.h"
+#include "TCItemCatalog.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
@@ -104,22 +105,16 @@ int32 UTCRuleQuerySubsystem::GetPassiveSkillScore(const FTCEntityId& EntityId, F
 
 int32 UTCRuleQuerySubsystem::GetEffectiveArmorClass(const FTCEntityId& EntityId, ETCCoverLevel Cover, TArray<FTCModifierBreakdown>& OutBreakdown) const
 {
+	OutBreakdown.Reset();
 	const UTCAbilitySystemComponent* ASC = ResolveASC(EntityId);
 	if (!ASC)
 	{
 		return 10 + UTCDnDRuleLibrary::GetCoverACBonus(Cover);
 	}
 
-	const int32 BaseAC = FMath::RoundToInt(ASC->GetNumericAttribute(UTCAttributeSet::GetArmorClassAttribute()));
-	const int32 CoverBonus = UTCDnDRuleLibrary::GetCoverACBonus(Cover);
-
-	OutBreakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "BaseAC", "基础护甲"), BaseAC));
-	if (CoverBonus != 0)
-	{
-		OutBreakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "CoverAC", "掩体加值"), CoverBonus));
-	}
-
-	return BaseAC + CoverBonus;
+	const int32 BaseFallbackAC = FMath::RoundToInt(ASC->GetNumericAttribute(UTCAttributeSet::GetArmorClassAttribute()));
+	const int32 DexMod = UTCRuleResolver::GetAbilityModifierFromASC(ASC, TCTags::Ability::Dexterity);
+	return UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, BaseFallbackAC, Cover, &OutBreakdown);
 }
 
 bool UTCRuleQuerySubsystem::HasGameplayTag(const FTCEntityId& EntityId, FGameplayTag Tag) const

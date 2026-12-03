@@ -16,6 +16,8 @@ class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
 class UAnimInstance;
+class UWidgetComponent;
+class SVerticalBox;
 
 UCLASS()
 class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant, public ITCInteractable
@@ -108,6 +110,15 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Camera")
 	TObjectPtr<UCameraComponent> TopDownCamera;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|UI")
+	TObjectPtr<UWidgetComponent> OverheadPlateComponent;
+
+	/** 事件驱动刷新头顶血条/状态条（0-Tick，无头/探针模式下跳过创建） */
+	void RefreshOverheadPlate();
+
+	/** 根据当前装备栏（护甲/盾牌/饰品）重算并同步 AttributeSet::ArmorClass */
+	void SyncArmorClassFromEquipment();
+
 protected:
 	/** 生成时灌入 5e 属性基值（M2 由 DataTable 驱动） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
@@ -161,6 +172,11 @@ protected:
 	TSubclassOf<UAnimInstance> CrouchLocomotionAnimClass;
 
 	FTimerHandle StanceTransitionTimer;
+
+	TSharedPtr<SVerticalBox> OverheadPlateBox;
+
+	void InitOverheadPlate();
+	void InitStarterEquipmentAndInventory();
 
 	/** 注册进 Registry / SceneSetup（BeginPlay 自动执行） */
 	virtual void RegisterWithSubsystems();

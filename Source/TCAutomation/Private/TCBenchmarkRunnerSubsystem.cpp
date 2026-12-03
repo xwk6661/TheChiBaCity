@@ -10,6 +10,7 @@
 #include "TCAntiSaveScumSuite.h"
 #include "TCCombatHeightLOSOASuite.h"
 #include "TCPlayerPawnSuite.h"
+#include "TCCombatAndUISuite.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -51,7 +52,8 @@ int32 UTCBenchmarkRunnerSubsystem::RunAllSuites()
 		UTCDialogueCheckSuite::StaticClass(),
 		UTCAntiSaveScumSuite::StaticClass(),
 		UTCCombatHeightLOSOASuite::StaticClass(),
-		UTCPlayerPawnSuite::StaticClass()
+		UTCPlayerPawnSuite::StaticClass(),
+		UTCCombatAndUISuite::StaticClass()
 	};
 
 	int32 FailureCount = 0;

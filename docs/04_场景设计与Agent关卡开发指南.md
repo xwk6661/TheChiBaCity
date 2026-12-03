@@ -100,6 +100,6 @@ World Outliner (L_<AreaName>.umap)
 4. **固定机位视觉探针截图验收**：
    * 命令：`Run_Visual_Probes.bat`（内部 `-TCVisualProbes -TCSceneCapture`）；截图落盘 `Saved/Screenshots/<Map>/Probe_01~06.png` 后自动退出。
    * **通道说明**：引擎视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿，故改用
-     `SceneCapture2D → RenderTexture → PNG`（手动曝光 `bias=11.3` 便于判读）；加 `-TCWorldExposure` 可切换为世界自动曝光（等价玩家所见）。
+     `SceneCapture2D → RenderTexture → PNG`（手动曝光 `bias=10.8` 便于判读）；加 `-TCWorldExposure` 可切换为世界自动曝光（等价玩家所见）。
    * **自动校验**：每张图打印平均亮度；固定曝光正常 `150~200`（StarterContent 石板地面偏亮）、世界曝光 `59~90`、全黑约 `1`、过曝 `>240` —— 越界即视为探针失败。
    * **人工核验**：无半身入土、无浮空道具、高台楼梯连接合理、机位不怼墙/不朝空处、UI 不重叠。

@@ -2,15 +2,23 @@
 
 #include "TCUIManagerSubsystem.h"
 #include "TCHUDOverlayWidget.h"
+#include "TCUIStyle.h"
 #include "TCDialogueManagerSubsystem.h"
 #include "TCDialogueClientEvents.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAttributeSet.h"
+#include "TCAbilitySystemComponent.h"
+#include "TCCombatActionCatalog.h"
+#include "TCItemCatalog.h"
+#include "TCDataAssets.h"
+#include "TCRuleResolver.h"
+#include "TCDnDRuleLibrary.h"
 #include "TCInterfaces.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
+#include "Engine/DataTable.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -22,34 +30,63 @@
 #include "Misc/Parse.h"
 #include "Widgets/SWeakWidget.h"
 
+namespace
+{
+	FString AbilityTagToAbbrev(const FGameplayTag& Tag)
+	{
+		if (Tag == TCTags::Ability::Strength) return TEXT("STR");
+		if (Tag == TCTags::Ability::Dexterity) return TEXT("DEX");
+		if (Tag == TCTags::Ability::Constitution) return TEXT("CON");
+		if (Tag == TCTags::Ability::Intelligence) return TEXT("INT");
+		if (Tag == TCTags::Ability::Wisdom) return TEXT("WIS");
+		if (Tag == TCTags::Ability::Charisma) return TEXT("CHA");
+		return TEXT("---");
+	}
+
+	TArray<FString> GatherConditionNames(const UTCAbilitySystemComponent* ASC, bool bIsCrouched)
+	{
+		TArray<FString> Out;
+		if (bIsCrouched)
+		{
+			Out.Add(TEXT("潜行"));
+		}
+		if (!ASC)
+		{
+			return Out;
+		}
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Bless)) Out.Add(TEXT("祝福+1d4"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Dodging)) Out.Add(TEXT("回避"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Disengaged)) Out.Add(TEXT("撤离"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Prone)) Out.Add(TEXT("倒地"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Burning)) Out.Add(TEXT("燃烧"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Poisoned)) Out.Add(TEXT("中毒"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Blinded)) Out.Add(TEXT("目盲"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Stunned)) Out.Add(TEXT("震慑"));
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration)) Out.Add(TEXT("专注中"));
+		return Out;
+	}
+
+	FString FormatConditionStatusId(FName StatusId)
+	{
+		const FString S = StatusId.ToString();
+		if (S == TEXT("Bless")) return TEXT("祝福术（攻击检定 +1d4）");
+		if (S == TEXT("Burning")) return TEXT("燃烧（回合开始受到 1d4 火焰伤害）");
+		if (S == TEXT("Prone")) return TEXT("倒地（近战受击有优势，自身攻击劣势）");
+		if (S == TEXT("Poisoned")) return TEXT("中毒（攻击与属性检定劣势）");
+		if (S == TEXT("Dodging")) return TEXT("回避姿态（受击时攻击方劣势）");
+		if (S == TEXT("Disengaged")) return TEXT("撤离姿态（移动不触发借机攻击）");
+		return S;
+	}
+}
+
 void UTCUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 
-	// 客户端：订阅 Server 下发的对话视图（观战与发起者共用同一条通路）
 	FTCDialogueClientEvents::OnDialogueViewReceived.AddUObject(this, &UTCUIManagerSubsystem::SetReplicatedDialogueView);
+	BindWorldEvents();
 
-	if (UWorld* World = GetWorld())
-	{
-		if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
-		{
-			TurnManager->OnCombatPhaseChanged.AddWeakLambda(this, [this](ETCCombatPhase, ETCCombatPhase) { RefreshHUD(); });
-			TurnManager->OnTurnStarted.AddWeakLambda(this, [this](FTCEntityId, int32) { RefreshHUD(); });
-			TurnManager->OnTurnEnded.AddWeakLambda(this, [this](FTCEntityId) { RefreshHUD(); });
-			// 战斗操作反馈（拒绝原因 / 命中 / 伤害）-> 屏幕浮动提示
-			TurnManager->OnCombatFeedback.AddWeakLambda(this, [this](FText Message, FLinearColor Color, bool)
-			{
-				PushToast(Message, Color);
-			});
-		}
-
-		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
-		{
-			Ledger->OnWorldEventEmitted.AddUObject(this, &UTCUIManagerSubsystem::HandleWorldEvent);
-		}
-	}
-
-	UE_LOG(LogTCUI, Log, TEXT("[UI] 模态栈初始化（0-Tick，无头安全）"));
+	UE_LOG(LogTCUI, Log, TEXT("[UI] 模态栈与全游戏界面 ViewModel 初始化（0-Tick，无头安全）"));
 }
 
 void UTCUIManagerSubsystem::BindWorldEvents()
@@ -60,18 +97,18 @@ void UTCUIManagerSubsystem::BindWorldEvents()
 		return;
 	}
 
-	// LocalPlayerSubsystem 的 Initialize 可能早于世界子系统创建，此处（HUD 挂载时）补绑一次，
-	// 否则战斗浮动提示与战况日志会永久收不到事件（历史 bug）。
 	if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
 	{
 		TurnManager->OnCombatPhaseChanged.RemoveAll(this);
 		TurnManager->OnTurnStarted.RemoveAll(this);
 		TurnManager->OnTurnEnded.RemoveAll(this);
 		TurnManager->OnCombatFeedback.RemoveAll(this);
+		TurnManager->OnHoverPreviewChanged.RemoveAll(this);
 
 		TurnManager->OnCombatPhaseChanged.AddWeakLambda(this, [this](ETCCombatPhase, ETCCombatPhase) { RefreshHUD(); });
 		TurnManager->OnTurnStarted.AddWeakLambda(this, [this](FTCEntityId, int32) { RefreshHUD(); });
 		TurnManager->OnTurnEnded.AddWeakLambda(this, [this](FTCEntityId) { RefreshHUD(); });
+		TurnManager->OnHoverPreviewChanged.AddWeakLambda(this, [this]() { RefreshHUD(); });
 		TurnManager->OnCombatFeedback.AddWeakLambda(this, [this](FText Message, FLinearColor Color, bool)
 		{
 			PushToast(Message, Color);
@@ -81,7 +118,12 @@ void UTCUIManagerSubsystem::BindWorldEvents()
 	if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 	{
 		Ledger->OnWorldEventEmitted.RemoveAll(this);
+		Ledger->OnInventoryChanged.RemoveAll(this);
+		Ledger->OnEquipmentChanged.RemoveAll(this);
+
 		Ledger->OnWorldEventEmitted.AddUObject(this, &UTCUIManagerSubsystem::HandleWorldEvent);
+		Ledger->OnInventoryChanged.AddWeakLambda(this, [this]() { RefreshHUD(); });
+		Ledger->OnEquipmentChanged.AddWeakLambda(this, [this](const FTCEntityId&) { RefreshHUD(); });
 	}
 }
 
@@ -95,7 +137,6 @@ void UTCUIManagerSubsystem::Deinitialize()
 
 void UTCUIManagerSubsystem::AttachViewportHUD()
 {
-	// 世界子系统此时已就绪：补绑战斗反馈/世界事件（Initialize 阶段可能拿不到）
 	BindWorldEvents();
 
 	if (HUDWidget.IsValid())
@@ -155,7 +196,6 @@ void UTCUIManagerSubsystem::PushToast(const FText& Text, const FLinearColor& Col
 		return;
 	}
 
-	// 0-Tick：到期由世界计时器清除并刷新一次，不做每帧轮询
 	World->GetTimerManager().ClearTimer(ToastTimerHandle);
 	TWeakObjectPtr<UTCUIManagerSubsystem> WeakThis(this);
 	World->GetTimerManager().SetTimer(ToastTimerHandle, [WeakThis]()
@@ -180,6 +220,9 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 		LastCombatOutcome = Event.PayloadInt;
 	}
 
+	const FString SrcName = TCUIStyle::FormatEntityDisplayName(Event.InstigatorId);
+	const FString DstName = TCUIStyle::FormatEntityDisplayName(Event.TargetId);
+
 	FString Entry;
 	if (Event.EventTag == TCTags::WorldEvent::CombatStarted)
 	{
@@ -187,29 +230,34 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	}
 	else if (Event.EventTag == TCTags::Cue::CombatHit)
 	{
-		Entry = FString::Printf(TEXT("[命中] %s -> %s (%s) 造成 %d 点伤害"),
-			*Event.InstigatorId.ToString(), *Event.TargetId.ToString(), *Event.PayloadName.ToString(), Event.PayloadInt);
+		Entry = FString::Printf(TEXT("[命中] %s → %s 造成 %d 点伤害"),
+			*SrcName, *DstName, Event.PayloadInt);
 	}
 	else if (Event.EventTag == TCTags::Cue::CombatMiss)
 	{
-		Entry = FString::Printf(TEXT("[未命中] %s -> %s (%s)"),
-			*Event.InstigatorId.ToString(), *Event.TargetId.ToString(), *Event.PayloadName.ToString());
+		Entry = FString::Printf(TEXT("[未命中] %s → %s"),
+			*SrcName, *DstName);
+	}
+	else if (Event.EventTag == TCTags::Cue::CombatHeal)
+	{
+		Entry = FString::Printf(TEXT("[治疗] %s → %s 恢复 %d 点生命"),
+			*SrcName, *DstName, Event.PayloadInt);
 	}
 	else if (Event.EventTag == TCTags::WorldEvent::EntityDied)
 	{
-		Entry = FString::Printf(TEXT("[阵亡] %s 已倒下"), *Event.TargetId.ToString());
+		Entry = FString::Printf(TEXT("[倒下] %s 已失去战斗力"), *DstName);
 	}
 	else if (Event.EventTag == TCTags::WorldEvent::DoorUnlocked)
 	{
-		Entry = FString::Printf(TEXT("[解锁/开启] %s (%s)"), *Event.TargetId.ToString(), *Event.PayloadName.ToString());
+		Entry = FString::Printf(TEXT("[开启] %s 已开启"), *Event.TargetId.ToString());
 	}
 	else if (Event.EventTag == TCTags::WorldEvent::ItemMoved)
 	{
-		Entry = FString::Printf(TEXT("[拾取] 从 %s 获得 %d 种物品"), *Event.PayloadName.ToString(), Event.PayloadInt);
+		Entry = FString::Printf(TEXT("[物资] 获得 %s x%d"), *UTCItemCatalog::GetItemDisplayName(Event.PayloadName), Event.PayloadInt);
 	}
 	else if (Event.EventTag == TCTags::WorldEvent::CombatEnded)
 	{
-		Entry = Event.PayloadInt == 1 ? TEXT("[战斗结束] 胜利！可搜刮敌人尸体获取钥匙/物资") : TEXT("[战斗结束] 小队全灭");
+		Entry = Event.PayloadInt == 1 ? TEXT("[战斗胜利] 可搜刮敌人尸体获取钥匙与装备") : TEXT("[战斗失利] 小队全灭");
 	}
 	else
 	{
@@ -218,9 +266,9 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	}
 
 	RecentEventLogs.Add(Entry);
-	if (RecentEventLogs.Num() > 6)
+	if (RecentEventLogs.Num() > 14)
 	{
-		RecentEventLogs.RemoveAt(0, RecentEventLogs.Num() - 6);
+		RecentEventLogs.RemoveAt(0, RecentEventLogs.Num() - 14);
 	}
 	RefreshHUD();
 }
@@ -280,10 +328,58 @@ void UTCUIManagerSubsystem::HandleChoiceHotkey(int32 Index)
 	}
 }
 
+void UTCUIManagerSubsystem::HandleCombatHotbarHotkey(int32 SlotIndex)
+{
+	if (bVerbMenuOpen || GetTopModal() != ETCModalType::None)
+	{
+		return;
+	}
+
+	const FTCCombatHUDView View = BuildCombatHUDView();
+	if (View.HotbarActions.IsValidIndex(SlotIndex))
+	{
+		OnCombatActionSelected.Broadcast(View.HotbarActions[SlotIndex].AbilityId);
+	}
+}
+
 void UTCUIManagerSubsystem::ToggleInventoryDrawer()
 {
-	bInventoryDrawerOpen = !bInventoryDrawerOpen;
-	RefreshHUD();
+	ToggleModal(ETCModalType::Inventory);
+}
+
+void UTCUIManagerSubsystem::ToggleModal(ETCModalType Type)
+{
+	if (IsModalOpen(Type))
+	{
+		CloseModal(Type);
+	}
+	else
+	{
+		OpenModal(Type);
+	}
+}
+
+void UTCUIManagerSubsystem::HandleEscapePressed()
+{
+	if (bVerbMenuOpen)
+	{
+		CloseVerbMenu();
+		return;
+	}
+
+	const ETCModalType Top = GetTopModal();
+	if (Top == ETCModalType::Dialogue)
+	{
+		return;
+	}
+
+	if (Top != ETCModalType::None)
+	{
+		CloseModal(Top);
+		return;
+	}
+
+	OpenModal(ETCModalType::Pause);
 }
 
 void UTCUIManagerSubsystem::ToggleCombatLog()
@@ -300,11 +396,84 @@ void UTCUIManagerSubsystem::DismissCombatBanner()
 
 void UTCUIManagerSubsystem::SetAttackTargetingMode(bool bEnabled)
 {
-	if (bAttackTargetingMode != bEnabled)
+	if (!bEnabled && !SelectedCombatAbilityId.IsNone())
 	{
-		bAttackTargetingMode = bEnabled;
+		SelectedCombatAbilityId = NAME_None;
 		RefreshHUD();
 	}
+	else if (bEnabled && SelectedCombatAbilityId.IsNone())
+	{
+		SelectedCombatAbilityId = FName(TEXT("Attack"));
+		RefreshHUD();
+	}
+}
+
+void UTCUIManagerSubsystem::SetSelectedCombatAbility(FName AbilityId)
+{
+	if (SelectedCombatAbilityId != AbilityId)
+	{
+		SelectedCombatAbilityId = AbilityId;
+		RefreshHUD();
+	}
+}
+
+void UTCUIManagerSubsystem::SetInspectedCharacterId(const FTCEntityId& EntityId)
+{
+	if (!(InspectedCharacterId == EntityId))
+	{
+		InspectedCharacterId = EntityId;
+		RefreshHUD();
+	}
+}
+
+FTCEntityId UTCUIManagerSubsystem::GetInspectedCharacterId() const
+{
+	if (InspectedCharacterId.IsValid())
+	{
+		return InspectedCharacterId;
+	}
+
+	const FTCCombatHUDView Combat = BuildCombatHUDView();
+	if (Combat.ControlledEntity.IsValid())
+	{
+		return Combat.ControlledEntity;
+	}
+	return FTCEntityId(FName(TEXT("Party_Investigator")));
+}
+
+void UTCUIManagerSubsystem::SetInventoryCategoryFilter(int32 FilterIndex)
+{
+	if (InventoryCategoryFilter != FilterIndex)
+	{
+		InventoryCategoryFilter = FilterIndex;
+		RefreshHUD();
+	}
+}
+
+void UTCUIManagerSubsystem::SetSelectedInventoryItem(FName ItemId)
+{
+	if (SelectedInventoryItemId != ItemId)
+	{
+		SelectedInventoryItemId = ItemId;
+		RefreshHUD();
+	}
+}
+
+void UTCUIManagerSubsystem::SetCharacterSheetTab(int32 TabIndex)
+{
+	if (CharacterSheetTab != TabIndex)
+	{
+		CharacterSheetTab = TabIndex;
+		RefreshHUD();
+	}
+}
+
+void UTCUIManagerSubsystem::OpenLootModal(FName ContainerId, const FText& Title)
+{
+	ActiveLootContainerId = ContainerId;
+	ActiveLootTitle = Title;
+	CloseVerbMenu();
+	OpenModal(ETCModalType::Loot);
 }
 
 bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
@@ -319,7 +488,6 @@ bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
 		return true;
 	}
 
-	// 对话与背包/暂停互斥：打开对话时先关闭其它模态
 	if (Type == ETCModalType::Dialogue)
 	{
 		ModalStack.RemoveAll([](const ETCModalType& Existing)
@@ -332,7 +500,13 @@ bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
 		UE_LOG(LogTCUI, Warning, TEXT("[UI] 对话进行中，拒绝打开模态 %d"), static_cast<int32>(Type));
 		return false;
 	}
+	else
+	{
+		// 全屏功能面板互斥切换（背包 / 角色卡 / 日志 / 搜刮 / 暂停之间无缝切换）
+		ModalStack.Reset();
+	}
 
+	CloseVerbMenu();
 	ModalStack.Add(Type);
 	OnModalStackChanged.Broadcast(GetTopModal());
 	RefreshHUD();
@@ -366,8 +540,6 @@ bool UTCUIManagerSubsystem::IsModalOpen(ETCModalType Type) const
 FTCDialogueClientView UTCUIManagerSubsystem::GetDialogueView() const
 {
 	const UWorld* World = GetWorld();
-
-	// 客户端只认 Server 下发的镜像；Server/Standalone 直读权威状态
 	if (World && World->GetNetMode() == NM_Client)
 	{
 		return ReplicatedDialogueView;
@@ -405,6 +577,7 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 {
 	FTCCombatHUDView View;
 	View.LastCombatOutcome = LastCombatOutcome;
+	View.SelectedCombatAbilityId = SelectedCombatAbilityId;
 
 	const UWorld* World = GetWorld();
 	if (!World)
@@ -424,7 +597,6 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 				}
 				if (const ACharacter* Char = Cast<ACharacter>(Pawn))
 				{
-					// TCUI 不依赖 TCInteraction：用移动组件的蹲伏状态（蹲伏意图/实际蹲伏）即可
 					const UCharacterMovementComponent* MoveComp = Char->GetCharacterMovement();
 					View.bIsCrouched = MoveComp && MoveComp->IsCrouching();
 				}
@@ -438,13 +610,16 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 
 	if (const UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 	{
+		View.PartyGoldGP = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")));
+
 		if (const FTCContainerRecord* Inv = Ledger->GetContainer(FName(TEXT("Player_Inventory"))))
 		{
 			for (const TPair<FName, int32>& Pair : Inv->Items)
 			{
 				if (Pair.Value > 0)
 				{
-					View.InventoryItems.Add(FString::Printf(TEXT("%s x%d"), *Pair.Key.ToString(), Pair.Value));
+					View.InventoryItems.Add(FString::Printf(TEXT("%s x%d"),
+						*UTCItemCatalog::GetItemDisplayName(Pair.Key), Pair.Value));
 				}
 			}
 		}
@@ -457,12 +632,12 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 		if (bGateOpen)
 		{
 			View.ObjectiveTitle = TEXT("任务完成 · 突破码头封锁");
-			View.ObjectiveHint = TEXT("已开启「码头铁门」，可继续探索码头");
+			View.ObjectiveHint = TEXT("已开启「码头铁门」，码头通道畅通无阻");
 		}
 		else if (bInCombat)
 		{
-			View.ObjectiveTitle = TEXT("遭遇战 · 码头守卫");
-			View.ObjectiveHint = TEXT("左键敌人自动接近攻击 · 左键绿框格移动 · Space 结束回合");
+			View.ObjectiveTitle = TEXT("遭遇战 · 码头警岗");
+			View.ObjectiveHint = TEXT("悬停敌人/地面可预览命中率与路径 · [1-9] 选用技能 · [Space] 结束回合");
 		}
 		else if (bHasKey)
 		{
@@ -472,33 +647,49 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 		else if (bGuardCorpse)
 		{
 			View.ObjectiveTitle = TEXT("守卫已倒下");
-			View.ObjectiveHint = TEXT("点击倒地的守卫搜刮「铁门钥匙」");
+			View.ObjectiveHint = TEXT("点击倒地的守卫搜刮「码头铁门钥匙」");
 		}
 		else if (bHasClue)
 		{
 			View.ObjectiveTitle = TEXT("账本线索已入手");
-			View.ObjectiveHint = TEXT("与守卫交谈说服放行（白检定已解锁），或右键守卫开战");
+			View.ObjectiveHint = TEXT("与守卫交谈说服放行（白检定已解锁），或右键开战");
 		}
 		else
 		{
 			View.ObjectiveTitle = TEXT("目标：突破码头门禁");
-			View.ObjectiveHint = TEXT("左键地面寻路 · 点击守卫交谈/扒窃/开战 · 或调查补给箱与侧门");
+			View.ObjectiveHint = TEXT("点地寻路 · 点击守卫交谈/扒窃/开战 · [I] 背包 · [K] 角色属性");
 		}
 	}
 
-	if (bInCombat)
+	const FTCEntityId ActionOwnerId = (bInCombat && TurnManager) ? TurnManager->GetActiveEntityId() : View.ControlledEntity;
+	if (ActionOwnerId.IsValid())
+	{
+		View.HotbarActions = UTCCombatActionCatalog::GetActionsForEntity(World, ActionOwnerId);
+	}
+
+	if (bInCombat && TurnManager)
 	{
 		View.bInCombat = true;
 		View.Round = TurnManager->GetRoundNumber();
 		View.ActiveEntity = TurnManager->GetActiveEntityId();
 		View.ActivePlayerIndex = TurnManager->GetActivePlayerIndex();
+		View.HoverPreview = TurnManager->GetCurrentHoverPreview();
 
 		if (Registry)
 		{
 			if (const UTCAttributeSet* Attributes = Registry->FindAttributeSet(View.ActiveEntity))
 			{
 				View.MovementBudgetUnits = Attributes->GetMovementBudgetUnits();
+				View.MaxMovementUnits = FMath::Max(1.f, Attributes->GetMaxMovementUnits());
 				View.ActionPoints = Attributes->GetActionPoints();
+				View.BonusActionPoints = Attributes->GetBonusActionPoints();
+				View.ReactionPoints = Attributes->GetReactionPoints();
+				View.SpellSlotLv1 = FMath::RoundToInt(Attributes->GetSpellSlot_Lv1());
+				View.MaxSpellSlotLv1 = FMath::RoundToInt(Attributes->GetMaxSpellSlot_Lv1());
+			}
+			if (const UTCAbilitySystemComponent* ActiveASC = Registry->FindAbilitySystem(View.ActiveEntity))
+			{
+				View.bActiveConcentrating = ActiveASC->HasMatchingGameplayTag(TCTags::State::Concentration);
 			}
 		}
 	}
@@ -523,20 +714,470 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 			const AActor* CharActor = Registry->FindCharacter(Id);
 			const ITCCombatant* Combatant = Cast<ITCCombatant>(CharActor);
 			const UTCAttributeSet* Attrs = Registry->FindAttributeSet(Id);
+			const UTCAbilitySystemComponent* ASC = Registry->FindAbilitySystem(Id);
 			if (!CharActor || !Combatant || !Attrs)
 			{
 				continue;
 			}
 
+			const FTCCharacterProfile Profile = UTCItemCatalog::GetCharacterProfile(Id);
+			const ACharacter* UEChar = Cast<ACharacter>(CharActor);
+			const bool bCrouched = UEChar && UEChar->GetCharacterMovement() && UEChar->GetCharacterMovement()->IsCrouching();
+
 			FTCCombatUnitHUDInfo Info;
 			Info.EntityId = Id;
 			Info.PlayerIndex = Combatant->GetAssignedPlayerIndex();
+			Info.DisplayName = Profile.DisplayName;
+			Info.ClassName = Profile.ClassName;
 			Info.Health = Attrs->GetHealth();
 			Info.MaxHealth = Attrs->GetMaxHealth();
+			Info.TempHealth = Attrs->GetTempHealth();
 			Info.ArmorClass = FMath::RoundToInt(Attrs->GetArmorClass());
+			Info.ActionPoints = Attrs->GetActionPoints();
+			Info.BonusActionPoints = Attrs->GetBonusActionPoints();
+			Info.ReactionPoints = Attrs->GetReactionPoints();
+			Info.SpellSlotLv1 = FMath::RoundToInt(Attrs->GetSpellSlot_Lv1());
+			Info.MaxSpellSlotLv1 = FMath::RoundToInt(Attrs->GetMaxSpellSlot_Lv1());
 			Info.bAlive = Combatant->IsCombatAlive();
 			Info.bIsActiveTurn = bInCombat && (Id == View.ActiveEntity);
+			Info.bIsCrouched = bCrouched;
+			Info.bIsConcentrating = ASC && ASC->HasMatchingGameplayTag(TCTags::State::Concentration);
+			Info.ActiveConditions = GatherConditionNames(ASC, bCrouched);
 			View.Units.Add(Info);
+		}
+	}
+
+	return View;
+}
+
+FTCInventoryEntryVM UTCUIManagerSubsystem::MakeItemVM(FName ItemId, int32 Count) const
+{
+	FTCInventoryEntryVM VM;
+	VM.ItemId = ItemId;
+	VM.Count = Count;
+
+	if (const FTCItemDef* Def = UTCItemCatalog::FindItem(ItemId))
+	{
+		VM.DisplayName = Def->DisplayName;
+		VM.Description = Def->Description;
+		VM.IconBadge = Def->IconBadge;
+		VM.Category = Def->Category;
+		VM.EquipSlot = Def->EquipSlot;
+		VM.WeightLb = Def->WeightLb;
+		VM.ValueGP = Def->ValueGP;
+		VM.bConsumable = Def->bConsumable;
+
+		if (Def->Category == ETCItemCategory::Weapon)
+		{
+			VM.StatsSummary = FString::Printf(TEXT("伤害 %dd%d · 射程 %d 格%s"),
+				Def->WeaponDice.Count, Def->WeaponDice.Sides, Def->RangeCells,
+				Def->bFinesse ? TEXT(" · 灵巧") : TEXT(""));
+		}
+		else if (Def->Category == ETCItemCategory::Armor)
+		{
+			if (Def->ArmorBaseAC > 0)
+			{
+				VM.StatsSummary = (Def->MaxDexCap >= 0)
+					? FString::Printf(TEXT("AC %d + 敏(上限+%d)"), Def->ArmorBaseAC, Def->MaxDexCap)
+					: FString::Printf(TEXT("AC %d + 敏"), Def->ArmorBaseAC);
+			}
+			else
+			{
+				VM.StatsSummary = FString::Printf(TEXT("AC +%d"), Def->ACBonus);
+			}
+		}
+		else if (Def->bConsumable)
+		{
+			VM.StatsSummary = Def->HealDice.Sides > 0
+				? FString::Printf(TEXT("恢复 %dd%d+%d 生命"), Def->HealDice.Count, Def->HealDice.Sides, Def->HealDice.FlatBonus)
+				: TEXT("可投掷 AoE 道具");
+		}
+		else
+		{
+			VM.StatsSummary = TCUIStyle::FormatItemCategoryName(Def->Category);
+		}
+	}
+	else
+	{
+		VM.DisplayName = ItemId.ToString();
+		VM.IconBadge = TEXT("物");
+		VM.Description = TEXT("战利品或线索物品。");
+		VM.StatsSummary = TEXT("杂项");
+	}
+	return VM;
+}
+
+FTCInventoryPanelView UTCUIManagerSubsystem::BuildInventoryView() const
+{
+	FTCInventoryPanelView View;
+	View.ActiveCharacterId = GetInspectedCharacterId();
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return View;
+	}
+
+	const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	const UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+
+	if (Registry)
+	{
+		for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+		{
+			if (const AActor* Actor = Registry->FindCharacter(Id))
+			{
+				if (const ITCCombatant* C = Cast<ITCCombatant>(Actor); C && C->GetAssignedPlayerIndex() >= 0)
+				{
+					View.PartyMembers.Add(Id);
+				}
+			}
+		}
+	}
+	if (View.PartyMembers.Num() > 0 && !View.PartyMembers.Contains(View.ActiveCharacterId))
+	{
+		View.ActiveCharacterId = View.PartyMembers[0];
+	}
+
+	const FTCCharacterProfile Profile = UTCItemCatalog::GetCharacterProfile(View.ActiveCharacterId);
+	View.CharacterName = Profile.DisplayName;
+	View.ClassName = Profile.ClassName;
+
+	if (Registry)
+	{
+		if (const UTCAttributeSet* Attrs = Registry->FindAttributeSet(View.ActiveCharacterId))
+		{
+			View.Health = Attrs->GetHealth();
+			View.MaxHealth = Attrs->GetMaxHealth();
+			View.ArmorClass = FMath::RoundToInt(Attrs->GetArmorClass());
+			View.MaxWeightLb = FMath::Max(60.f, Attrs->GetStrength() * 15.f);
+		}
+	}
+
+	FTCDiceExpr WpnDice;
+	int32 Range = 1;
+	bool bFin = false;
+	bool bRng = false;
+	FString WpnName;
+	UTCItemCatalog::ResolveWeaponProfile(World, View.ActiveCharacterId, false, WpnDice, Range, bFin, bRng, WpnName);
+	View.WeaponSummary = FString::Printf(TEXT("%s (%dd%d · %d格)"), *WpnName, WpnDice.Count, WpnDice.Sides, Range);
+
+	if (Ledger)
+	{
+		View.GoldGP = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")));
+		View.EquippedMainHand = Ledger->GetEquippedItem(View.ActiveCharacterId, ETCEquipSlot::MainHand);
+		View.EquippedOffHand = Ledger->GetEquippedItem(View.ActiveCharacterId, ETCEquipSlot::OffHand);
+		View.EquippedArmor = Ledger->GetEquippedItem(View.ActiveCharacterId, ETCEquipSlot::Armor);
+		View.EquippedAccessory = Ledger->GetEquippedItem(View.ActiveCharacterId, ETCEquipSlot::Accessory);
+
+		if (const FTCContainerRecord* Bag = Ledger->GetContainer(FName(TEXT("Player_Inventory"))))
+		{
+			for (const TPair<FName, int32>& Pair : Bag->Items)
+			{
+				if (Pair.Value <= 0)
+				{
+					continue;
+				}
+				const FTCInventoryEntryVM Entry = MakeItemVM(Pair.Key, Pair.Value);
+				View.CurrentWeightLb += Entry.WeightLb * static_cast<float>(Pair.Value);
+
+				// 分类过滤：0=全部, 1=武器与防具, 2=消耗品, 3=任务与工具
+				bool bMatch = (InventoryCategoryFilter == 0);
+				if (InventoryCategoryFilter == 1)
+				{
+					bMatch = (Entry.Category == ETCItemCategory::Weapon || Entry.Category == ETCItemCategory::Armor);
+				}
+				else if (InventoryCategoryFilter == 2)
+				{
+					bMatch = (Entry.Category == ETCItemCategory::Consumable);
+				}
+				else if (InventoryCategoryFilter == 3)
+				{
+					bMatch = (Entry.Category == ETCItemCategory::Quest || Entry.Category == ETCItemCategory::Tool || Entry.Category == ETCItemCategory::Currency);
+				}
+
+				if (bMatch)
+				{
+					View.Items.Add(Entry);
+				}
+			}
+		}
+	}
+
+	View.Items.Sort([](const FTCInventoryEntryVM& A, const FTCInventoryEntryVM& B)
+	{
+		if (A.Category != B.Category)
+		{
+			return static_cast<uint8>(A.Category) < static_cast<uint8>(B.Category);
+		}
+		return A.DisplayName < B.DisplayName;
+	});
+
+	if (!SelectedInventoryItemId.IsNone())
+	{
+		for (const FTCInventoryEntryVM& Item : View.Items)
+		{
+			if (Item.ItemId == SelectedInventoryItemId)
+			{
+				View.SelectedItem = Item;
+				View.bHasSelectedItem = true;
+				break;
+			}
+		}
+		// 也可能选中了身上已装备的物品
+		if (!View.bHasSelectedItem)
+		{
+			if (SelectedInventoryItemId == View.EquippedMainHand
+				|| SelectedInventoryItemId == View.EquippedOffHand
+				|| SelectedInventoryItemId == View.EquippedArmor
+				|| SelectedInventoryItemId == View.EquippedAccessory)
+			{
+				View.SelectedItem = MakeItemVM(SelectedInventoryItemId, 1);
+				View.bHasSelectedItem = true;
+			}
+		}
+	}
+	if (!View.bHasSelectedItem && View.Items.Num() > 0)
+	{
+		View.SelectedItem = View.Items[0];
+		View.bHasSelectedItem = true;
+	}
+
+	return View;
+}
+
+FTCCharacterSheetView UTCUIManagerSubsystem::BuildCharacterSheetView() const
+{
+	FTCCharacterSheetView View;
+	View.EntityId = GetInspectedCharacterId();
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return View;
+	}
+
+	const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	if (Registry)
+	{
+		for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+		{
+			if (const AActor* Actor = Registry->FindCharacter(Id))
+			{
+				if (const ITCCombatant* C = Cast<ITCCombatant>(Actor); C && C->GetAssignedPlayerIndex() >= 0)
+				{
+					View.PartyMembers.Add(Id);
+				}
+			}
+		}
+	}
+	if (View.PartyMembers.Num() > 0 && !View.PartyMembers.Contains(View.EntityId))
+	{
+		View.EntityId = View.PartyMembers[0];
+	}
+
+	const FTCCharacterProfile Profile = UTCItemCatalog::GetCharacterProfile(View.EntityId);
+	View.DisplayName = Profile.DisplayName;
+	View.ClassName = Profile.ClassName;
+	View.Level = Profile.Level;
+	View.BackgroundName = Profile.BackgroundName;
+	View.Summary = Profile.Summary;
+	View.KnownActions = UTCCombatActionCatalog::GetActionsForEntity(World, View.EntityId);
+
+	const UTCAttributeSet* Attrs = Registry ? Registry->FindAttributeSet(View.EntityId) : nullptr;
+	const UTCAbilitySystemComponent* ASC = Registry ? Registry->FindAbilitySystem(View.EntityId) : nullptr;
+
+	if (Attrs)
+	{
+		View.Strength = FMath::RoundToInt(Attrs->GetStrength());
+		View.Dexterity = FMath::RoundToInt(Attrs->GetDexterity());
+		View.Constitution = FMath::RoundToInt(Attrs->GetConstitution());
+		View.Intelligence = FMath::RoundToInt(Attrs->GetIntelligence());
+		View.Wisdom = FMath::RoundToInt(Attrs->GetWisdom());
+		View.Charisma = FMath::RoundToInt(Attrs->GetCharisma());
+
+		View.Health = Attrs->GetHealth();
+		View.MaxHealth = Attrs->GetMaxHealth();
+		View.TempHealth = Attrs->GetTempHealth();
+		View.ProficiencyBonus = FMath::RoundToInt(Attrs->GetProficiencyBonus());
+		View.InitiativeBonus = UTCDnDRuleLibrary::GetAbilityModifier(View.Dexterity) + FMath::RoundToInt(Attrs->GetInitiativeBonus());
+		View.SpeedFt = FMath::RoundToInt(Attrs->GetMaxMovementUnits() * 0.5f);
+		View.SpellSlotLv1 = FMath::RoundToInt(Attrs->GetSpellSlot_Lv1());
+		View.MaxSpellSlotLv1 = FMath::RoundToInt(Attrs->GetMaxSpellSlot_Lv1());
+
+		const int32 DexMod = UTCDnDRuleLibrary::GetAbilityModifier(View.Dexterity);
+		View.ArmorClass = UTCItemCatalog::ComputeArmorClassWithEquipment(
+			World, View.EntityId, DexMod, FMath::RoundToInt(Attrs->GetArmorClass()), ETCCoverLevel::None, &View.ACBreakdown);
+	}
+
+	FTCDiceExpr WpnDice;
+	int32 Range = 1;
+	bool bFin = false;
+	bool bRng = false;
+	FString WpnName;
+	UTCItemCatalog::ResolveWeaponProfile(World, View.EntityId, false, WpnDice, Range, bFin, bRng, WpnName);
+	View.WeaponSummary = FString::Printf(TEXT("%s (%dd%d · 射程 %d 格)"), *WpnName, WpnDice.Count, WpnDice.Sides, Range);
+
+	if (ASC)
+	{
+		for (const FTCRegisteredTurnEffect& Eff : ASC->GetTurnEffects())
+		{
+			FTCActiveEffectVM EffVM;
+			EffVM.StatusId = Eff.Spec.StatusId;
+			EffVM.DisplayName = FormatConditionStatusId(Eff.Spec.StatusId);
+			EffVM.RemainingRounds = Eff.Spec.RemainingRounds;
+			EffVM.bIsConcentration = Eff.Spec.bIsConcentration;
+			View.ActiveEffects.Add(EffVM);
+		}
+	}
+
+	// 读取 DT_Skills 填充全部 18 项 D&D 5e 技能（含极乐迪斯科风格内心声音名与色彩）
+	static const TArray<FGameplayTag> AllSkillTags = {
+		TCTags::Skill::Athletics, TCTags::Skill::Acrobatics, TCTags::Skill::SleightOfHand, TCTags::Skill::Stealth,
+		TCTags::Skill::Arcana, TCTags::Skill::History, TCTags::Skill::Investigation, TCTags::Skill::Nature, TCTags::Skill::Religion,
+		TCTags::Skill::AnimalHandling, TCTags::Skill::Insight, TCTags::Skill::Medicine, TCTags::Skill::Perception, TCTags::Skill::Survival,
+		TCTags::Skill::Deception, TCTags::Skill::Intimidation, TCTags::Skill::Performance, TCTags::Skill::Persuasion
+	};
+
+	const UDataTable* SkillTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/Data/DT_Skills.DT_Skills"));
+	for (const FGameplayTag& SkillTag : AllSkillTags)
+	{
+		FString RowKey = SkillTag.GetTagName().ToString();
+		RowKey.RemoveFromStart(TEXT("Skill."));
+
+		FTCSkillEntryVM SkillVM;
+		SkillVM.SkillId = FName(*RowKey);
+		SkillVM.DisplayName = TCUIStyle::FormatSkillName(SkillTag.GetTagName().ToString());
+		SkillVM.AbilityAbbrev = AbilityTagToAbbrev(UTCDnDRuleLibrary::GetAbilityTagForSkill(SkillTag));
+		SkillVM.bProficient = ASC && ASC->IsProficient(SkillTag);
+		SkillVM.Modifier = UTCRuleResolver::GetSkillModifierFromASC(ASC, SkillTag, nullptr);
+		SkillVM.PassiveScore = 10 + SkillVM.Modifier;
+
+		if (SkillTable)
+		{
+			if (const FTCDTSkillRow* Row = SkillTable->FindRow<FTCDTSkillRow>(SkillVM.SkillId, TEXT("CharSheet"), false))
+			{
+				if (!Row->DisplayName.IsEmpty())
+				{
+					SkillVM.DisplayName = Row->DisplayName.ToString();
+				}
+				SkillVM.InnerVoiceName = Row->InnerVoiceName.ToString();
+				SkillVM.PersonalityColor = Row->SkillPersonalityColor;
+			}
+		}
+
+		View.Skills.Add(SkillVM);
+	}
+
+	return View;
+}
+
+FTCJournalPanelView UTCUIManagerSubsystem::BuildJournalView() const
+{
+	FTCJournalPanelView View;
+	const FTCCombatHUDView Combat = BuildCombatHUDView();
+	View.CurrentObjectiveTitle = Combat.ObjectiveTitle;
+	View.CurrentObjectiveHint = Combat.ObjectiveHint;
+
+	const UWorld* World = GetWorld();
+	const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger)
+	{
+		return View;
+	}
+
+	const bool bHasClue = Ledger->GetFact(FName(TEXT("Clue_DockLedger"))) > 0;
+	const bool bSideDoor = Ledger->GetFact(FName(TEXT("DockSideDoor_Open"))) > 0;
+	const bool bGatePassed = Ledger->GetFact(FName(TEXT("DockGate_Passed"))) > 0;
+	const bool bGateOpen = Ledger->GetFact(FName(TEXT("DockGate_Open"))) > 0;
+	const bool bHasKey = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate"))) > 0;
+
+	{
+		FTCJournalFactVM Q;
+		Q.Title = TEXT("主线：突破赤巴港码头门禁");
+		Q.bCompleted = bGateOpen;
+		Q.Detail = bGateOpen
+			? TEXT("已成功开启码头铁门，突破税关封锁。")
+			: TEXT("需要想办法通过码头警岗：可搜寻账房凭证说服守卫、从侧门潜行迂回，或击败守卫夺取铁门钥匙。");
+		View.Quests.Add(Q);
+	}
+	{
+		FTCJournalFactVM Q;
+		Q.Title = TEXT("支线：调查补给箱中的夜间账本");
+		Q.bCompleted = bHasClue;
+		Q.Detail = bHasClue
+			? TEXT("已取得「夜班账房凭证」，与码头守卫的白色游说检定已解锁。")
+			: TEXT("守卫队长视线不时飘向西南侧的补给箱，那里或许藏着通行线索。");
+		View.Quests.Add(Q);
+	}
+
+	if (bHasClue)
+	{
+		View.Clues.Add({ TEXT("夜班账房凭证"), TEXT("盖有港务核销印章，可证明夜班账房仍在结算，说服守卫放行。"), true });
+	}
+	if (bSideDoor)
+	{
+		View.Clues.Add({ TEXT("码头侧门已开启"), TEXT("西北侧的木门已被撬开或破开，可绕过正面哨卡。"), true });
+	}
+	if (bGatePassed)
+	{
+		View.Clues.Add({ TEXT("哨卡口头放行"), TEXT("守卫队长已被你的交涉或威吓折服，允许通行。"), true });
+	}
+	if (bHasKey)
+	{
+		View.Clues.Add({ TEXT("持有「码头铁门钥匙」"), TEXT("可直接前往东北方开启「码头铁门」。"), true });
+	}
+	if (View.Clues.Num() == 0)
+	{
+		View.Clues.Add({ TEXT("尚未发现关键物证"), TEXT("探索码头、检视补给箱或与 NPC 对话以积累线索。"), false });
+	}
+
+	const TArray<FTCEntityId> NPCs = {
+		FTCEntityId(FName(TEXT("NPC_DockGuard_01"))),
+		FTCEntityId(FName(TEXT("NPC_DockGuard_02")))
+	};
+	for (const FTCEntityId& NpcId : NPCs)
+	{
+		const ETCAlertLevel Alert = Ledger->GetNPCAlertLevel(NpcId);
+		const bool bDead = Ledger->HasCorpse(NpcId);
+		FString StateText = TEXT("平静（可交谈）");
+		if (bDead)
+		{
+			StateText = TEXT("已阵亡（可搜刮尸体）");
+		}
+		else if (Alert == ETCAlertLevel::Suspicious)
+		{
+			StateText = TEXT("可疑（警惕提升，交涉 DC 提高）");
+		}
+		else if (Alert == ETCAlertLevel::Hostile)
+		{
+			StateText = TEXT("敌对（进入战斗即刻交火）");
+		}
+		View.NPCRelations.Add({ TCUIStyle::FormatEntityDisplayName(NpcId), StateText, false });
+	}
+
+	return View;
+}
+
+FTCLootPanelView UTCUIManagerSubsystem::BuildLootView() const
+{
+	FTCLootPanelView View;
+	View.ContainerId = ActiveLootContainerId;
+	View.Title = ActiveLootTitle;
+
+	const UWorld* World = GetWorld();
+	const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (Ledger && !ActiveLootContainerId.IsNone())
+	{
+		if (const FTCContainerRecord* Record = Ledger->GetContainer(ActiveLootContainerId))
+		{
+			for (const TPair<FName, int32>& Pair : Record->Items)
+			{
+				if (Pair.Value > 0)
+				{
+					View.Items.Add(MakeItemVM(Pair.Key, Pair.Value));
+				}
+			}
 		}
 	}
 

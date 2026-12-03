@@ -77,10 +77,29 @@ public:
 	/** 广播一条战斗操作反馈（拒绝原因/结算提示） */
 	void EmitFeedback(const FText& Message, bool bIsError = false);
 
+	/** 纯只读战术悬停预测（供客户端/UI 预览命中率、掩体、移动路径与借机警告） */
+	FTCCombatHoverPreview PreviewCombatTarget(
+		const FTCEntityId& ActorId,
+		FName AbilityId,
+		const FTCEntityId& TargetEntityId,
+		const FTCCellCoord& TargetCell) const;
+
+	/** 更新世界内悬停路径/AoE/目标高亮并通知 UI */
+	void SetHoverPreview(const FTCCombatHoverPreview& InPreview);
+	void ClearHoverPreview();
+	const FTCCombatHoverPreview& GetCurrentHoverPreview() const { return ActiveHoverPreview; }
+
+	/** 主动取消专注（可随时在 HUD 解除专注法术） */
+	bool CancelConcentration(const FTCEntityId& EntityId);
+
+	/** 战斗/探索通用使用消耗品（例如治疗药水） */
+	bool UseConsumableItem(const FTCEntityId& ActorId, FName ItemId);
+
 	FTCOnCombatPhaseChanged OnCombatPhaseChanged;
 	FTCOnTurnStarted OnTurnStarted;
 	FTCOnTurnEnded OnTurnEnded;
 	FTCOnCombatFeedback OnCombatFeedback;
+	FSimpleMulticastDelegate OnHoverPreviewChanged;
 
 private:
 	void SetPhase(ETCCombatPhase NewPhase);
@@ -97,15 +116,23 @@ private:
 
 	void TickTurnEffects(ETCTurnTickPhase TickPhase, const FTCEntityId& EntityId);
 
+	void ProcessStartOfTurnStatusEffects(const FTCEntityId& EntityId);
+
 	bool AreAllHostilesDefeated() const;
 
 	bool AreAllPartyDefeated() const;
 
 	void RefreshCombatGridVisuals() const;
 
+	void DrawActionTracer(const FVector& FromWorld, const FVector& ToWorld, const FColor& Color) const;
+
 	bool TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
 
 	bool TryHandleAttackProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
+
+	bool TryHandleSpellOrUtilityProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
+
+	TArray<FTCCellCoord> FindThreateningCellsForPath(const FTCEntityId& MoverId, const AActor* MoverActor, const TArray<FTCCellCoord>& Path) const;
 
 	void HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId);
 
@@ -123,4 +150,9 @@ private:
 	/** 已参战实体（用于 IsEntityInCombat 与增援） */
 	UPROPERTY()
 	TArray<FTCEntityId> CombatantIds;
+
+	/** 当前鼠标悬停战术预览缓存（仅本地表现层使用） */
+	FTCCombatHoverPreview ActiveHoverPreview;
+	TArray<FTCCellCoord> ActiveHoverPath;
+	TArray<FTCCellCoord> ActiveHoverAoECells;
 };

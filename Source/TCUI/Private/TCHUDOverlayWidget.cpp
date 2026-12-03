@@ -1,405 +1,23 @@
 // Copyright TheChiBaCity. All Rights Reserved.
-// 0-Tick 无头安全 Slate HUD 覆层：仅在事件刷新时重建内容（docs/05 输入与 UI 红线）。
-//
-// 视觉语言参考 CausalWorld 的 Canvas HUD：
-//   · 黑曜石底（近黑藏蓝）+ 暖金描边 + 6px 投影，营造"暗色 CRPG 典籍"质感
-//   · 42px 标题横幅（26px 方形徽章 + 金色标题 + 灰色副标题）
-//   · 卡片列表（42px 高、6px 间距、左侧 4~5px 强调条、悬停变亮）
-//   · 台词框 4px 左侧强调条 + 大字号正文；检定信息用 pill 呈现
-//   · 屏幕顶部浮动提示（暗底 + 彩色强调条）用于战斗反馈
 
 #include "TCHUDOverlayWidget.h"
 #include "TCUIManagerSubsystem.h"
+#include "TCUIStyle.h"
+#include "TCInventoryPanel.h"
+#include "TCCharacterSheetPanel.h"
+#include "TCQuestJournalPanel.h"
+#include "TCLootPanel.h"
+#include "TCPauseMenuPanel.h"
 #include "Styling/AppStyle.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
-#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Text/STextBlock.h"
 
-namespace
-{
-	// ============================ CausalWorld 调色板 ============================
-	namespace Palette
-	{
-		static const FLinearColor Shadow(0.f, 0.f, 0.f, 0.72f);
-		static const FLinearColor PanelDeep(0.025f, 0.032f, 0.048f, 0.95f);   // 主面板
-		static const FLinearColor PanelHeader(0.045f, 0.062f, 0.095f, 0.98f); // 标题横幅
-		static const FLinearColor PanelInset(0.015f, 0.020f, 0.032f, 0.92f);  // 台词框/内嵌
-		static const FLinearColor PanelCard(0.10f, 0.13f, 0.19f, 0.95f);      // 卡片
-		static const FLinearColor PanelCardHover(0.75f, 0.58f, 0.20f, 0.95f); // 卡片悬停（金）
-		static const FLinearColor GoldBorder(0.85f, 0.68f, 0.28f, 0.92f);
-		static const FLinearColor GoldTitle(1.0f, 0.88f, 0.42f, 1.f);
-		static const FLinearColor GoldBadge(0.65f, 0.48f, 0.16f, 0.95f);
-		static const FLinearColor TextBody(0.95f, 0.96f, 0.98f, 1.f);
-		static const FLinearColor TextMuted(0.72f, 0.78f, 0.86f, 0.95f);
-		static const FLinearColor TextDim(0.52f, 0.56f, 0.64f, 1.f);
-		static const FLinearColor Success(0.35f, 0.92f, 0.52f, 1.f);
-		static const FLinearColor Danger(0.95f, 0.30f, 0.30f, 1.f);
-		static const FLinearColor Warning(1.0f, 0.82f, 0.25f, 1.f);
-		static const FLinearColor Stealth(0.52f, 0.74f, 1.0f, 1.f);
-	}
-
-	FString FormatEntityDisplayName(const FTCEntityId& Id)
-	{
-		if (Id.Id == FName(TEXT("Party_Investigator")))
-		{
-			return TEXT("调查员");
-		}
-		if (Id.Id == FName(TEXT("Party_Cleric")))
-		{
-			return TEXT("牧师");
-		}
-		if (Id.Id == FName(TEXT("NPC_DockGuard_01")))
-		{
-			return TEXT("码头守卫队长");
-		}
-		if (Id.Id == FName(TEXT("NPC_DockGuard_02")))
-		{
-			return TEXT("高台弩手");
-		}
-		return Id.ToString();
-	}
-
-	/** 实体名字首字，用作 26px 方形徽章里的单字标识（CausalWorld 头像位） */
-	FString GetEntityBadgeChar(const FTCEntityId& Id)
-	{
-		if (Id.Id == FName(TEXT("Party_Cleric")))
-		{
-			return TEXT("牧");
-		}
-		if (Id.Id == FName(TEXT("Party_Investigator")))
-		{
-			return TEXT("查");
-		}
-		if (Id.Id.ToString().Contains(TEXT("Guard")))
-		{
-			return TEXT("卫");
-		}
-		return TEXT("？");
-	}
-
-	/** SUDS 剧本里的说话人 ID 是英文（Guard / Player），UI 展示统一走中文名 */
-	FString FormatSpeakerName(const FText& SpeakerName)
-	{
-		const FString Raw = SpeakerName.ToString();
-		if (Raw == TEXT("Guard"))
-		{
-			return TEXT("码头守卫");
-		}
-		if (Raw == TEXT("Player"))
-		{
-			return TEXT("调查员");
-		}
-		return Raw;
-	}
-
-	/** 技能 GameplayTag -> 中文显示名（避免 UI 里出现 Skill.Persuasion 这类原始标签） */
-	FString FormatSkillName(const FString& SkillTagName)
-	{
-		static const TMap<FString, FString> SkillNames = {
-			{ TEXT("Skill.Persuasion"), TEXT("游说") },
-			{ TEXT("Skill.Intimidation"), TEXT("威吓") },
-			{ TEXT("Skill.Deception"), TEXT("欺瞒") },
-			{ TEXT("Skill.Insight"), TEXT("洞察") },
-			{ TEXT("Skill.Perception"), TEXT("察觉") },
-			{ TEXT("Skill.Investigation"), TEXT("调查") },
-			{ TEXT("Skill.SleightOfHand"), TEXT("巧手") },
-			{ TEXT("Skill.Stealth"), TEXT("隐匿") },
-			{ TEXT("Skill.Athletics"), TEXT("运动") },
-			{ TEXT("Skill.Acrobatics"), TEXT("体操") },
-			{ TEXT("Skill.Arcana"), TEXT("奥秘") },
-			{ TEXT("Skill.History"), TEXT("历史") },
-			{ TEXT("Skill.Medicine"), TEXT("医药") },
-			{ TEXT("Skill.Nature"), TEXT("自然") },
-			{ TEXT("Skill.Religion"), TEXT("宗教") },
-			{ TEXT("Skill.Survival"), TEXT("生存") },
-			{ TEXT("Skill.AnimalHandling"), TEXT("驯兽") },
-			{ TEXT("Skill.Performance"), TEXT("表演") }
-		};
-
-		if (const FString* Found = SkillNames.Find(SkillTagName))
-		{
-			return *Found;
-		}
-
-		FString Trimmed = SkillTagName;
-		Trimmed.RemoveFromStart(TEXT("Skill."));
-		return Trimmed;
-	}
-
-	/** 投影 + 1px 金色描边 + 深色底 的通用面板（CausalWorld 的 Layered Obsidian Backdrop） */
-	TSharedRef<SWidget> MakePanel(TSharedRef<SWidget> Content, const FLinearColor& BorderColor,
-		FMargin InnerPadding = FMargin(12.f, 10.f), bool bWithShadow = true)
-	{
-		TSharedRef<SWidget> Core = SNew(SBorder)
-			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(BorderColor)
-			.Padding(FMargin(1.f))
-			[
-				SNew(SBorder)
-				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(Palette::PanelDeep)
-				.Padding(InnerPadding)
-				[
-					Content
-				]
-			];
-
-		if (!bWithShadow)
-		{
-			return Core;
-		}
-
-		return SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			.Padding(FMargin(5.f, 5.f, 0.f, 0.f))
-			[
-				SNew(SOverlay)
-				+ SOverlay::Slot()
-				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Palette::Shadow)
-					.Padding(FMargin(0.f))
-					[
-						SNew(SSpacer)
-					]
-				]
-				+ SOverlay::Slot()
-				.Padding(FMargin(0.f, 0.f, 5.f, 5.f))
-				[
-					Core
-				]
-			];
-	}
-
-	/** 42px 标题横幅：方形徽章 + 金色标题 + 灰色副标题（可选右侧操作区） */
-	TSharedRef<SWidget> MakeHeaderBar(const FString& BadgeChar, const FString& Title, const FString& Subtitle,
-		TSharedRef<SWidget> RightContent = SNew(SSpacer))
-	{
-		return SNew(SBorder)
-			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(Palette::PanelHeader)
-			.Padding(FMargin(14.f, 6.f))
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(0.f, 0.f, 10.f, 0.f))
-				[
-					SNew(SBox)
-					.WidthOverride(26.f)
-					.HeightOverride(26.f)
-					[
-						SNew(SBorder)
-						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-						.BorderBackgroundColor(Palette::GoldBadge)
-						.HAlign(HAlign_Center)
-						.VAlign(VAlign_Center)
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(BadgeChar))
-							.ColorAndOpacity(FSlateColor(FLinearColor::White))
-						]
-					]
-				]
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Title))
-					.ColorAndOpacity(FSlateColor(Palette::GoldTitle))
-				]
-				+ SHorizontalBox::Slot()
-				.FillWidth(1.f)
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(12.f, 0.f, 0.f, 0.f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Subtitle))
-					.ColorAndOpacity(FSlateColor(Palette::TextMuted))
-				]
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				[
-					RightContent
-				]
-			];
-	}
-
-	/** 小号信息 pill（DC / 技能 / 成功率 / 状态） */
-	TSharedRef<SWidget> MakePill(const FString& Text, const FLinearColor& Fill, const FLinearColor& TextColor)
-	{
-		return SNew(SBorder)
-			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(Fill)
-			.Padding(FMargin(6.f, 1.f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(Text))
-				.ColorAndOpacity(FSlateColor(TextColor))
-			];
-	}
-
-	/** 生命条：内嵌暗底 + 填充 + 顶部 1px 高光，宽度固定便于对齐 */
-	TSharedRef<SWidget> MakeHPBar(float Health, float MaxHealth, const FLinearColor& FillColor,
-		float WidthPx = 140.f, float HeightPx = 6.f)
-	{
-		const float Ratio = (MaxHealth > KINDA_SMALL_NUMBER) ? FMath::Clamp(Health / MaxHealth, 0.f, 1.f) : 0.f;
-		const float FillWidth = FMath::Max(0.f, WidthPx * Ratio);
-
-		return SNew(SBox)
-			.WidthOverride(WidthPx)
-			.HeightOverride(HeightPx)
-			[
-				SNew(SBorder)
-				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(FLinearColor(0.05f, 0.06f, 0.09f, 0.95f))
-				.Padding(FMargin(1.f))
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					[
-						SNew(SBox)
-						.WidthOverride(FillWidth)
-						[
-							SNew(SBorder)
-							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-							.BorderBackgroundColor(FillColor)
-						]
-					]
-				]
-			];
-	}
-
-	/** 可点击卡片：左强调条 + 内容（对话选项 / 动词菜单共用） */
-	TSharedRef<SWidget> MakeActionCard(
-		const FString& IndexBadge,
-		const FString& MainText,
-		const TArray<TSharedRef<SWidget>>& Pills,
-		const FString& TrailingText,
-		const FLinearColor& Accent,
-		bool bEnabled,
-		TFunction<FReply()> OnClick,
-		const FString& DisabledReason = FString())
-	{
-		const FLinearColor CardBg = bEnabled ? Palette::PanelCard : FLinearColor(0.06f, 0.07f, 0.10f, 0.90f);
-		const FLinearColor TextColor = bEnabled ? Palette::TextBody : Palette::TextDim;
-
-		TSharedRef<SHorizontalBox> Body = SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.VAlign(VAlign_Center)
-			.Padding(FMargin(8.f, 0.f, 8.f, 0.f))
-			[
-				SNew(SBox)
-				.WidthOverride(20.f)
-				.HeightOverride(20.f)
-				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(bEnabled ? Accent : FLinearColor(0.20f, 0.22f, 0.26f, 1.f))
-					.HAlign(HAlign_Center)
-					.VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(IndexBadge))
-						.ColorAndOpacity(FSlateColor(bEnabled ? FLinearColor(0.04f, 0.05f, 0.08f) : Palette::TextDim))
-					]
-				]
-			]
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.f)
-			.VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(MainText))
-				.ColorAndOpacity(FSlateColor(TextColor))
-				.AutoWrapText(true)
-			];
-
-		for (const TSharedRef<SWidget>& Pill : Pills)
-		{
-			Body->AddSlot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(4.f, 0.f, 0.f, 0.f))
-				[
-					Pill
-				];
-		}
-
-		if (!TrailingText.IsEmpty())
-		{
-			Body->AddSlot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(8.f, 0.f, 0.f, 0.f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TrailingText))
-					.ColorAndOpacity(FSlateColor(bEnabled ? Accent : Palette::TextDim))
-				];
-		}
-
-		TSharedRef<SWidget> Card = SNew(SButton)
-			.ButtonColorAndOpacity(CardBg)
-			.ContentPadding(FMargin(0.f, 7.f))
-			.IsEnabled(bEnabled)
-			.OnClicked_Lambda([OnClick]() -> FReply { return OnClick ? OnClick() : FReply::Handled(); })
-			[
-				Body
-			];
-
-		TSharedRef<SVerticalBox> Stack = SNew(SVerticalBox)
-			+ SVerticalBox::Slot()
-			.AutoHeight()
-			[
-				// 左侧 4px 强调条 + 卡片主体
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				[
-					SNew(SBox)
-					.WidthOverride(4.f)
-					[
-						SNew(SBorder)
-						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-						.BorderBackgroundColor(bEnabled ? Accent : FLinearColor(0.18f, 0.20f, 0.24f, 1.f))
-					]
-				]
-				+ SHorizontalBox::Slot()
-				.FillWidth(1.f)
-				[
-					Card
-				]
-			];
-
-		if (!bEnabled && !DisabledReason.IsEmpty())
-		{
-			Stack->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(14.f, 2.f, 8.f, 2.f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(DisabledReason))
-					.ColorAndOpacity(FSlateColor(Palette::Danger))
-					.AutoWrapText(true)
-				];
-		}
-
-		return Stack;
-	}
-}
+using namespace TCUIStyle;
 
 void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 {
@@ -419,7 +37,7 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(TopRibbonContainer, SVerticalBox)
 		]
 
-		// 2. 右上角：任务目标卡片
+		// 2. 右上角：任务目标卡片 + 快捷菜单按钮
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Top)
@@ -437,7 +55,7 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(PartyPortraitsContainer, SVerticalBox)
 		]
 
-		// 4. 底部居中：动作热键栏 + 背包抽屉
+		// 4. 底部居中：战术悬停预览 + 动作热键栏 + 回合经济条
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Bottom)
@@ -455,7 +73,7 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(EventLogContainer, SVerticalBox)
 		]
 
-		// 6. 底部居中：DE/BG3 风格电影化对话控制台（贴底 960×344）
+		// 6. 底部居中：电影化对话控制台（960 宽）
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Bottom)
@@ -472,11 +90,19 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(VerbMenuContainer, SVerticalBox)
 		]
 
-		// 8. 顶部居中偏下：战斗操作浮动提示
+		// 8. 全屏居中的功能模态面板（背包/角色属性/日志/搜刮/系统菜单）
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Fill)
+		.VAlign(VAlign_Fill)
+		[
+			SAssignNew(ModalContainer, SVerticalBox)
+		]
+
+		// 9. 顶部居中偏下：战斗操作浮动提示
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Top)
-		.Padding(FMargin(0.f, 84.f, 0.f, 0.f))
+		.Padding(FMargin(0.f, 108.f, 0.f, 0.f))
 		[
 			SAssignNew(ToastContainer, SVerticalBox)
 		]
@@ -496,6 +122,8 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 	const FTCCombatHUDView Combat = Manager->BuildCombatHUDView();
 	const FTCDialogueClientView DialogueView = Manager->GetDialogueView();
 	const bool bDialogueActive = DialogueView.bIsActive;
+	const ETCModalType TopModal = Manager->GetTopModal();
+	const bool bBlockingModalOpen = (TopModal != ETCModalType::None && TopModal != ETCModalType::Dialogue);
 
 	// ---- 0. 浮动提示 ----
 	if (ToastContainer.IsValid())
@@ -518,21 +146,16 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					.Padding(FMargin(1.f))
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
+						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							SNew(SBox)
-							.WidthOverride(4.f)
+							SNew(SBox).WidthOverride(4.f)
 							[
 								SNew(SBorder)
 								.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
 								.BorderBackgroundColor(Accent)
 							]
 						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(14.f, 7.f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(14.f, 7.f))
 						[
 							SNew(STextBlock)
 							.Text(Manager->GetToastText())
@@ -552,24 +175,14 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		if (Combat.bInCombat)
 		{
 			TSharedRef<SHorizontalBox> InitiativeRow = SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
 				[
-					SNew(SBox)
-					.WidthOverride(4.f)
-					.HeightOverride(30.f)
+					SNew(SBox).WidthOverride(4.f).HeightOverride(34.f)
 					[
-						SNew(SBorder)
-						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-						.BorderBackgroundColor(Palette::GoldBorder)
+						SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush"))).BorderBackgroundColor(Palette::GoldBorder)
 					]
 				]
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
-				.VAlign(VAlign_Center)
-				.Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot().AutoHeight()
@@ -594,9 +207,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					: (bIsParty ? FLinearColor(0.28f, 0.56f, 0.88f, 0.90f) : FLinearColor(0.75f, 0.24f, 0.24f, 0.90f));
 				const FLinearColor HpFill = bIsParty ? Palette::Success : Palette::Danger;
 
-				InitiativeRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+				InitiativeRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 				[
 					SNew(SBorder)
 					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
@@ -613,15 +224,14 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 							[
 								SNew(STextBlock)
 								.Text(FText::FromString(FString::Printf(TEXT("%s%s"),
-									Unit.bIsActiveTurn ? TEXT("▶ ") : TEXT(""),
-									*FormatEntityDisplayName(Unit.EntityId))))
+									Unit.bIsActiveTurn ? TEXT("▶ ") : TEXT(""), *Unit.DisplayName)))
 								.ColorAndOpacity(FSlateColor(Unit.bAlive
 									? (Unit.bIsActiveTurn ? Palette::GoldTitle : Palette::TextBody)
 									: Palette::TextDim))
 							]
 							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 2.f))
 							[
-								MakeHPBar(Unit.Health, Unit.MaxHealth, HpFill, 92.f, 4.f)
+								MakeHPBar(Unit.Health, Unit.MaxHealth, HpFill, 98.f, 4.f)
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
@@ -636,8 +246,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				];
 			}
 
-			TopRibbonContainer->AddSlot()
-			.AutoHeight()
+			TopRibbonContainer->AddSlot().AutoHeight()
 			[
 				MakePanel(InitiativeRow, Palette::GoldBorder, FMargin(10.f, 6.f))
 			];
@@ -645,53 +254,96 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		else if (Combat.LastCombatOutcome >= 0)
 		{
 			const bool bWin = (Combat.LastCombatOutcome == 1);
-			TopRibbonContainer->AddSlot()
-			.AutoHeight()
+			TopRibbonContainer->AddSlot().AutoHeight()
 			[
 				MakePanel(
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					.Padding(FMargin(0.f, 0.f, 14.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 14.f, 0.f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(bWin
-							? TEXT("战斗胜利 · 可搜刮倒地守卫取钥匙，开启码头铁门")
+							? TEXT("战斗胜利 · 点击倒地守卫打开搜刮面板，获取铁门钥匙与物资")
 							: TEXT("战斗失利 · 小队已全员倒下")))
 						.ColorAndOpacity(FSlateColor(bWin ? Palette::Success : Palette::Danger))
 					]
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
+					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						SNew(SButton)
-						.ButtonColorAndOpacity(Palette::PanelCard)
-						.OnClicked_Lambda([WeakMgr = UIManagerPtr]() -> FReply
-						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+						MakeButton(TEXT("关闭"), Palette::PanelCard, Palette::TextMuted,
+							[WeakMgr = UIManagerPtr]() -> FReply
 							{
-								M->DismissCombatBanner();
-							}
-							return FReply::Handled();
-						})
-						[
-							SNew(STextBlock).Text(FText::FromString(TEXT("关闭")))
-						]
+								if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->DismissCombatBanner();
+								return FReply::Handled();
+							},
+							true, FMargin(10.f, 4.f))
 					],
 					bWin ? Palette::Success : Palette::Danger, FMargin(12.f, 8.f))
 			];
 		}
 	}
 
-	// ---- 2. 右上角任务目标 ----
+	// ---- 2. 右上角任务目标 + 快捷菜单条 ----
 	if (ObjectiveContainer.IsValid())
 	{
 		ObjectiveContainer->ClearChildren();
-		ObjectiveContainer->AddSlot()
-		.AutoHeight()
+
+		TSharedRef<SHorizontalBox> MenuStrip = SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+			[
+				MakeButton(TEXT("背包 [I]"),
+					TopModal == ETCModalType::Inventory ? Palette::GoldBadge : Palette::PanelCard,
+					TopModal == ETCModalType::Inventory ? Palette::GoldTitle : Palette::TextBody,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->ToggleModal(ETCModalType::Inventory);
+						return FReply::Handled();
+					},
+					true, FMargin(9.f, 4.f))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+			[
+				MakeButton(TEXT("角色 [K]"),
+					TopModal == ETCModalType::CharacterSheet ? Palette::GoldBadge : Palette::PanelCard,
+					TopModal == ETCModalType::CharacterSheet ? Palette::GoldTitle : Palette::TextBody,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->ToggleModal(ETCModalType::CharacterSheet);
+						return FReply::Handled();
+					},
+					true, FMargin(9.f, 4.f))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+			[
+				MakeButton(TEXT("日志 [J]"),
+					TopModal == ETCModalType::Journal ? Palette::GoldBadge : Palette::PanelCard,
+					TopModal == ETCModalType::Journal ? Palette::GoldTitle : Palette::TextBody,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->ToggleModal(ETCModalType::Journal);
+						return FReply::Handled();
+					},
+					true, FMargin(9.f, 4.f))
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				MakeButton(TEXT("系统 [Esc]"),
+					TopModal == ETCModalType::Pause ? Palette::GoldBadge : Palette::PanelCard,
+					TopModal == ETCModalType::Pause ? Palette::GoldTitle : Palette::TextMuted,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->ToggleModal(ETCModalType::Pause);
+						return FReply::Handled();
+					},
+					true, FMargin(9.f, 4.f))
+			];
+
+		ObjectiveContainer->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 		[
-			SNew(SBox)
-			.WidthOverride(370.f)
+			MakePanel(MenuStrip, Palette::GoldBorder, FMargin(6.f, 5.f))
+		];
+
+		ObjectiveContainer->AddSlot().AutoHeight()
+		[
+			SNew(SBox).WidthOverride(370.f)
 			[
 				MakePanel(
 					SNew(SVerticalBox)
@@ -699,27 +351,16 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					[
 						MakeHeaderBar(TEXT("令"),
 							Combat.ObjectiveTitle.IsEmpty() ? TEXT("探索码头大门") : Combat.ObjectiveTitle,
-							TEXT("当前目标"))
+							FString::Printf(TEXT("%d GP"), Combat.PartyGoldGP))
 					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(12.f, 10.f, 12.f, 10.f))
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(12.f, 8.f, 12.f, 8.f))
 					[
-						SNew(SVerticalBox)
-						+ SVerticalBox::Slot().AutoHeight()
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(Combat.ObjectiveHint.IsEmpty()
-								? TEXT("接近守卫可交谈；红检定失败会直接开战")
-								: Combat.ObjectiveHint))
-							.ColorAndOpacity(FSlateColor(Palette::TextBody))
-							.AutoWrapText(true)
-						]
-						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("左键 寻路/交互 · 右键 开战 · C 潜行 · Space 结束回合")))
-							.ColorAndOpacity(FSlateColor(Palette::TextDim))
-							.AutoWrapText(true)
-						]
+						SNew(STextBlock)
+						.Text(FText::FromString(Combat.ObjectiveHint.IsEmpty()
+							? TEXT("接近守卫可交谈；红检定失败会直接开战")
+							: Combat.ObjectiveHint))
+						.ColorAndOpacity(FSlateColor(Palette::TextBody))
+						.AutoWrapText(true)
 					],
 					Palette::GoldBorder, FMargin(0.f))
 			]
@@ -743,86 +384,95 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				: FLinearColor(0.28f, 0.62f, 0.96f, 1.f);
 			const FTCEntityId UnitId = Unit.EntityId;
 
-			TSharedRef<SWidget> CardContent = SNew(SVerticalBox)
+			TSharedRef<SVerticalBox> CardContent = SNew(SVerticalBox)
 				+ SVerticalBox::Slot().AutoHeight()
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
-					.Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
-						SNew(SBox)
-						.WidthOverride(26.f)
-						.HeightOverride(26.f)
+						SNew(SBox).WidthOverride(26.f).HeightOverride(26.f)
 						[
 							SNew(SBorder)
 							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
 							.BorderBackgroundColor(bIsSelected ? Palette::GoldBadge : FLinearColor(Accent.R * 0.6f, Accent.G * 0.6f, Accent.B * 0.6f, 0.95f))
-							.HAlign(HAlign_Center)
-							.VAlign(VAlign_Center)
+							.HAlign(HAlign_Center).VAlign(VAlign_Center)
 							[
-								SNew(STextBlock)
-								.Text(FText::FromString(GetEntityBadgeChar(Unit.EntityId)))
-								.ColorAndOpacity(FSlateColor(FLinearColor::White))
+								SNew(STextBlock).Text(FText::FromString(GetEntityBadgeChar(Unit.EntityId))).ColorAndOpacity(FSlateColor(FLinearColor::White))
 							]
 						]
 					]
-					+ SHorizontalBox::Slot()
-					.FillWidth(1.f)
-					.VAlign(VAlign_Center)
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 					[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(FormatEntityDisplayName(Unit.EntityId)))
+							.Text(FText::FromString(Unit.DisplayName))
 							.ColorAndOpacity(FSlateColor(bIsSelected ? Palette::GoldTitle : Palette::TextBody))
 						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(Unit.bAlive
-								? FString::Printf(TEXT("%.0f / %.0f"), Unit.Health, Unit.MaxHealth)
+								? FString::Printf(TEXT("%.0f / %.0f%s"), Unit.Health, Unit.MaxHealth,
+									Unit.TempHealth > 0.f ? *FString::Printf(TEXT(" (+%.0f)"), Unit.TempHealth) : TEXT(""))
 								: TEXT("已倒下")))
 							.ColorAndOpacity(FSlateColor(Palette::TextMuted))
 						]
 					]
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
-					.VAlign(VAlign_Center)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 					[
-						MakePill(FString::Printf(TEXT("AC %d"), Unit.ArmorClass),
-							FLinearColor(0.06f, 0.08f, 0.12f, 0.95f), Palette::TextMuted)
+						MakePill(FString::Printf(TEXT("AC %d"), Unit.ArmorClass), Palette::PanelInset, Palette::TextMuted)
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 0.f))
 				[
 					MakeHPBar(Unit.Health, Unit.MaxHealth,
-						Unit.bAlive ? Palette::Success : FLinearColor(0.35f, 0.35f, 0.35f, 1.f), 168.f, 5.f)
+						Unit.bAlive ? Palette::Success : FLinearColor(0.35f, 0.35f, 0.35f, 1.f), 184.f, 5.f)
 				];
 
-			PartyPortraitsContainer->AddSlot()
-			.AutoHeight()
-			.Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+			if (Combat.bInCombat && Unit.bAlive)
+			{
+				const FString EcoText = FString::Printf(TEXT("主%s 附%s 反%s%s"),
+					Unit.ActionPoints >= 1.f ? TEXT("●") : TEXT("○"),
+					Unit.BonusActionPoints >= 1.f ? TEXT("▲") : TEXT("△"),
+					Unit.ReactionPoints >= 1.f ? TEXT("◆") : TEXT("◇"),
+					Unit.MaxSpellSlotLv1 > 0 ? *FString::Printf(TEXT(" · 1环 %d/%d"), Unit.SpellSlotLv1, Unit.MaxSpellSlotLv1) : TEXT(""));
+				CardContent->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(EcoText))
+					.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+				];
+			}
+
+			if (Unit.ActiveConditions.Num() > 0)
+			{
+				TSharedRef<SHorizontalBox> CondRow = SNew(SHorizontalBox);
+				for (int32 c = 0; c < FMath::Min(3, Unit.ActiveConditions.Num()); ++c)
+				{
+					CondRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 4.f, 0.f))
+					[
+						MakePill(Unit.ActiveConditions[c], FLinearColor(0.18f, 0.14f, 0.24f, 0.95f), Palette::Warning)
+					];
+				}
+				CardContent->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))[ CondRow ];
+			}
+
+			PartyPortraitsContainer->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 			[
-				SNew(SBox)
-				.WidthOverride(198.f)
+				SNew(SBox).WidthOverride(214.f)
 				[
 					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot()
-					.AutoWidth()
+					+ SHorizontalBox::Slot().AutoWidth()
 					[
-						SNew(SBox)
-						.WidthOverride(4.f)
+						SNew(SBox).WidthOverride(4.f)
 						[
-							SNew(SBorder)
-							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+							SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
 							.BorderBackgroundColor(bIsSelected ? Palette::GoldTitle : Accent)
 						]
 					]
-					+ SHorizontalBox::Slot()
-					.FillWidth(1.f)
+					+ SHorizontalBox::Slot().FillWidth(1.f)
 					[
 						SNew(SButton)
 						.ButtonColorAndOpacity(Palette::PanelCard)
@@ -831,6 +481,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 						{
 							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
 							{
+								M->SetInspectedCharacterId(UnitId);
 								M->OnPartyMemberSelected.Broadcast(UnitId);
 							}
 							return FReply::Handled();
@@ -844,157 +495,315 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		}
 	}
 
-	// ---- 4. 底部热键栏（对话激活时隐藏，让位给对话控制台） ----
+	// ---- 4. 底部战术悬停预览 + 回合经济条 + 热键动作栏 ----
 	if (HotbarContainer.IsValid())
 	{
 		HotbarContainer->ClearChildren();
-		if (!bDialogueActive)
+		if (!bDialogueActive && !bBlockingModalOpen)
 		{
-			if (Manager->IsInventoryDrawerOpen())
+			// 4.1 战术悬停预览条（仅战中有效悬停时显示）
+			if (Combat.bInCombat && Combat.HoverPreview.bValid)
 			{
-				TSharedRef<SVerticalBox> InvBox = SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()
-					[
-						MakeHeaderBar(TEXT("囊"), TEXT("队伍物资"), TEXT("搜刮守卫与补给箱"))
-					];
+				const FTCCombatHoverPreview& Prev = Combat.HoverPreview;
+				TSharedRef<SHorizontalBox> PrevRow = SNew(SHorizontalBox);
 
-				if (Combat.InventoryItems.Num() == 0)
+				if (Prev.bIsMovePreview)
 				{
-					InvBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
+					PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
 					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("（空）调查补给箱或搜刮倒地守卫可获得物资与钥匙")))
-						.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+						MakePill(TEXT("移动路径"), Palette::PanelCard, Palette::Stealth)
 					];
+					if (Prev.bExecutable)
+					{
+						PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("消耗 %d / %d 移动力（余 %d）"),
+								Prev.MoveCostUnits, Prev.RemainingBudgetUnits, Prev.RemainingBudgetUnits - Prev.MoveCostUnits)))
+							.ColorAndOpacity(FSlateColor(Palette::TextBody))
+						];
+						if (Prev.bProvokesOpportunityAttack)
+						{
+							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+							[
+								MakePill(TEXT("⚠ 经过敌方威胁区，将触发借机攻击！"),
+									FLinearColor(0.45f, 0.14f, 0.08f, 0.96f), Palette::Warning)
+							];
+						}
+					}
+					else
+					{
+						PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock).Text(Prev.BlockedReason).ColorAndOpacity(FSlateColor(Palette::Danger))
+						];
+					}
 				}
 				else
 				{
-					for (const FString& Item : Combat.InventoryItems)
+					const FString TargetLabel = Prev.TargetEntityId.IsValid()
+						? FormatEntityDisplayName(Prev.TargetEntityId)
+						: FString::Printf(TEXT("坐标 (%d,%d)"), Prev.TargetCell.X, Prev.TargetCell.Y);
+
+					PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					[
+						MakePill(Prev.ActionTitle.ToString(), Palette::GoldBadge, Palette::GoldTitle)
+					];
+					PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(FString::Printf(TEXT("→ %s"), *TargetLabel)))
+						.ColorAndOpacity(FSlateColor(Palette::TextBody))
+					];
+
+					if (Prev.bExecutable)
 					{
-						InvBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+						const FLinearColor HitColor = Prev.HitChancePct >= 65
+							? Palette::Success
+							: (Prev.HitChancePct >= 45 ? Palette::Warning : Palette::Danger);
+						PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 						[
-							MakePill(Item, Palette::PanelCard, Palette::TextBody)
+							MakePill(FString::Printf(TEXT("命中 %d%%"), Prev.HitChancePct), Palette::PanelCard, HitColor)
+						];
+
+						if (Prev.AdvantageMode != ETCAdvantageMode::Normal)
+						{
+							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							[
+								MakePill(Prev.AdvantageMode == ETCAdvantageMode::Advantage ? TEXT("优势(2d20取高)") : TEXT("劣势(2d20取低)"),
+									Palette::PanelInset,
+									Prev.AdvantageMode == ETCAdvantageMode::Advantage ? Palette::Success : Palette::Danger)
+							];
+						}
+						if (Prev.bHighGround)
+						{
+							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							[
+								MakePill(TEXT("高地 +2"), FLinearColor(0.14f, 0.28f, 0.18f, 0.95f), Palette::Success)
+							];
+						}
+						if (Prev.CoverLevel != ETCCoverLevel::None)
+						{
+							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							[
+								MakePill(FormatCoverName(Prev.CoverLevel), Palette::PanelInset, Palette::Warning)
+							];
+						}
+						if (!Prev.EffectDiceText.IsEmpty())
+						{
+							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+							[
+								MakePill(FString::Printf(TEXT("%s (%d~%d)"), *Prev.EffectDiceText, Prev.MinEffect, Prev.MaxEffect),
+									Palette::PanelCard, Palette::TextBody)
+							];
+						}
+					}
+					else
+					{
+						PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+						[
+							MakePill(Prev.BlockedReason.ToString(), FLinearColor(0.38f, 0.10f, 0.10f, 0.95f), Palette::Danger)
 						];
 					}
 				}
 
-				HotbarContainer->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+				HotbarContainer->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 				[
-					SNew(SBox)
-					.WidthOverride(360.f)
-					[
-						MakePanel(InvBox, Palette::GoldBorder, FMargin(0.f))
-					]
+					MakePanel(PrevRow, Prev.bExecutable ? Palette::GoldBorder : Palette::Danger, FMargin(10.f, 5.f))
 				];
 			}
 
-			// 动作栏
-			TSharedRef<SHorizontalBox> BarRow = SNew(SHorizontalBox);
-
-			auto AddBarButton = [&BarRow](const FString& Label, const FLinearColor& Tint, TFunction<FReply()> OnClick)
-			{
-				BarRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-				[
-					SNew(SButton)
-					.ButtonColorAndOpacity(Tint)
-					.ContentPadding(FMargin(10.f, 5.f))
-					.OnClicked_Lambda([OnClick]() -> FReply { return OnClick ? OnClick() : FReply::Handled(); })
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(Label))
-						.ColorAndOpacity(FSlateColor(Palette::TextBody))
-					]
-				];
-			};
-
-			AddBarButton(Manager->IsAttackTargetingMode() ? TEXT("[瞄准中] 攻击") : TEXT("攻击/开战 [F]"),
-				Manager->IsAttackTargetingMode() ? FLinearColor(0.55f, 0.20f, 0.20f, 1.f) : Palette::PanelCard,
-				[WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-					{
-						M->OnAttackActionRequested.Broadcast();
-					}
-					return FReply::Handled();
-				});
-
-			AddBarButton(Combat.bIsCrouched ? TEXT("[已潜行] 站起 [C]") : TEXT("潜行 [C]"),
-				Combat.bIsCrouched ? FLinearColor(0.16f, 0.42f, 0.30f, 1.f) : Palette::PanelCard,
-				[WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-					{
-						M->OnStealthActionRequested.Broadcast();
-					}
-					return FReply::Handled();
-				});
-
-			AddBarButton(TEXT("镜头回中 [F]"), Palette::PanelCard,
-				[WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-					{
-						M->OnFocusCameraRequested.Broadcast();
-					}
-					return FReply::Handled();
-				});
-
-			AddBarButton(Manager->IsInventoryDrawerOpen() ? TEXT("收起背包") : TEXT("背包 [I]"), Palette::PanelCard,
-				[WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-					{
-						M->ToggleInventoryDrawer();
-					}
-					return FReply::Handled();
-				});
-
+			// 4.2 战时经济条（移动力 + 主行动 + 附赠 + 反应 + 法术位 + 专注取消）
 			if (Combat.bInCombat)
 			{
-				BarRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
+				TSharedRef<SHorizontalBox> EcoRow = SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					[
+						MakePill(FString::Printf(TEXT("移动 %d/%d"),
+							FMath::RoundToInt(Combat.MovementBudgetUnits), FMath::RoundToInt(Combat.MaxMovementUnits)),
+							Palette::PanelCard,
+							Combat.MovementBudgetUnits >= 10.f ? Palette::Success : Palette::TextDim)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					[
+						MakePill(Combat.ActionPoints >= 1.f ? TEXT("● 主行动") : TEXT("○ 主行动"),
+							Palette::PanelCard, Combat.ActionPoints >= 1.f ? Palette::GoldTitle : Palette::TextDim)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					[
+						MakePill(Combat.BonusActionPoints >= 1.f ? TEXT("▲ 附赠动作") : TEXT("△ 附赠动作"),
+							Palette::PanelCard, Combat.BonusActionPoints >= 1.f ? Palette::BonusTeal : Palette::TextDim)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					[
+						MakePill(Combat.ReactionPoints >= 1.f ? TEXT("◆ 反应") : TEXT("◇ 反应"),
+							Palette::PanelCard, Combat.ReactionPoints >= 1.f ? Palette::Stealth : Palette::TextDim)
+					];
+
+				if (Combat.MaxSpellSlotLv1 > 0)
+				{
+					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					[
+						MakePill(FString::Printf(TEXT("一环法术位 %d/%d"), Combat.SpellSlotLv1, Combat.MaxSpellSlotLv1),
+							Palette::PanelCard, Combat.SpellSlotLv1 > 0 ? Palette::Arcane : Palette::TextDim)
+					];
+				}
+
+				if (Combat.bActiveConcentrating)
+				{
+					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+					[
+						MakeButton(TEXT("专注中 [点击取消]"), FLinearColor(0.32f, 0.24f, 0.08f, 0.95f), Palette::Warning,
+							[WeakMgr = UIManagerPtr, ActiveId = Combat.ActiveEntity]() -> FReply
+							{
+								if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnCancelConcentrationRequested.Broadcast(ActiveId);
+								return FReply::Handled();
+							},
+							true, FMargin(8.f, 2.f))
+					];
+				}
+
+				if (!Combat.SelectedCombatAbilityId.IsNone())
+				{
+					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 0.f, 0.f))
+					[
+						MakePill(TEXT("瞄准中：左键目标释放 · 右键/Esc 取消"),
+							FLinearColor(0.45f, 0.14f, 0.14f, 0.95f), FLinearColor(1.f, 0.85f, 0.85f))
+					];
+				}
+
+				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 4.f, 0.f))
 				[
-					MakePill(FString::Printf(TEXT("移动力 %d"), FMath::RoundToInt(Combat.MovementBudgetUnits)),
-						FLinearColor(0.10f, 0.13f, 0.19f, 0.95f), Palette::TextMuted)
+					MakeButton(Combat.bIsCrouched ? TEXT("起身 [C]") : TEXT("潜行 [C]"),
+						Combat.bIsCrouched ? FLinearColor(0.16f, 0.42f, 0.30f, 1.f) : Palette::PanelCard,
+						Palette::TextBody,
+						[WeakMgr = UIManagerPtr]() -> FReply
+						{
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnStealthActionRequested.Broadcast();
+							return FReply::Handled();
+						},
+						true, FMargin(8.f, 3.f))
 				];
-				BarRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(4.f, 0.f, 0.f, 0.f))
+
+				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 				[
-					MakePill(Combat.ActionPoints >= 1.f ? TEXT("行动 ●") : TEXT("行动 ○"),
-						FLinearColor(0.10f, 0.13f, 0.19f, 0.95f),
-						Combat.ActionPoints >= 1.f ? Palette::GoldTitle : Palette::TextDim)
+					MakeButton(TEXT("回中 [F]"), Palette::PanelCard, Palette::TextMuted,
+						[WeakMgr = UIManagerPtr]() -> FReply
+						{
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnFocusCameraRequested.Broadcast();
+							return FReply::Handled();
+						},
+						true, FMargin(8.f, 3.f))
 				];
-				BarRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(6.f, 0.f, 0.f, 0.f))
+
+				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+				[
+					MakeButton(TEXT("结束回合 [Space]"),
+						FLinearColor(0.36f, 0.25f, 0.08f, 1.f), Palette::GoldTitle,
+						[WeakMgr = UIManagerPtr]() -> FReply
+						{
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnEndTurnRequested.Broadcast();
+							return FReply::Handled();
+						},
+						true, FMargin(11.f, 3.f))
+				];
+
+				HotbarContainer->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, 5.f))
+				[
+					MakePanel(EcoRow, Palette::MutedBorder, FMargin(8.f, 4.f), false)
+				];
+			}
+
+			// 4.3 动作热键栏 [1..9]（非战斗态追加潜行 / 回中）
+			TSharedRef<SHorizontalBox> BarRow = SNew(SHorizontalBox);
+			for (int32 SlotIdx = 0; SlotIdx < Combat.HotbarActions.Num() && SlotIdx < 9; ++SlotIdx)
+			{
+				const FTCCombatActionDef& Act = Combat.HotbarActions[SlotIdx];
+				const bool bTargeted = (Combat.SelectedCombatAbilityId == Act.AbilityId);
+
+				bool bAvailable = true;
+				if (Combat.bInCombat)
+				{
+					if (Act.CostType == ETCActionCostType::Action && Combat.ActionPoints < 1.f) bAvailable = false;
+					if (Act.CostType == ETCActionCostType::BonusAction && Combat.BonusActionPoints < 1.f) bAvailable = false;
+					if (Act.SpellLevel == 1 && Combat.SpellSlotLv1 <= 0) bAvailable = false;
+				}
+				else
+				{
+					// 非战时允许：武器攻击（左键直接进战）与允许战外使用的消耗品/治疗
+					bAvailable = (Act.bAllowOutOfCombat || Act.AbilityId == FName(TEXT("Attack")) || Act.AbilityId == FName(TEXT("RangedAttack")));
+				}
+
+				const FLinearColor SlotTint = bTargeted
+					? FLinearColor(0.65f, 0.22f, 0.18f, 1.f)
+					: (bAvailable
+						? (Act.SpellLevel > 0 ? FLinearColor(0.14f, 0.12f, 0.24f, 0.96f)
+						   : (Act.CostType == ETCActionCostType::BonusAction ? FLinearColor(0.08f, 0.18f, 0.20f, 0.96f) : Palette::PanelCard))
+						: FLinearColor(0.05f, 0.06f, 0.08f, 0.85f));
+
+				const FString CostBadge = (Act.CostType == ETCActionCostType::BonusAction)
+					? TEXT("附")
+					: (Act.SpellLevel > 0 ? TEXT("1环") : TEXT("主"));
+
+				BarRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 				[
 					SNew(SButton)
-					.ButtonColorAndOpacity(FLinearColor(0.85f, 0.65f, 0.22f, 1.f))
-					.ContentPadding(FMargin(10.f, 5.f))
-					.OnClicked_Lambda([WeakMgr = UIManagerPtr]() -> FReply
+					.ButtonColorAndOpacity(SlotTint)
+					.ContentPadding(FMargin(7.f, 4.f))
+					.IsEnabled(bAvailable)
+					.ToolTipText(FText::FromString(FString::Printf(TEXT("%s\n%s\n效果：%s"),
+						*Act.DisplayName.ToString(), *Act.ShortDescription.ToString(), *Act.DamageOrEffectText)))
+					.OnClicked_Lambda([WeakMgr = UIManagerPtr, AbilityId = Act.AbilityId]() -> FReply
 					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-						{
-							M->OnEndTurnRequested.Broadcast();
-						}
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnCombatActionSelected.Broadcast(AbilityId);
 						return FReply::Handled();
 					})
 					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("结束回合 [Space]")))
-						.ColorAndOpacity(FSlateColor(FLinearColor(0.05f, 0.05f, 0.07f)))
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("[%d] %s"), SlotIdx + 1, *Act.DisplayName.ToString())))
+							.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle : (bAvailable ? Palette::TextBody : Palette::TextDim)))
+						]
+						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("%s · %s"), *CostBadge, *Act.DamageOrEffectText)))
+							.ColorAndOpacity(FSlateColor(bAvailable ? Palette::TextDim : FLinearColor(0.32f, 0.34f, 0.38f)))
+						]
 					]
 				];
 			}
 
-			HotbarContainer->AddSlot()
-			.AutoHeight()
+			if (!Combat.bInCombat)
+			{
+				BarRow->AddSlot().AutoWidth().Padding(FMargin(4.f, 0.f, 5.f, 0.f))
+				[
+					MakeButton(Combat.bIsCrouched ? TEXT("起身 [C]") : TEXT("潜行 [C]"),
+						Combat.bIsCrouched ? FLinearColor(0.16f, 0.42f, 0.30f, 1.f) : Palette::PanelCard,
+						Palette::TextBody,
+						[WeakMgr = UIManagerPtr]() -> FReply
+						{
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnStealthActionRequested.Broadcast();
+							return FReply::Handled();
+						},
+						true, FMargin(9.f, 6.f))
+				];
+
+				BarRow->AddSlot().AutoWidth()
+				[
+					MakeButton(TEXT("回中 [F]"), Palette::PanelCard, Palette::TextMuted,
+						[WeakMgr = UIManagerPtr]() -> FReply
+						{
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnFocusCameraRequested.Broadcast();
+							return FReply::Handled();
+						},
+						true, FMargin(9.f, 6.f))
+				];
+			}
+
+			HotbarContainer->AddSlot().AutoHeight().HAlign(HAlign_Center)
 			[
 				MakePanel(BarRow, Palette::GoldBorder, FMargin(8.f, 6.f))
 			];
@@ -1005,73 +814,54 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 	if (VerbMenuContainer.IsValid())
 	{
 		VerbMenuContainer->ClearChildren();
-		if (Manager->IsVerbMenuOpen())
+		if (Manager->IsVerbMenuOpen() && !bBlockingModalOpen)
 		{
 			TSharedRef<SVerticalBox> MenuBox = SNew(SVerticalBox);
 			MenuBox->AddSlot().AutoHeight()
 			[
-				MakeHeaderBar(TEXT("手"), Manager->GetVerbMenuTitle().ToString(), TEXT("按 1-3 或点击"))
+				MakeHeaderBar(TEXT("手"), Manager->GetVerbMenuTitle().ToString(), TEXT("按 1-4 或点击"))
 			];
 
 			const TArray<FTCAffordanceOption>& Options = Manager->GetVerbMenuOptions();
 			for (int32 Idx = 0; Idx < Options.Num(); ++Idx)
 			{
 				const FTCAffordanceOption& Opt = Options[Idx];
-
 				TArray<TSharedRef<SWidget>> Pills;
 				if (Opt.SkillTag.IsValid() && Opt.DC > 0)
 				{
 					Pills.Add(MakePill(FormatSkillName(Opt.SkillTag.GetTagName().ToString()),
-						FLinearColor(0.10f, 0.13f, 0.19f, 0.95f), Palette::TextMuted));
+						Palette::PanelCard, Palette::TextMuted));
 					Pills.Add(MakePill(FString::Printf(TEXT("DC %d"), Opt.DC),
 						FLinearColor(0.30f, 0.22f, 0.08f, 0.95f), Palette::GoldTitle));
 				}
 
-				MenuBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+				MenuBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
 				[
 					MakeActionCard(FString::FromInt(Idx + 1), Opt.DisplayLabel.ToString(), Pills, TEXT(""),
 						Opt.bEnabled ? Palette::GoldBorder : FLinearColor(0.30f, 0.32f, 0.36f, 1.f),
 						Opt.bEnabled,
 						[WeakMgr = UIManagerPtr, Idx]() -> FReply
 						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-							{
-								M->SelectVerbOption(Idx);
-							}
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->SelectVerbOption(Idx);
 							return FReply::Handled();
 						},
 						Opt.DisabledReason.ToString())
 				];
 			}
 
-			MenuBox->AddSlot()
-			.AutoHeight()
-			.Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+			MenuBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
 			[
-				SNew(SButton)
-				.ButtonColorAndOpacity(FLinearColor(0.10f, 0.13f, 0.19f, 0.95f))
-				.ContentPadding(FMargin(10.f, 5.f))
-				.OnClicked_Lambda([WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+				MakeButton(TEXT("取消 [Esc]"), Palette::PanelCard, Palette::TextMuted,
+					[WeakMgr = UIManagerPtr]() -> FReply
 					{
-						M->CloseVerbMenu();
-					}
-					return FReply::Handled();
-				})
-				[
-					SNew(STextBlock).Text(FText::FromString(TEXT("取消")))
-					.ColorAndOpacity(FSlateColor(Palette::TextMuted))
-				]
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->CloseVerbMenu();
+						return FReply::Handled();
+					})
 			];
 
-			VerbMenuContainer->AddSlot()
-			.AutoHeight()
+			VerbMenuContainer->AddSlot().AutoHeight()
 			[
-				SNew(SBox)
-				.WidthOverride(380.f)
+				SNew(SBox).WidthOverride(390.f)
 				[
 					MakePanel(MenuBox, Palette::GoldBorder, FMargin(12.f, 10.f))
 				]
@@ -1079,7 +869,57 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		}
 	}
 
-	// ---- 6. 对话控制台（贴底 960 宽） ----
+	// ---- 6. 全屏居中功能模态面板 ----
+	if (ModalContainer.IsValid())
+	{
+		ModalContainer->ClearChildren();
+		if (bBlockingModalOpen)
+		{
+			TSharedPtr<SWidget> ActiveModalWidget;
+			switch (TopModal)
+			{
+			case ETCModalType::Inventory:
+				ActiveModalWidget = SNew(STCInventoryPanel).UIManager(Manager);
+				break;
+			case ETCModalType::CharacterSheet:
+				ActiveModalWidget = SNew(STCCharacterSheetPanel).UIManager(Manager);
+				break;
+			case ETCModalType::Journal:
+				ActiveModalWidget = SNew(STCQuestJournalPanel).UIManager(Manager);
+				break;
+			case ETCModalType::Loot:
+				ActiveModalWidget = SNew(STCLootPanel).UIManager(Manager);
+				break;
+			case ETCModalType::Pause:
+				ActiveModalWidget = SNew(STCPauseMenuPanel).UIManager(Manager);
+				break;
+			default:
+				break;
+			}
+
+			if (ActiveModalWidget.IsValid())
+			{
+				ModalContainer->SetVisibility(EVisibility::Visible);
+				ModalContainer->AddSlot().FillHeight(1.f)
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(Palette::Scrim)
+					.HAlign(HAlign_Center)
+					.VAlign(VAlign_Center)
+					[
+						ActiveModalWidget.ToSharedRef()
+					]
+				];
+			}
+		}
+		else
+		{
+			ModalContainer->SetVisibility(EVisibility::Collapsed);
+		}
+	}
+
+	// ---- 7. 对话控制台（贴底 960 宽） ----
 	if (DialogueContainer.IsValid())
 	{
 		DialogueContainer->ClearChildren();
@@ -1088,9 +928,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		{
 			TSharedRef<SVerticalBox> Console = SNew(SVerticalBox);
 
-			// 6.1 标题横幅
-			Console->AddSlot()
-			.AutoHeight()
+			Console->AddSlot().AutoHeight()
 			[
 				MakeHeaderBar(
 					GetEntityBadgeChar(DialogueView.DecisionOwner),
@@ -1098,25 +936,17 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					TEXT("码头警岗 · 夜班"))
 			];
 
-			// 6.2 台词框：4px 强调条 + 大字号正文
-			Console->AddSlot()
-			.AutoHeight()
-			.Padding(FMargin(14.f, 10.f, 14.f, 0.f))
+			Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 10.f, 14.f, 0.f))
 			[
 				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot()
-				.AutoWidth()
+				+ SHorizontalBox::Slot().AutoWidth()
 				[
-					SNew(SBox)
-					.WidthOverride(4.f)
+					SNew(SBox).WidthOverride(4.f)
 					[
-						SNew(SBorder)
-						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-						.BorderBackgroundColor(Palette::GoldBorder)
+						SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush"))).BorderBackgroundColor(Palette::GoldBorder)
 					]
 				]
-				+ SHorizontalBox::Slot()
-				.FillWidth(1.f)
+				+ SHorizontalBox::Slot().FillWidth(1.f)
 				[
 					SNew(SBorder)
 					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
@@ -1131,7 +961,6 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				]
 			];
 
-			// 6.3 掷骰横幅
 			if (DialogueView.bHasLastRoll)
 			{
 				const FTCRollResult& Roll = DialogueView.LastRoll;
@@ -1141,9 +970,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					Roll.FinalTotal, Roll.DC,
 					Roll.bSuccess ? TEXT("成功") : TEXT("失败"));
 
-				Console->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(18.f, 8.f, 14.f, 0.f))
+				Console->AddSlot().AutoHeight().Padding(FMargin(18.f, 8.f, 14.f, 0.f))
 				[
 					MakePill(RollText,
 						Roll.bSuccess ? FLinearColor(0.10f, 0.28f, 0.16f, 0.95f) : FLinearColor(0.32f, 0.10f, 0.10f, 0.95f),
@@ -1151,11 +978,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				];
 			}
 
-			// 6.4 选项卡片（跳过 SUDS 的隐式"继续"边，由右下「继续」按钮推进）
 			const TArray<FTCDialogueChoiceVM>& Choices = DialogueView.Choices;
-			const int32 MaxVisible = 4;
 			int32 RenderedChoices = 0;
-			for (int32 Idx = 0; Idx < Choices.Num() && RenderedChoices < MaxVisible; ++Idx)
+			for (int32 Idx = 0; Idx < Choices.Num() && RenderedChoices < 4; ++Idx)
 			{
 				const FTCDialogueChoiceVM& Choice = Choices[Idx];
 				if (Choice.bIsImplicitContinue)
@@ -1167,12 +992,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				TArray<TSharedRef<SWidget>> Pills;
 				if (Choice.bIsSkillCheck)
 				{
-					Pills.Add(MakePill(FormatSkillName(Choice.SkillId.ToString()),
-						FLinearColor(0.10f, 0.13f, 0.19f, 0.95f), Palette::TextMuted));
-					Pills.Add(MakePill(FString::Printf(TEXT("DC %d"), Choice.DC),
-						FLinearColor(0.30f, 0.22f, 0.08f, 0.95f), Palette::GoldTitle));
-					Pills.Add(MakePill(FString::Printf(TEXT("%.0f%%"), Choice.SuccessChancePct),
-						FLinearColor(0.10f, 0.13f, 0.19f, 0.95f), Palette::TextMuted));
+					Pills.Add(MakePill(FormatSkillName(Choice.SkillId.ToString()), Palette::PanelCard, Palette::TextMuted));
+					Pills.Add(MakePill(FString::Printf(TEXT("DC %d"), Choice.DC), FLinearColor(0.30f, 0.22f, 0.08f, 0.95f), Palette::GoldTitle));
+					Pills.Add(MakePill(FString::Printf(TEXT("%.0f%%"), Choice.SuccessChancePct), Palette::PanelCard, Palette::TextMuted));
 				}
 				if (Choice.bIsRedCheck)
 				{
@@ -1183,49 +1005,31 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					? FLinearColor(0.30f, 0.32f, 0.36f, 1.f)
 					: (Choice.bIsRedCheck ? Palette::Danger : Palette::GoldBorder);
 
-				Console->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(14.f, 6.f, 14.f, 0.f))
+				Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 6.f, 14.f, 0.f))
 				[
 					MakeActionCard(FString::FromInt(Idx + 1), Choice.DisplayText.ToString(), Pills, TEXT(""),
 						Accent, !Choice.bIsLocked,
 						[WeakMgr = UIManagerPtr, ChoiceIdx = Choice.ChoiceIndex]() -> FReply
 						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-							{
-								M->OnDialogueChoiceSelected.Broadcast(ChoiceIdx);
-							}
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueChoiceSelected.Broadcast(ChoiceIdx);
 							return FReply::Handled();
 						},
 						Choice.bIsLocked ? Choice.LockReason.ToString() : FString())
 				];
 			}
 
-			// 6.5 辅助与继续
 			TSharedRef<SHorizontalBox> AssistRow = SNew(SHorizontalBox);
-
 			auto AddAssistButton = [&AssistRow](const FString& Label, bool bActive, FName AssistId, TWeakObjectPtr<UTCUIManagerSubsystem> WeakMgr)
 			{
-				AssistRow->AddSlot()
-				.AutoWidth()
-				.Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+				AssistRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 				[
-					SNew(SButton)
-					.ButtonColorAndOpacity(bActive ? FLinearColor(0.18f, 0.48f, 0.28f, 1.f) : Palette::PanelCard)
-					.ContentPadding(FMargin(9.f, 4.f))
-					.OnClicked_Lambda([WeakMgr, AssistId]() -> FReply
-					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+					MakeButton(Label, bActive ? FLinearColor(0.18f, 0.48f, 0.28f, 1.f) : Palette::PanelCard, Palette::TextBody,
+						[WeakMgr, AssistId]() -> FReply
 						{
-							M->OnDialogueAssistToggled.Broadcast(AssistId);
-						}
-						return FReply::Handled();
-					})
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(Label))
-						.ColorAndOpacity(FSlateColor(Palette::TextBody))
-					]
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueAssistToggled.Broadcast(AssistId);
+							return FReply::Handled();
+						},
+						true, FMargin(9.f, 4.f))
 				];
 			};
 
@@ -1234,45 +1038,24 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 			AddAssistButton(DialogueView.bGuidanceActive ? TEXT("[已开] 神导术 · +1d4") : TEXT("神导术 · +1d4"),
 				DialogueView.bGuidanceActive, FName(TEXT("Guidance")), UIManagerPtr);
 
-			AssistRow->AddSlot()
-				.FillWidth(1.f)
-				[
-					SNew(SSpacer)
-				];
-
-			AssistRow->AddSlot()
-				.AutoWidth()
-				[
-					SNew(SButton)
-					.ButtonColorAndOpacity(FLinearColor(0.85f, 0.65f, 0.22f, 1.f))
-					.ContentPadding(FMargin(12.f, 5.f))
-					.OnClicked_Lambda([WeakMgr = UIManagerPtr]() -> FReply
-					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-						{
-							M->OnDialogueContinued.Broadcast();
-						}
-						return FReply::Handled();
-					})
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("继续 [Space]")))
-						.ColorAndOpacity(FSlateColor(FLinearColor(0.05f, 0.05f, 0.07f)))
-					]
-				];
-
-			Console->AddSlot()
-			.AutoHeight()
-			.Padding(FMargin(14.f, 10.f, 14.f, 12.f))
+			AssistRow->AddSlot().FillWidth(1.f)[ SNew(SSpacer) ];
+			AssistRow->AddSlot().AutoWidth()
 			[
-				AssistRow
+				MakeButton(TEXT("继续 [Space]"),
+					FLinearColor(0.85f, 0.65f, 0.22f, 1.f), FLinearColor(0.05f, 0.05f, 0.07f),
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueContinued.Broadcast();
+						return FReply::Handled();
+					},
+					true, FMargin(12.f, 5.f))
 			];
 
-			DialogueContainer->AddSlot()
-			.AutoHeight()
+			Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 10.f, 14.f, 12.f))[ AssistRow ];
+
+			DialogueContainer->AddSlot().AutoHeight()
 			[
-				SNew(SBox)
-				.WidthOverride(960.f)
+				SNew(SBox).WidthOverride(960.f)
 				[
 					MakePanel(Console, Palette::GoldBorder, FMargin(0.f))
 				]
@@ -1280,38 +1063,27 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		}
 	}
 
-	// ---- 7. 右下角战况日志 ----
+	// ---- 8. 右下角战况日志 ----
 	if (EventLogContainer.IsValid())
 	{
 		EventLogContainer->ClearChildren();
 
-		// 对话激活时让出屏幕底部
-		if (!bDialogueActive)
+		if (!bDialogueActive && !bBlockingModalOpen)
 		{
 			const TArray<FString>& Logs = Manager->GetRecentEventLogs();
 			const bool bCollapsed = Manager->IsCombatLogCollapsed();
 
 			TSharedRef<SVerticalBox> LogBox = SNew(SVerticalBox);
-			LogBox->AddSlot()
-			.AutoHeight()
+			LogBox->AddSlot().AutoHeight()
 			[
 				MakeHeaderBar(TEXT("录"), TEXT("战况"), bCollapsed ? TEXT("已收起") : TEXT("最近 6 条"),
-					SNew(SButton)
-					.ButtonColorAndOpacity(Palette::PanelCard)
-					.ContentPadding(FMargin(8.f, 3.f))
-					.OnClicked_Lambda([WeakMgr = UIManagerPtr]() -> FReply
-					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+					MakeButton(bCollapsed ? TEXT("展开") : TEXT("收起"), Palette::PanelCard, Palette::TextMuted,
+						[WeakMgr = UIManagerPtr]() -> FReply
 						{
-							M->ToggleCombatLog();
-						}
-						return FReply::Handled();
-					})
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(bCollapsed ? TEXT("展开") : TEXT("收起")))
-						.ColorAndOpacity(FSlateColor(Palette::TextMuted))
-					])
+							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->ToggleCombatLog();
+							return FReply::Handled();
+						},
+						true, FMargin(8.f, 3.f)))
 			];
 
 			if (!bCollapsed)
@@ -1319,9 +1091,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				const int32 StartIdx = FMath::Max(0, Logs.Num() - 6);
 				for (int32 Idx = StartIdx; Idx < Logs.Num(); ++Idx)
 				{
-					LogBox->AddSlot()
-					.AutoHeight()
-					.Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+					LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 3.f, 10.f, 3.f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Logs[Idx]))
@@ -1331,13 +1101,11 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				}
 			}
 
-			EventLogContainer->AddSlot()
-			.AutoHeight()
+			EventLogContainer->AddSlot().AutoHeight()
 			[
-				SNew(SBox)
-				.WidthOverride(330.f)
+				SNew(SBox).WidthOverride(330.f)
 				[
-					MakePanel(LogBox, FLinearColor(0.32f, 0.36f, 0.44f, 0.85f), FMargin(0.f))
+					MakePanel(LogBox, Palette::MutedBorder, FMargin(0.f))
 				]
 			];
 		}

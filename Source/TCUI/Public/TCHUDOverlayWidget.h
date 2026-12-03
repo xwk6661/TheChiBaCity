@@ -1,5 +1,5 @@
 // Copyright TheChiBaCity. All Rights Reserved.
-// 0-Tick 无头安全 Slate HUD 覆层：仅在事件刷新时重建内容（docs/05 输入与 UI 红线）。
+// 0-Tick 无头安全 Slate HUD 总控覆层：事件驱动刷新，整合战时先攻、战术悬停预览、BG3 热键栏、对话控制台与五大功能模态窗口。
 
 #pragma once
 
@@ -29,6 +29,7 @@ private:
 	TSharedPtr<SVerticalBox> PartyPortraitsContainer;
 	TSharedPtr<SVerticalBox> HotbarContainer;
 	TSharedPtr<SVerticalBox> VerbMenuContainer;
+	TSharedPtr<SVerticalBox> ModalContainer;
 	TSharedPtr<SVerticalBox> DialogueContainer;
 	TSharedPtr<SVerticalBox> EventLogContainer;
 	TSharedPtr<SVerticalBox> ToastContainer;

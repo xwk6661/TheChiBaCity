@@ -25,7 +25,10 @@ public class TCInteraction : ModuleRules
 			"EnhancedInput",
 			"InputCore",
 			"NavigationSystem",
-			"AIModule"
+			"AIModule",
+			"UMG",
+			"Slate",
+			"SlateCore"
 		});
 	}
 }

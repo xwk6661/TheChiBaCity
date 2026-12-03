@@ -77,6 +77,40 @@ enum class ETCAoEShape : uint8
 	Cube UMETA(DisplayName = "Cube")
 };
 
+/** 战斗动作资源消耗类型 */
+UENUM(BlueprintType)
+enum class ETCActionCostType : uint8
+{
+	Action UMETA(DisplayName = "Action"),
+	BonusAction UMETA(DisplayName = "Bonus Action"),
+	Reaction UMETA(DisplayName = "Reaction"),
+	Free UMETA(DisplayName = "Free")
+};
+
+/** 装备槽位 */
+UENUM(BlueprintType)
+enum class ETCEquipSlot : uint8
+{
+	None UMETA(DisplayName = "None"),
+	MainHand UMETA(DisplayName = "Main Hand"),
+	OffHand UMETA(DisplayName = "Off Hand"),
+	Armor UMETA(DisplayName = "Armor"),
+	Accessory UMETA(DisplayName = "Accessory")
+};
+
+/** 物品分类 */
+UENUM(BlueprintType)
+enum class ETCItemCategory : uint8
+{
+	Misc UMETA(DisplayName = "Misc"),
+	Weapon UMETA(DisplayName = "Weapon"),
+	Armor UMETA(DisplayName = "Armor"),
+	Consumable UMETA(DisplayName = "Consumable"),
+	Quest UMETA(DisplayName = "Quest"),
+	Tool UMETA(DisplayName = "Tool"),
+	Currency UMETA(DisplayName = "Currency")
+};
+
 /** 全场景与跨存档唯一标识 */
 USTRUCT(BlueprintType)
 struct TCCORE_API FTCEntityId
@@ -154,7 +188,7 @@ struct TCCORE_API FTCCellCoord
 		return Result;
 	}
 
-	bool IsValid() const { return X != INDEX_NONE && Y != INDEX_NONE && Layer != INDEX_NONE; }
+	bool IsValid() const { return Layer >= 0; }
 
 	bool operator==(const FTCCellCoord& Other) const
 	{
@@ -617,3 +651,129 @@ namespace TCGridConstants
 	/** 回合默认移动预算（60 单位 = 30ft） */
 	static constexpr int32 DefaultMovementBudget = 60;
 }
+
+/** 战斗技能/动作目标类型 */
+UENUM(BlueprintType)
+enum class ETCCombatTargetMode : uint8
+{
+	Self UMETA(DisplayName = "Self"),
+	Hostile UMETA(DisplayName = "Hostile"),
+	Ally UMETA(DisplayName = "Ally"),
+	AnyUnit UMETA(DisplayName = "Any Unit"),
+	CellOrAoE UMETA(DisplayName = "Cell or AoE")
+};
+
+/** 战斗热键栏动作定义（纯数据，供 TurnManager 校验与 UI 渲染共用） */
+USTRUCT(BlueprintType)
+struct TCCORE_API FTCCombatActionDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FName AbilityId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FText DisplayName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FText ShortDescription;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FString IconBadge;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	ETCActionCostType CostType = ETCActionCostType::Action;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 SpellLevel = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 RangeCells = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 AoERadiusCells = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	ETCCombatTargetMode TargetMode = ETCCombatTargetMode::Hostile;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bRequiresConcentration = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bAllowOutOfCombat = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FName RequiredItemId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FString DamageOrEffectText;
+};
+
+/** 战斗悬停战术预览（只读快照：目标命中/掩体/高地 OR 路径/借机警告） */
+USTRUCT(BlueprintType)
+struct TCCORE_API FTCCombatHoverPreview
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bValid = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bIsMovePreview = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FName AbilityId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FText ActionTitle;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FTCEntityId TargetEntityId;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FTCCellCoord TargetCell;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bExecutable = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FText BlockedReason;
+
+	// ---- 攻击/技能预览 ----
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 TargetAC = 10;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	ETCCoverLevel CoverLevel = ETCCoverLevel::None;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bHighGround = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	ETCAdvantageMode AdvantageMode = ETCAdvantageMode::Normal;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 HitChancePct = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 MinEffect = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 MaxEffect = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FString EffectDiceText;
+
+	// ---- 移动预览 ----
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 MoveCostUnits = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 RemainingBudgetUnits = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bProvokesOpportunityAttack = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	TArray<FTCModifierBreakdown> Modifiers;
+};

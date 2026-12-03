@@ -1,5 +1,5 @@
 // Copyright TheChiBaCity. All Rights Reserved.
-// 本地模态栈：单一栈保证对话/背包/暂停互斥（docs/05 输入与 UI 红线）。全程 0-Tick，事件驱动更新。
+// 本地模态栈与 UI ViewModel 中枢：0-Tick 事件驱动，保障对话/背包/角色/日志/搜刮/系统菜单互斥管理。
 
 #pragma once
 
@@ -18,6 +18,8 @@ enum class ETCModalType : uint8
 	None,
 	Dialogue,
 	Inventory,
+	CharacterSheet,
+	Journal,
 	Loot,
 	Pause
 };
@@ -28,26 +30,24 @@ struct TCUI_API FTCCombatUnitHUDInfo
 {
 	GENERATED_BODY()
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	FTCEntityId EntityId;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	int32 PlayerIndex = -1;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	float Health = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	float MaxHealth = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	int32 ArmorClass = 10;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	bool bAlive = true;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	bool bIsActiveTurn = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FTCEntityId EntityId;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PlayerIndex = -1;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString DisplayName;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString ClassName;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float Health = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float MaxHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float TempHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 ArmorClass = 10;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float ActionPoints = 1.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float BonusActionPoints = 1.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float ReactionPoints = 1.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 SpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 MaxSpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bAlive = true;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsActiveTurn = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsCrouched = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsConcentrating = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FString> ActiveConditions;
 };
 
 /** 战斗 HUD 视图（纯数据，UI 只读） */
@@ -56,45 +56,181 @@ struct TCUI_API FTCCombatHUDView
 {
 	GENERATED_BODY()
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	bool bInCombat = false;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	int32 Round = 0;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	FTCEntityId ActiveEntity;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	FTCEntityId ControlledEntity;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	bool bIsCrouched = false;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	int32 ActivePlayerIndex = -1;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	float MovementBudgetUnits = 0.f;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	float ActionPoints = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bInCombat = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 Round = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FTCEntityId ActiveEntity;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FTCEntityId ControlledEntity;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsCrouched = false;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 ActivePlayerIndex = -1;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float MovementBudgetUnits = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float MaxMovementUnits = 60.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float ActionPoints = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float BonusActionPoints = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float ReactionPoints = 0.f;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 SpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 MaxSpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bActiveConcentrating = false;
 
 	/** -1=无结果, 1=胜利, 0=全灭/败北 */
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	int32 LastCombatOutcome = -1;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 LastCombatOutcome = -1;
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	FString ObjectiveTitle;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString ObjectiveTitle;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString ObjectiveHint;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PartyGoldGP = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FName SelectedCombatAbilityId;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FTCCombatHoverPreview HoverPreview;
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	FString ObjectiveHint;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FTCCombatActionDef> HotbarActions;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FTCCombatUnitHUDInfo> Units;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FString> InventoryItems;
+};
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	TArray<FTCCombatUnitHUDInfo> Units;
+/** 背包/搜刮条目只读视图 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCInventoryEntryVM
+{
+	GENERATED_BODY()
 
-	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD")
-	TArray<FString> InventoryItems;
+	UPROPERTY(BlueprintReadOnly) FName ItemId;
+	UPROPERTY(BlueprintReadOnly) int32 Count = 0;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString Description;
+	UPROPERTY(BlueprintReadOnly) FString IconBadge;
+	UPROPERTY(BlueprintReadOnly) ETCItemCategory Category = ETCItemCategory::Misc;
+	UPROPERTY(BlueprintReadOnly) ETCEquipSlot EquipSlot = ETCEquipSlot::None;
+	UPROPERTY(BlueprintReadOnly) float WeightLb = 0.f;
+	UPROPERTY(BlueprintReadOnly) int32 ValueGP = 0;
+	UPROPERTY(BlueprintReadOnly) FString StatsSummary;
+	UPROPERTY(BlueprintReadOnly) bool bConsumable = false;
+};
+
+/** 背包与装备界面完整 ViewModel */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCInventoryPanelView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FTCEntityId ActiveCharacterId;
+	UPROPERTY(BlueprintReadOnly) FString CharacterName;
+	UPROPERTY(BlueprintReadOnly) FString ClassName;
+	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) int32 ArmorClass = 10;
+	UPROPERTY(BlueprintReadOnly) FString WeaponSummary;
+	UPROPERTY(BlueprintReadOnly) int32 GoldGP = 0;
+	UPROPERTY(BlueprintReadOnly) float CurrentWeightLb = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxWeightLb = 150.f;
+
+	UPROPERTY(BlueprintReadOnly) FName EquippedMainHand;
+	UPROPERTY(BlueprintReadOnly) FName EquippedOffHand;
+	UPROPERTY(BlueprintReadOnly) FName EquippedArmor;
+	UPROPERTY(BlueprintReadOnly) FName EquippedAccessory;
+
+	UPROPERTY(BlueprintReadOnly) TArray<FTCEntityId> PartyMembers;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCInventoryEntryVM> Items;
+	UPROPERTY(BlueprintReadOnly) FTCInventoryEntryVM SelectedItem;
+	UPROPERTY(BlueprintReadOnly) bool bHasSelectedItem = false;
+};
+
+/** 技能列表行 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCSkillEntryVM
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FName SkillId;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString InnerVoiceName;
+	UPROPERTY(BlueprintReadOnly) FLinearColor PersonalityColor = FLinearColor::White;
+	UPROPERTY(BlueprintReadOnly) FString AbilityAbbrev;
+	UPROPERTY(BlueprintReadOnly) int32 Modifier = 0;
+	UPROPERTY(BlueprintReadOnly) int32 PassiveScore = 10;
+	UPROPERTY(BlueprintReadOnly) bool bProficient = false;
+};
+
+/** 活跃状态效果条目 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCActiveEffectVM
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FName StatusId;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) int32 RemainingRounds = 1;
+	UPROPERTY(BlueprintReadOnly) bool bIsConcentration = false;
+};
+
+/** 角色属性表 ViewModel */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCCharacterSheetView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FTCEntityId EntityId;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString ClassName;
+	UPROPERTY(BlueprintReadOnly) int32 Level = 1;
+	UPROPERTY(BlueprintReadOnly) FString BackgroundName;
+	UPROPERTY(BlueprintReadOnly) FString Summary;
+
+	UPROPERTY(BlueprintReadOnly) int32 Strength = 10;
+	UPROPERTY(BlueprintReadOnly) int32 Dexterity = 10;
+	UPROPERTY(BlueprintReadOnly) int32 Constitution = 10;
+	UPROPERTY(BlueprintReadOnly) int32 Intelligence = 10;
+	UPROPERTY(BlueprintReadOnly) int32 Wisdom = 10;
+	UPROPERTY(BlueprintReadOnly) int32 Charisma = 10;
+
+	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) float TempHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) int32 ArmorClass = 10;
+	UPROPERTY(BlueprintReadOnly) int32 InitiativeBonus = 0;
+	UPROPERTY(BlueprintReadOnly) int32 ProficiencyBonus = 2;
+	UPROPERTY(BlueprintReadOnly) int32 SpeedFt = 30;
+	UPROPERTY(BlueprintReadOnly) int32 SpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly) int32 MaxSpellSlotLv1 = 0;
+	UPROPERTY(BlueprintReadOnly) FString WeaponSummary;
+
+	UPROPERTY(BlueprintReadOnly) TArray<FTCEntityId> PartyMembers;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCModifierBreakdown> ACBreakdown;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCSkillEntryVM> Skills;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCActiveEffectVM> ActiveEffects;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCCombatActionDef> KnownActions;
+};
+
+/** 日志与线索条目 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCJournalFactVM
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FString Title;
+	UPROPERTY(BlueprintReadOnly) FString Detail;
+	UPROPERTY(BlueprintReadOnly) bool bCompleted = false;
+};
+
+/** 任务日志面板 ViewModel */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCJournalPanelView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FString CurrentObjectiveTitle;
+	UPROPERTY(BlueprintReadOnly) FString CurrentObjectiveHint;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCJournalFactVM> Quests;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCJournalFactVM> Clues;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCJournalFactVM> NPCRelations;
+};
+
+/** 搜刮面板 ViewModel */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCLootPanelView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FName ContainerId;
+	UPROPERTY(BlueprintReadOnly) FText Title;
+	UPROPERTY(BlueprintReadOnly) TArray<FTCInventoryEntryVM> Items;
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnModalStackChanged, ETCModalType /*Top*/);
@@ -105,6 +241,14 @@ DECLARE_MULTICAST_DELEGATE(FTCOnUIEndTurnRequested);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIVerbSelected, FTCEntityId /*TargetId*/, FName /*VerbId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIPartyMemberSelected, FTCEntityId /*EntityId*/);
 DECLARE_MULTICAST_DELEGATE(FTCOnUIActionRequested);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUICombatActionSelected, FName /*AbilityId*/);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnUIEquipItemRequested, FTCEntityId /*CharId*/, ETCEquipSlot /*Slot*/, FName /*ItemId*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIUnequipSlotRequested, FTCEntityId /*CharId*/, ETCEquipSlot /*Slot*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIUseItemRequested, FTCEntityId /*CharId*/, FName /*ItemId*/);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIDropItemRequested, FName /*ItemId*/, int32 /*Count*/);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnUILootTakeRequested, FName /*ContainerId*/, FName /*ItemId*/, int32 /*Count*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUILootAllRequested, FName /*ContainerId*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUICancelConcRequested, FTCEntityId /*CharId*/);
 
 UCLASS()
 class TCUI_API UTCUIManagerSubsystem : public ULocalPlayerSubsystem
@@ -113,58 +257,71 @@ class TCUI_API UTCUIManagerSubsystem : public ULocalPlayerSubsystem
 
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
-
 	virtual void Deinitialize() override;
 
 	/** 挂载 0-Tick Slate HUD（仅非无头本地视口调用） */
 	void AttachViewportHUD();
-
 	void DetachViewportHUD();
 
 	bool OpenModal(ETCModalType Type);
-
 	void CloseModal(ETCModalType Type);
-
 	void CloseAllModals();
-
+	void ToggleModal(ETCModalType Type);
+	void HandleEscapePressed();
 	ETCModalType GetTopModal() const;
-
 	bool IsModalOpen(ETCModalType Type) const;
-
 	int32 GetModalDepth() const { return ModalStack.Num(); }
 
 	FTCDialogueClientView GetDialogueView() const;
-
-	/** 客户端收到 Server 下发的对话视图（观战/发起者共用） */
 	void SetReplicatedDialogueView(const FTCDialogueClientView& View);
 
 	FTCCombatHUDView BuildCombatHUDView() const;
+	FTCInventoryPanelView BuildInventoryView() const;
+	FTCCharacterSheetView BuildCharacterSheetView() const;
+	FTCJournalPanelView BuildJournalView() const;
+	FTCLootPanelView BuildLootView() const;
 
 	const TArray<FString>& GetRecentEventLogs() const { return RecentEventLogs; }
 
 	/** 屏幕中央浮动提示（战斗操作反馈/结算结果），到期由世界计时器自动清除 */
 	void PushToast(const FText& Text, const FLinearColor& Color, float DurationSeconds = 2.6f);
-
 	bool IsToastActive() const { return bToastActive; }
 	const FText& GetToastText() const { return ToastText; }
 	const FLinearColor& GetToastColor() const { return ToastColor; }
 
-	/** HUD 交互控制与视图状态 */
+	/** HUD 与模态交互状态控制 */
 	void NotifyHUDStateChanged() { RefreshHUD(); }
 	void ToggleInventoryDrawer();
 	void ToggleCombatLog();
 	void DismissCombatBanner();
 	void SetAttackTargetingMode(bool bEnabled);
+	void SetSelectedCombatAbility(FName AbilityId);
 
-	bool IsInventoryDrawerOpen() const { return bInventoryDrawerOpen; }
+	void SetInspectedCharacterId(const FTCEntityId& EntityId);
+	FTCEntityId GetInspectedCharacterId() const;
+
+	void SetInventoryCategoryFilter(int32 FilterIndex);
+	int32 GetInventoryCategoryFilter() const { return InventoryCategoryFilter; }
+
+	void SetSelectedInventoryItem(FName ItemId);
+	FName GetSelectedInventoryItem() const { return SelectedInventoryItemId; }
+
+	void SetCharacterSheetTab(int32 TabIndex);
+	int32 GetCharacterSheetTab() const { return CharacterSheetTab; }
+
+	void OpenLootModal(FName ContainerId, const FText& Title);
+
+	bool IsInventoryDrawerOpen() const { return IsModalOpen(ETCModalType::Inventory); }
 	bool IsCombatLogCollapsed() const { return bCombatLogCollapsed; }
-	bool IsAttackTargetingMode() const { return bAttackTargetingMode; }
+	bool IsAttackTargetingMode() const { return !SelectedCombatAbilityId.IsNone(); }
+	FName GetSelectedCombatAbilityId() const { return SelectedCombatAbilityId; }
 
 	/** 多动词交互弹窗控制 */
 	void OpenVerbMenu(const FTCEntityId& TargetId, const FText& DisplayTitle, const TArray<FTCAffordanceOption>& Options);
 	void CloseVerbMenu();
 	void SelectVerbOption(int32 OptionIndex);
 	void HandleChoiceHotkey(int32 Index);
+	void HandleCombatHotbarHotkey(int32 SlotIndex);
 
 	bool IsVerbMenuOpen() const { return bVerbMenuOpen; }
 	const FTCEntityId& GetVerbMenuTargetId() const { return VerbMenuTargetId; }
@@ -181,20 +338,26 @@ public:
 	FTCOnUIActionRequested OnAttackActionRequested;
 	FTCOnUIActionRequested OnStealthActionRequested;
 	FTCOnUIActionRequested OnFocusCameraRequested;
+	FTCOnUICombatActionSelected OnCombatActionSelected;
+	FTCOnUIEquipItemRequested OnEquipItemRequested;
+	FTCOnUIUnequipSlotRequested OnUnequipSlotRequested;
+	FTCOnUIUseItemRequested OnUseItemRequested;
+	FTCOnUIDropItemRequested OnDropItemRequested;
+	FTCOnUILootTakeRequested OnLootTakeRequested;
+	FTCOnUILootAllRequested OnLootAllRequested;
+	FTCOnUICancelConcRequested OnCancelConcentrationRequested;
+	FTCOnUIActionRequested OnQuickSaveRequested;
+	FTCOnUIActionRequested OnQuickLoadRequested;
+	FTCOnUIActionRequested OnQuitGameRequested;
 
 private:
 	void RefreshHUD();
-
-	/** 绑定/重绑世界事件（战斗反馈、世界事件日志）：LocalPlayer 子系统初始化可能早于世界子系统 */
 	void BindWorldEvents();
-
 	void HandleWorldEvent(const FTCWorldEvent& Event);
+	FTCInventoryEntryVM MakeItemVM(FName ItemId, int32 Count) const;
 
 	TArray<ETCModalType> ModalStack;
-
-	/** 客户端本地镜像（Server 端不缓存，直接读 Manager 权威状态） */
 	FTCDialogueClientView ReplicatedDialogueView;
-
 	TArray<FString> RecentEventLogs;
 
 	bool bVerbMenuOpen = false;
@@ -202,11 +365,17 @@ private:
 	FText VerbMenuTitle;
 	TArray<FTCAffordanceOption> VerbMenuOptions;
 
-	bool bInventoryDrawerOpen = false;
-	bool bCombatLogCollapsed = false;
-	bool bAttackTargetingMode = false;
+	FName ActiveLootContainerId;
+	FText ActiveLootTitle;
 
-	// 浮动提示（0-Tick：靠世界计时器清除，不做 Tick 轮询）
+	FTCEntityId InspectedCharacterId;
+	int32 InventoryCategoryFilter = 0; // 0=全部, 1=武器防具, 2=消耗品, 3=任务工具
+	FName SelectedInventoryItemId;
+	int32 CharacterSheetTab = 0; // 0=18项技能, 1=能力与法术
+
+	bool bCombatLogCollapsed = false;
+	FName SelectedCombatAbilityId;
+
 	bool bToastActive = false;
 	FText ToastText;
 	FLinearColor ToastColor = FLinearColor::White;

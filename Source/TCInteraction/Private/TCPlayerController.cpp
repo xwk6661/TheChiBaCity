@@ -7,6 +7,8 @@
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
+#include "TCCombatActionCatalog.h"
+#include "TCItemCatalog.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCCombatMovementComponent.h"
 #include "TCInteractableActor.h"
@@ -14,6 +16,7 @@
 #include "TCWorldLedgerSubsystem.h"
 #include "TCDialogueManagerSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
+#include "TCSaveSubsystem.h"
 #include "TCGridSubsystem.h"
 #include "TCServiceRegistry.h"
 #include "TCDialogueClientEvents.h"
@@ -30,6 +33,7 @@
 #include "InputCoreTypes.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
@@ -84,7 +88,6 @@ void ATCPlayerController::BeginPlay()
 			false);
 	}
 
-	// Server：订阅对话视图广播，逐帧转发给本客户端（含观战队友）
 	if (HasAuthority())
 	{
 		if (UWorld* World = GetWorld())
@@ -125,15 +128,6 @@ void ATCPlayerController::LogCameraDiagnostics()
 	GetPlayerViewPoint(ViewLocation, ViewRotation);
 
 	APawn* ControlledPawn = GetPawn();
-	if (const IConsoleVariable* AutoExposure = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure")))
-	{
-		UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] r.DefaultFeature.AutoExposure=%s"), *AutoExposure->GetString());
-	}
-	if (const IConsoleVariable* ExposureMethod = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.AutoExposure.Method")))
-	{
-		UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] AutoExposure.Method=%s"), *ExposureMethod->GetString());
-	}
-
 	UE_LOG(LogTCInteraction, Log, TEXT("[CameraDiag] Pawn=%s PawnLoc=%s View=%s Rot=%s"),
 		ControlledPawn ? *ControlledPawn->GetName() : TEXT("NULL"),
 		ControlledPawn ? *ControlledPawn->GetActorLocation().ToString() : TEXT("N/A"),
@@ -171,6 +165,10 @@ void ATCPlayerController::EnsureInputAssets()
 	EndTurnAction = MakeBoolAction(TEXT("IA_TC_EndTurn"));
 	FocusCameraAction = MakeBoolAction(TEXT("IA_TC_FocusCamera"));
 	SwitchPartyAction = MakeBoolAction(TEXT("IA_TC_SwitchParty"));
+	ToggleInventoryAction = MakeBoolAction(TEXT("IA_TC_ToggleInventory"));
+	ToggleCharacterAction = MakeBoolAction(TEXT("IA_TC_ToggleCharacter"));
+	ToggleJournalAction = MakeBoolAction(TEXT("IA_TC_ToggleJournal"));
+	EscapeAction = MakeBoolAction(TEXT("IA_TC_Escape"));
 	ForwardAction = MakeBoolAction(TEXT("IA_TC_Forward"));
 	BackwardAction = MakeBoolAction(TEXT("IA_TC_Backward"));
 	LeftAction = MakeBoolAction(TEXT("IA_TC_Left"));
@@ -178,9 +176,16 @@ void ATCPlayerController::EnsureInputAssets()
 	RotateLeftAction = MakeBoolAction(TEXT("IA_TC_RotateLeft"));
 	RotateRightAction = MakeBoolAction(TEXT("IA_TC_RotateRight"));
 	OrbitHoldAction = MakeBoolAction(TEXT("IA_TC_OrbitHold"));
-	Hotkey1Action = MakeBoolAction(TEXT("IA_TC_Hotkey1"));
-	Hotkey2Action = MakeBoolAction(TEXT("IA_TC_Hotkey2"));
-	Hotkey3Action = MakeBoolAction(TEXT("IA_TC_Hotkey3"));
+
+	const FKey HotkeyKeys[9] = {
+		EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+		EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine
+	};
+	HotkeyActions.Reset();
+	for (int32 i = 0; i < 9; ++i)
+	{
+		HotkeyActions.Add(MakeBoolAction(*FString::Printf(TEXT("IA_TC_Hotkey%d"), i + 1)));
+	}
 
 	ZoomAction = NewObject<UInputAction>(this, TEXT("IA_TC_Zoom"));
 	ZoomAction->ValueType = EInputActionValueType::Axis1D;
@@ -196,6 +201,10 @@ void ATCPlayerController::EnsureInputAssets()
 	DefaultContext->MapKey(EndTurnAction, EKeys::SpaceBar);
 	DefaultContext->MapKey(FocusCameraAction, EKeys::F);
 	DefaultContext->MapKey(SwitchPartyAction, EKeys::Tab);
+	DefaultContext->MapKey(ToggleInventoryAction, EKeys::I);
+	DefaultContext->MapKey(ToggleCharacterAction, EKeys::K);
+	DefaultContext->MapKey(ToggleJournalAction, EKeys::J);
+	DefaultContext->MapKey(EscapeAction, EKeys::Escape);
 	DefaultContext->MapKey(ForwardAction, EKeys::W);
 	DefaultContext->MapKey(BackwardAction, EKeys::S);
 	DefaultContext->MapKey(LeftAction, EKeys::A);
@@ -205,11 +214,13 @@ void ATCPlayerController::EnsureInputAssets()
 	DefaultContext->MapKey(RotateRightAction, EKeys::R);
 	DefaultContext->MapKey(OrbitHoldAction, EKeys::MiddleMouseButton);
 	DefaultContext->MapKey(OrbitMouseXAction, EKeys::MouseX);
-	DefaultContext->MapKey(Hotkey1Action, EKeys::One);
-	DefaultContext->MapKey(Hotkey2Action, EKeys::Two);
-	DefaultContext->MapKey(Hotkey3Action, EKeys::Three);
 
-	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（独立 CRPG 镜头 + 点地寻路单通道）"));
+	for (int32 i = 0; i < 9; ++i)
+	{
+		DefaultContext->MapKey(HotkeyActions[i], HotkeyKeys[i]);
+	}
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（CRPG 镜头 + 1-9 战斗热键 + I/K/J/Esc 面板）"));
 }
 
 void ATCPlayerController::SetupInputComponent()
@@ -232,6 +243,10 @@ void ATCPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(EndTurnAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleEndTurn);
 	EnhancedInput->BindAction(FocusCameraAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleFocusCamera);
 	EnhancedInput->BindAction(SwitchPartyAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleSwitchPartyMember);
+	EnhancedInput->BindAction(ToggleInventoryAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleToggleInventory);
+	EnhancedInput->BindAction(ToggleCharacterAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleToggleCharacterSheet);
+	EnhancedInput->BindAction(ToggleJournalAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleToggleJournal);
+	EnhancedInput->BindAction(EscapeAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleEscape);
 
 	EnhancedInput->BindAction(ForwardAction, ETriggerEvent::Triggered, this, &ATCPlayerController::HandleMoveForward);
 	EnhancedInput->BindAction(BackwardAction, ETriggerEvent::Triggered, this, &ATCPlayerController::HandleMoveBackward);
@@ -244,14 +259,18 @@ void ATCPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(OrbitHoldAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleMiddleMousePressed);
 	EnhancedInput->BindAction(OrbitHoldAction, ETriggerEvent::Completed, this, &ATCPlayerController::HandleMiddleMouseReleased);
 	EnhancedInput->BindAction(OrbitMouseXAction, ETriggerEvent::Triggered, this, &ATCPlayerController::HandleMouseOrbitDelta);
-	EnhancedInput->BindAction(Hotkey1Action, ETriggerEvent::Started, this, &ATCPlayerController::HandleHotkey1);
-	EnhancedInput->BindAction(Hotkey2Action, ETriggerEvent::Started, this, &ATCPlayerController::HandleHotkey2);
-	EnhancedInput->BindAction(Hotkey3Action, ETriggerEvent::Started, this, &ATCPlayerController::HandleHotkey3);
+
+	for (int32 i = 0; i < HotkeyActions.Num(); ++i)
+	{
+		EnhancedInput->BindAction(HotkeyActions[i], ETriggerEvent::Started, this, &ATCPlayerController::HandleHotkeyIndex, i);
+	}
 }
 
 void ATCPlayerController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+
+	SetSelectedCombatAbility(NAME_None);
 
 	if (CameraRig && IsValid(CameraRig))
 	{
@@ -268,6 +287,7 @@ void ATCPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
 	TickPendingInteraction(DeltaTime);
+	UpdateCombatHoverPreview();
 }
 
 bool ATCPlayerController::ResolveControlledCharacter(ATCCharacterBase*& OutCharacter) const
@@ -291,8 +311,203 @@ bool ATCPlayerController::ResolveControlledCharacter(ATCCharacterBase*& OutChara
 	return true;
 }
 
+void ATCPlayerController::SetSelectedCombatAbility(FName NewAbilityId)
+{
+	if (SelectedCombatAbilityId == NewAbilityId && bAttackTargetingMode == !NewAbilityId.IsNone())
+	{
+		return;
+	}
+
+	SelectedCombatAbilityId = NewAbilityId;
+	bAttackTargetingMode = !NewAbilityId.IsNone();
+	LastHoverAbilityId = NAME_None;
+	OnAttackTargetingChanged.Broadcast(bAttackTargetingMode);
+	OnSelectedCombatAbilityChanged.Broadcast(SelectedCombatAbilityId);
+	OnPlayerHUDDirty.Broadcast();
+}
+
+void ATCPlayerController::ToggleAttackTargetingMode()
+{
+	SelectCombatAction(FName(TEXT("Attack")));
+}
+
+void ATCPlayerController::SelectCombatAction(FName AbilityId)
+{
+	if (AbilityId.IsNone())
+	{
+		SetSelectedCombatAbility(NAME_None);
+		return;
+	}
+
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	const bool bInCombat = TurnManager && TurnManager->IsInCombat();
+	const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(AbilityId);
+
+	// 自我即时释放技能（Dash / Disengage / Dodge / UsePotion）
+	if (Def && Def->TargetMode == ETCCombatTargetMode::Self)
+	{
+		SetSelectedCombatAbility(NAME_None);
+		if (bInCombat)
+		{
+			FTCCombatActionProposal Proposal;
+			Proposal.ActorId = ControlledChar->GetEntityId();
+			Proposal.AbilityId = AbilityId;
+			Proposal.TargetEntityId = ControlledChar->GetEntityId();
+			Server_SubmitCombatProposal(Proposal);
+		}
+		else if (Def->bAllowOutOfCombat && !Def->RequiredItemId.IsNone())
+		{
+			Server_UseConsumableItem(ControlledChar->GetEntityId(), Def->RequiredItemId);
+		}
+		else if (TurnManager)
+		{
+			TurnManager->EmitFeedback(NSLOCTEXT("TC", "CombatOnlySkill", "该动作仅可在战斗中使用"), true);
+		}
+		return;
+	}
+
+	// 再次点击同一个技能则取消瞄准
+	if (SelectedCombatAbilityId == AbilityId)
+	{
+		SetSelectedCombatAbility(NAME_None);
+		return;
+	}
+
+	SetSelectedCombatAbility(AbilityId);
+}
+
+void ATCPlayerController::UpdateCombatHoverPreview()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
+	if (!TurnManager || !TurnManager->IsInCombat() || bWorldInputBlockedByUI || (DialogueManager && DialogueManager->IsDialogueActive()))
+	{
+		if (LastHoveredCell.IsValid() || LastHoveredEntityId.IsValid())
+		{
+			LastHoveredCell = FTCCellCoord::Invalid();
+			LastHoveredEntityId = FTCEntityId();
+			if (TurnManager)
+			{
+				TurnManager->ClearHoverPreview();
+			}
+		}
+		return;
+	}
+
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	ITCGridQueryService* Grid = TCGetGridQueryService(this);
+	if (!Grid)
+	{
+		return;
+	}
+
+	FTCEntityId HoveredEntity;
+	FHitResult UnitHit;
+	if (GetHitResultUnderCursor(ECC_TC_Interaction, false, UnitHit))
+	{
+		if (const ATCCharacterBase* HitChar = Cast<ATCCharacterBase>(UnitHit.GetActor()))
+		{
+			if (HitChar->IsCombatAlive())
+			{
+				HoveredEntity = HitChar->GetEntityId();
+			}
+		}
+	}
+
+	FTCCellCoord HoveredCell = FTCCellCoord::Invalid();
+	FHitResult GroundHit;
+	if (GetHitResultUnderCursor(ECC_Visibility, false, GroundHit))
+	{
+		HoveredCell = Grid->WorldToCell(GroundHit.ImpactPoint);
+	}
+
+	if (HoveredEntity == LastHoveredEntityId
+		&& HoveredCell == LastHoveredCell
+		&& SelectedCombatAbilityId == LastHoverAbilityId)
+	{
+		return;
+	}
+
+	LastHoveredEntityId = HoveredEntity;
+	LastHoveredCell = HoveredCell;
+	LastHoverAbilityId = SelectedCombatAbilityId;
+
+	if (!SelectedCombatAbilityId.IsNone())
+	{
+		const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(SelectedCombatAbilityId);
+		if (Def && Def->TargetMode == ETCCombatTargetMode::CellOrAoE)
+		{
+			const FTCCombatHoverPreview Prev = TurnManager->PreviewCombatTarget(
+				ControlledChar->GetEntityId(), SelectedCombatAbilityId, HoveredEntity, HoveredCell);
+			TurnManager->SetHoverPreview(Prev);
+			return;
+		}
+		if (HoveredEntity.IsValid())
+		{
+			const FTCCombatHoverPreview Prev = TurnManager->PreviewCombatTarget(
+				ControlledChar->GetEntityId(), SelectedCombatAbilityId, HoveredEntity, HoveredCell);
+			TurnManager->SetHoverPreview(Prev);
+			return;
+		}
+		TurnManager->ClearHoverPreview();
+		return;
+	}
+
+	// 智能上下文模式：悬停敌方预览攻击，悬停地面预览移动路径+借机警告
+	if (HoveredEntity.IsValid() && HoveredEntity != ControlledChar->GetEntityId())
+	{
+		UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+		const AActor* HoverActor = Registry ? Registry->FindCharacter(HoveredEntity) : nullptr;
+		const ITCCombatant* HoverCombatant = Cast<ITCCombatant>(HoverActor);
+		if (HoverCombatant && HoverCombatant->GetFactionTag() != ControlledChar->GetFactionTag())
+		{
+			const FName DefaultAtk = (ControlledChar->GetTCAbilitySystem()
+				&& ControlledChar->GetTCAbilitySystem()->HasMatchingGameplayTag(TCTags::Combat::Ranged))
+				? FName(TEXT("RangedAttack"))
+				: FName(TEXT("Attack"));
+			const FTCCombatHoverPreview Prev = TurnManager->PreviewCombatTarget(
+				ControlledChar->GetEntityId(), DefaultAtk, HoveredEntity, HoveredCell);
+			TurnManager->SetHoverPreview(Prev);
+			return;
+		}
+	}
+
+	if (HoveredCell.IsValid())
+	{
+		const FTCCombatHoverPreview Prev = TurnManager->PreviewCombatTarget(
+			ControlledChar->GetEntityId(), FName(TEXT("Move")), FTCEntityId(), HoveredCell);
+		TurnManager->SetHoverPreview(Prev);
+		return;
+	}
+
+	TurnManager->ClearHoverPreview();
+}
+
 void ATCPlayerController::HandleClick()
 {
+	if (bWorldInputBlockedByUI)
+	{
+		return;
+	}
+
 	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar))
 	{
@@ -309,26 +524,69 @@ void ATCPlayerController::HandleClick()
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 	const bool bInCombat = TurnManager && TurnManager->IsInCombat();
 
-	// 若处于攻击瞄准模式：点击敌对目标直接开战或攻击；点击油桶引爆；点击空地退出瞄准
-	if (bAttackTargetingMode)
+	// 1) 显式技能/法术瞄准模式
+	if (!SelectedCombatAbilityId.IsNone())
 	{
-		bAttackTargetingMode = false;
-		OnAttackTargetingChanged.Broadcast(false);
+		const FName ChosenAbility = SelectedCombatAbilityId;
+		const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(ChosenAbility);
+		SetSelectedCombatAbility(NAME_None);
+
+		if (Def && Def->TargetMode == ETCCombatTargetMode::CellOrAoE)
+		{
+			FHitResult GroundHit;
+			if (GetHitResultUnderCursor(ECC_Visibility, false, GroundHit))
+			{
+				if (ITCGridQueryService* Grid = TCGetGridQueryService(this))
+				{
+					FTCCombatActionProposal Prop;
+					Prop.ActorId = ControlledChar->GetEntityId();
+					Prop.AbilityId = ChosenAbility;
+					Prop.TargetCell = Grid->WorldToCell(GroundHit.ImpactPoint);
+					Server_SubmitCombatProposal(Prop);
+				}
+			}
+			return;
+		}
 
 		FHitResult AimHit;
 		if (GetHitResultUnderCursor(ECC_TC_Interaction, false, AimHit))
 		{
 			if (ATCCharacterBase* HitChar = Cast<ATCCharacterBase>(AimHit.GetActor()))
 			{
-				if (HitChar->IsCombatAlive() && HitChar->GetFactionTag() != ControlledChar->GetFactionTag())
+				if (HitChar->IsCombatAlive())
 				{
-					if (bInCombat)
+					if (!bInCombat)
 					{
-						Server_AttackOrApproachTarget(HitChar->GetEntityId());
+						if (HitChar->GetFactionTag() != ControlledChar->GetFactionTag())
+						{
+							Server_ExecuteAffordance(HitChar->GetEntityId(), FName(TEXT("Attack")));
+						}
+						return;
 					}
-					else
+
+					const bool bHostileTarget = (HitChar->GetFactionTag() != ControlledChar->GetFactionTag());
+					const bool bWantsAlly = (Def && Def->TargetMode == ETCCombatTargetMode::Ally);
+					if ((bWantsAlly && !bHostileTarget) || (!bWantsAlly && bHostileTarget))
 					{
-						Server_ExecuteAffordance(HitChar->GetEntityId(), FName(TEXT("Attack")));
+						if (ChosenAbility == FName(TEXT("Attack")) || ChosenAbility == FName(TEXT("RangedAttack")) || ChosenAbility == FName(TEXT("PowerStrike")))
+						{
+							Server_AttackOrApproachTarget(HitChar->GetEntityId(), ChosenAbility);
+						}
+						else
+						{
+							FTCCombatActionProposal Prop;
+							Prop.ActorId = ControlledChar->GetEntityId();
+							Prop.AbilityId = ChosenAbility;
+							Prop.TargetEntityId = HitChar->GetEntityId();
+							Server_SubmitCombatProposal(Prop);
+						}
+						return;
+					}
+					if (TurnManager)
+					{
+						TurnManager->EmitFeedback(bWantsAlly
+							? NSLOCTEXT("TC", "NeedAllyTarget", "该技能只能对友方单位释放")
+							: NSLOCTEXT("TC", "NeedHostileTarget", "该技能只能对敌方单位释放"), true);
 					}
 					return;
 				}
@@ -345,7 +603,7 @@ void ATCPlayerController::HandleClick()
 		return;
 	}
 
-	// 战斗中点击敌方目标或油桶 -> 自动近距走位+攻击 或 引爆油桶
+	// 2) 战斗智能上下文模式：点敌方自动走近并攻击 / 点油桶引爆
 	if (bInCombat)
 	{
 		FHitResult CombatHit;
@@ -355,7 +613,7 @@ void ATCPlayerController::HandleClick()
 			{
 				if (HitChar->IsCombatAlive() && HitChar->GetFactionTag() != ControlledChar->GetFactionTag())
 				{
-					Server_AttackOrApproachTarget(HitChar->GetEntityId());
+					Server_AttackOrApproachTarget(HitChar->GetEntityId(), NAME_None);
 					return;
 				}
 			}
@@ -373,7 +631,7 @@ void ATCPlayerController::HandleClick()
 		}
 	}
 
-	// 非战斗（或战中搜刮/互动）：支持走近+多动词菜单
+	// 3) 非战斗（或战中搜刮/互动）：走近 + 多动词菜单 / Loot 面板
 	FHitResult Hit;
 	if (GetHitResultUnderCursor(ECC_TC_Interaction, false, Hit))
 	{
@@ -387,7 +645,7 @@ void ATCPlayerController::HandleClick()
 		}
 	}
 
-	// 点地移动（同时取消待执行的走近交互）
+	// 4) 点地移动
 	PendingInteractActor.Reset();
 	FHitResult GroundHit;
 	if (!GetHitResultUnderCursor(ECC_Visibility, false, GroundHit))
@@ -416,6 +674,11 @@ void ATCPlayerController::HandleClick()
 
 void ATCPlayerController::HandleInteract()
 {
+	if (bWorldInputBlockedByUI)
+	{
+		return;
+	}
+
 	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar))
 	{
@@ -435,7 +698,6 @@ void ATCPlayerController::HandleInteract()
 		}
 	}
 
-	// 光标未命中时：寻找角色身边 300cm 内最近的可交互物（方便纯键盘探索）
 	if (UWorld* World = GetWorld())
 	{
 		AActor* Nearest = nullptr;
@@ -474,6 +736,11 @@ void ATCPlayerController::HandleInteract()
 
 void ATCPlayerController::HandleCrouch()
 {
+	if (bWorldInputBlockedByUI)
+	{
+		return;
+	}
+
 	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar))
 	{
@@ -493,9 +760,15 @@ void ATCPlayerController::HandleEndTurn()
 		return;
 	}
 
+	if (bWorldInputBlockedByUI)
+	{
+		return;
+	}
+
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 	if (TurnManager && TurnManager->IsInCombat())
 	{
+		SetSelectedCombatAbility(NAME_None);
 		Server_EndTurn();
 		return;
 	}
@@ -505,10 +778,14 @@ void ATCPlayerController::HandleEndTurn()
 
 void ATCPlayerController::HandleRightClick()
 {
-	if (bAttackTargetingMode)
+	if (!SelectedCombatAbilityId.IsNone())
 	{
-		bAttackTargetingMode = false;
-		OnAttackTargetingChanged.Broadcast(false);
+		SetSelectedCombatAbility(NAME_None);
+		return;
+	}
+
+	if (bWorldInputBlockedByUI)
+	{
 		return;
 	}
 
@@ -535,7 +812,7 @@ void ATCPlayerController::HandleRightClick()
 				UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 				if (TurnManager && TurnManager->IsInCombat())
 				{
-					Server_AttackOrApproachTarget(HitChar->GetEntityId());
+					Server_AttackOrApproachTarget(HitChar->GetEntityId(), NAME_None);
 				}
 				else
 				{
@@ -557,6 +834,11 @@ void ATCPlayerController::HandleFocusCamera()
 
 void ATCPlayerController::HandleSwitchPartyMember()
 {
+	if (bWorldInputBlockedByUI)
+	{
+		return;
+	}
+
 	UWorld* World = GetWorld();
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 	if (!World || (TurnManager && TurnManager->IsInCombat()))
@@ -574,6 +856,51 @@ void ATCPlayerController::HandleSwitchPartyMember()
 		? FName(TEXT("Party_Cleric"))
 		: FName(TEXT("Party_Investigator"));
 	FocusOrSwitchPartyEntity(FTCEntityId(NextId));
+}
+
+void ATCPlayerController::HandleToggleInventory()
+{
+	OnToggleModalRequested.Broadcast(FName(TEXT("Inventory")));
+}
+
+void ATCPlayerController::HandleToggleCharacterSheet()
+{
+	OnToggleModalRequested.Broadcast(FName(TEXT("CharacterSheet")));
+}
+
+void ATCPlayerController::HandleToggleJournal()
+{
+	OnToggleModalRequested.Broadcast(FName(TEXT("Journal")));
+}
+
+void ATCPlayerController::HandleEscape()
+{
+	if (!SelectedCombatAbilityId.IsNone())
+	{
+		SetSelectedCombatAbility(NAME_None);
+		return;
+	}
+	OnEscapePressed.Broadcast();
+}
+
+void ATCPlayerController::HandleHotkeyIndex(int32 Index)
+{
+	UWorld* World = GetWorld();
+	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
+	if (DialogueManager && DialogueManager->IsDialogueActive())
+	{
+		if (Index < 4)
+		{
+			OnChoiceHotkeyPressed.Broadcast(Index);
+		}
+		return;
+	}
+
+	if (Index < 4)
+	{
+		OnChoiceHotkeyPressed.Broadcast(Index);
+	}
+	OnCombatHotbarHotkeyPressed.Broadcast(Index);
 }
 
 void ATCPlayerController::HandleMiddleMousePressed()
@@ -601,30 +928,40 @@ void ATCPlayerController::HandleMouseOrbitDelta(const FInputActionValue& Value)
 
 void ATCPlayerController::ApplyCameraPanInput(float ForwardAxis, float RightAxis)
 {
-	if (CameraRig)
+	if (CameraRig && !bWorldInputBlockedByUI)
 	{
 		CameraRig->AddPanInput(ForwardAxis, RightAxis);
 	}
 }
 
-void ATCPlayerController::HandleMoveForward(const FInputActionValue& Value)
+void ATCPlayerController::HandleMoveForward(const FInputActionValue& Value) { ApplyCameraPanInput(1.f, 0.f); }
+void ATCPlayerController::HandleMoveBackward(const FInputActionValue& Value) { ApplyCameraPanInput(-1.f, 0.f); }
+void ATCPlayerController::HandleMoveLeft(const FInputActionValue& Value) { ApplyCameraPanInput(0.f, -1.f); }
+void ATCPlayerController::HandleMoveRight(const FInputActionValue& Value) { ApplyCameraPanInput(0.f, 1.f); }
+
+void ATCPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 {
-	ApplyCameraPanInput(1.f, 0.f);
+	const float Axis = Value.Get<float>();
+	if (CameraRig && !bWorldInputBlockedByUI && !FMath::IsNearlyZero(Axis))
+	{
+		CameraRig->AdjustZoom(Axis);
+	}
 }
 
-void ATCPlayerController::HandleMoveBackward(const FInputActionValue& Value)
+void ATCPlayerController::HandleRotateCameraLeft()
 {
-	ApplyCameraPanInput(-1.f, 0.f);
+	if (CameraRig && !bWorldInputBlockedByUI)
+	{
+		CameraRig->AddYawRotation(-25.f);
+	}
 }
 
-void ATCPlayerController::HandleMoveLeft(const FInputActionValue& Value)
+void ATCPlayerController::HandleRotateCameraRight()
 {
-	ApplyCameraPanInput(0.f, -1.f);
-}
-
-void ATCPlayerController::HandleMoveRight(const FInputActionValue& Value)
-{
-	ApplyCameraPanInput(0.f, 1.f);
+	if (CameraRig && !bWorldInputBlockedByUI)
+	{
+		CameraRig->AddYawRotation(25.f);
+	}
 }
 
 void ATCPlayerController::Server_RequestExploreMove_Implementation(const FVector& Destination)
@@ -663,9 +1000,7 @@ void ATCPlayerController::Server_SelectDialogueChoice_Implementation(int32 Choic
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
-	if (DialogueManager)
+	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
 		DialogueManager->SelectChoice(ChoiceIndex, ControlledChar->GetEntityId());
 	}
@@ -679,9 +1014,7 @@ void ATCPlayerController::Server_ContinueDialogue_Implementation()
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
-	if (DialogueManager)
+	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
 		DialogueManager->ContinueDialogue(ControlledChar->GetEntityId());
 	}
@@ -695,9 +1028,7 @@ void ATCPlayerController::Server_ToggleDialogueAssist_Implementation(FName Assis
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
-	if (DialogueManager)
+	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
 		DialogueManager->ToggleAssist(AssistId, ControlledChar->GetEntityId());
 	}
@@ -711,9 +1042,7 @@ void ATCPlayerController::Server_SubmitCombatProposal_Implementation(const FTCCo
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
-	if (TurnManager)
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
 	{
 		TurnManager->SubmitProposal(Proposal, PlayerIndex);
 	}
@@ -741,14 +1070,197 @@ void ATCPlayerController::Server_ExecuteAffordance_Implementation(const FTCEntit
 	}
 }
 
+void ATCPlayerController::ExecuteVerbFromUI(const FTCEntityId& TargetId, FName VerbId)
+{
+	if (VerbId == FName(TEXT("Loot")) && OnLootContainerRequested.IsBound())
+	{
+		UWorld* World = GetWorld();
+		UTCSceneSetupSubsystem* SceneSetup = World ? World->GetSubsystem<UTCSceneSetupSubsystem>() : nullptr;
+		AActor* Target = SceneSetup ? SceneSetup->FindEntity(TargetId) : nullptr;
+
+		FName ContainerId;
+		FText Title = FText::FromString(UTCItemCatalog::GetCharacterProfile(TargetId).DisplayName);
+		if (const ATCInteractableActor* Obj = Cast<ATCInteractableActor>(Target))
+		{
+			ContainerId = Obj->LootContainerId;
+			if (!Obj->DisplayName.IsEmpty())
+			{
+				Title = Obj->DisplayName;
+			}
+		}
+		else if (Cast<ATCCharacterBase>(Target))
+		{
+			ContainerId = FName(*FString::Printf(TEXT("Corpse_%s"), *TargetId.ToString()));
+			Title = FText::FromString(UTCItemCatalog::GetCharacterProfile(TargetId).DisplayName + TEXT(" 的尸体"));
+		}
+
+		if (!ContainerId.IsNone())
+		{
+			OnLootContainerRequested.Broadcast(ContainerId, Title);
+			return;
+		}
+	}
+
+	Server_ExecuteAffordance(TargetId, VerbId);
+}
+
 void ATCPlayerController::Server_EndTurn_Implementation()
 {
-	UWorld* World = GetWorld();
-	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
-	if (TurnManager)
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
 	{
 		TurnManager->RequestEndTurn(PlayerIndex);
 	}
+}
+
+void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
+{
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	ControlledChar->SetStealthMode(bCrouch);
+	OnPlayerHUDDirty.Broadcast();
+}
+
+void ATCPlayerController::Server_EquipItem_Implementation(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId)
+{
+	UWorld* World = GetWorld();
+	UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger)
+	{
+		return;
+	}
+
+	const FTCItemDef* Def = UTCItemCatalog::FindItem(ItemId);
+	if (!Def || Def->EquipSlot == ETCEquipSlot::None)
+	{
+		return;
+	}
+
+	const ETCEquipSlot TargetSlot = (Slot != ETCEquipSlot::None) ? Slot : Def->EquipSlot;
+	if (Ledger->EquipItemFromContainer(CharacterId, TargetSlot, ItemId, FName(TEXT("Player_Inventory"))))
+	{
+		OnPlayerHUDDirty.Broadcast();
+	}
+}
+
+void ATCPlayerController::Server_UnequipSlot_Implementation(const FTCEntityId& CharacterId, ETCEquipSlot Slot)
+{
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		if (Ledger->UnequipSlotToContainer(CharacterId, Slot, FName(TEXT("Player_Inventory"))))
+		{
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_UseConsumableItem_Implementation(const FTCEntityId& CharacterId, FName ItemId)
+{
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
+	{
+		if (TurnManager->UseConsumableItem(CharacterId, ItemId))
+		{
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_TakeItemFromContainer_Implementation(FName ContainerId, FName ItemId, int32 Count)
+{
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		if (Ledger->MoveItem(ContainerId, FName(TEXT("Player_Inventory")), ItemId, FMath::Max(1, Count)))
+		{
+			if (ContainerId == FName(TEXT("Cont_Supply_01")) && ItemId == FName(TEXT("Clue_DockLedger")))
+			{
+				Ledger->SetFact(FName(TEXT("Clue_DockLedger")), 1);
+			}
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_LootAllFromContainer_Implementation(FName ContainerId)
+{
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		if (Ledger->LootAllItems(ContainerId, FName(TEXT("Player_Inventory"))) > 0)
+		{
+			if (ContainerId == FName(TEXT("Cont_Supply_01")))
+			{
+				Ledger->SetFact(FName(TEXT("Clue_DockLedger")), 1);
+			}
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_DropItem_Implementation(FName ItemId, int32 Count)
+{
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		if (Ledger->ConsumeItem(FName(TEXT("Player_Inventory")), ItemId, FMath::Max(1, Count)))
+		{
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_CancelConcentration_Implementation(const FTCEntityId& CharacterId)
+{
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
+	{
+		if (TurnManager->CancelConcentration(CharacterId))
+		{
+			OnPlayerHUDDirty.Broadcast();
+		}
+	}
+}
+
+void ATCPlayerController::Server_QuickSave_Implementation()
+{
+	UWorld* World = GetWorld();
+	UTCSaveSubsystem* SaveSys = (World && World->GetGameInstance()) ? World->GetGameInstance()->GetSubsystem<UTCSaveSubsystem>() : nullptr;
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (!SaveSys)
+	{
+		return;
+	}
+
+	FString Error;
+	const bool bSaved = SaveSys->SaveToSlot(0, Error);
+	if (TurnManager)
+	{
+		TurnManager->EmitFeedback(
+			bSaved ? NSLOCTEXT("TC", "QuickSaveOK", "快速存档完成（槽位 0）")
+			       : FText::Format(NSLOCTEXT("TC", "QuickSaveFail", "存档失败：{0}"), FText::FromString(Error)),
+			!bSaved);
+	}
+}
+
+void ATCPlayerController::Server_QuickLoad_Implementation()
+{
+	UWorld* World = GetWorld();
+	UTCSaveSubsystem* SaveSys = (World && World->GetGameInstance()) ? World->GetGameInstance()->GetSubsystem<UTCSaveSubsystem>() : nullptr;
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (!SaveSys)
+	{
+		return;
+	}
+
+	FString Error;
+	const bool bLoaded = SaveSys->LoadFromSlot(0, Error);
+	if (TurnManager)
+	{
+		TurnManager->EmitFeedback(
+			bLoaded ? NSLOCTEXT("TC", "QuickLoadOK", "快速读档成功（槽位 0）")
+			        : FText::Format(NSLOCTEXT("TC", "QuickLoadFail", "读档失败：{0}"), FText::FromString(Error)),
+			!bLoaded);
+	}
+	OnPlayerHUDDirty.Broadcast();
 }
 
 void ATCPlayerController::Server_DebugAction_Implementation()
@@ -766,13 +1278,11 @@ void ATCPlayerController::Server_DebugAction_Implementation()
 	{
 		if (ITCCombatTriggerService* Trigger = TCGetCombatTriggerService(this))
 		{
-			UE_LOG(LogTCInteraction, Log, TEXT("[Debug] 触发遭遇 Enc_VS_DockGate"));
 			Trigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), ControlledChar->GetEntityId(), false);
 		}
 		return;
 	}
 
-	// 战斗中：选最近的敌对存活目标提交攻击提案
 	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
 	FTCEntityId BestTarget;
 	float BestDistance = TNumericLimits<float>::Max();
@@ -783,7 +1293,6 @@ void ATCPlayerController::Server_DebugAction_Implementation()
 		{
 			continue;
 		}
-
 		if (AActor* Candidate = Registry ? Registry->FindCharacter(Entry.EntityId) : nullptr)
 		{
 			const float Distance = FVector::Dist(ControlledChar->GetActorLocation(), Candidate->GetActorLocation());
@@ -797,7 +1306,6 @@ void ATCPlayerController::Server_DebugAction_Implementation()
 
 	if (!BestTarget.IsValid())
 	{
-		UE_LOG(LogTCInteraction, Warning, TEXT("[Debug] 没有可攻击的敌对目标"));
 		return;
 	}
 
@@ -805,62 +1313,7 @@ void ATCPlayerController::Server_DebugAction_Implementation()
 	Proposal.ActorId = ControlledChar->GetEntityId();
 	Proposal.AbilityId = FName(TEXT("Attack"));
 	Proposal.TargetEntityId = BestTarget;
-
-	UE_LOG(LogTCInteraction, Log, TEXT("[Debug] 提交攻击提案 -> %s"), *BestTarget.ToString());
 	TurnManager->SubmitProposal(Proposal, PlayerIndex);
-}
-
-void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
-{
-	ATCCharacterBase* ControlledChar = nullptr;
-	if (!ResolveControlledCharacter(ControlledChar))
-	{
-		return;
-	}
-
-	// 走姿态系统：胶囊蹲伏 + 切换 ABP_Crouch + 过渡蒙太奇（单纯 Crouch() 不会有蹲伏动画）
-	ControlledChar->SetStealthMode(bCrouch);
-	OnPlayerHUDDirty.Broadcast();
-}
-
-void ATCPlayerController::HandleCameraZoom(const FInputActionValue& Value)
-{
-	const float Axis = Value.Get<float>();
-	if (CameraRig && !FMath::IsNearlyZero(Axis))
-	{
-		CameraRig->AdjustZoom(Axis);
-	}
-}
-
-void ATCPlayerController::HandleRotateCameraLeft()
-{
-	if (CameraRig)
-	{
-		CameraRig->AddYawRotation(-25.f);
-	}
-}
-
-void ATCPlayerController::HandleRotateCameraRight()
-{
-	if (CameraRig)
-	{
-		CameraRig->AddYawRotation(25.f);
-	}
-}
-
-void ATCPlayerController::HandleHotkey1()
-{
-	OnChoiceHotkeyPressed.Broadcast(0);
-}
-
-void ATCPlayerController::HandleHotkey2()
-{
-	OnChoiceHotkeyPressed.Broadcast(1);
-}
-
-void ATCPlayerController::HandleHotkey3()
-{
-	OnChoiceHotkeyPressed.Broadcast(2);
 }
 
 void ATCPlayerController::EnsureCameraRig()
@@ -924,12 +1377,6 @@ void ATCPlayerController::FocusOrSwitchPartyEntity(const FTCEntityId& TargetEnti
 	Server_SwitchPartyMember(TargetEntityId);
 }
 
-void ATCPlayerController::ToggleAttackTargetingMode()
-{
-	bAttackTargetingMode = !bAttackTargetingMode;
-	OnAttackTargetingChanged.Broadcast(bAttackTargetingMode);
-}
-
 void ATCPlayerController::Server_SwitchPartyMember_Implementation(const FTCEntityId& TargetEntityId)
 {
 	UWorld* World = GetWorld();
@@ -978,7 +1425,7 @@ void ATCPlayerController::Server_SwitchPartyMember_Implementation(const FTCEntit
 	}
 }
 
-void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTCEntityId& TargetEntityId)
+void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTCEntityId& TargetEntityId, FName AbilityId)
 {
 	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar) || !TargetEntityId.IsValid())
@@ -1003,10 +1450,18 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 		return;
 	}
 
-	const bool bRanged = SourceASC->HasMatchingGameplayTag(FGameplayTag::RequestGameplayTag(FName(TEXT("Combat.Range.Ranged")), false));
-	const int32 ReachCells = bRanged ? 8 : 1;
+	if (UTCCombatMovementComponent* MoveComp = ControlledChar->FindComponentByClass<UTCCombatMovementComponent>())
+	{
+		MoveComp->OnPathFinished.RemoveAll(this);
+	}
 
-	const float HalfHeight = ControlledChar->GetCapsuleComponent() ? ControlledChar->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 96.f;
+	const FName EffectiveAbility = !AbilityId.IsNone()
+		? AbilityId
+		: (SourceASC->HasMatchingGameplayTag(TCTags::Combat::Ranged) ? FName(TEXT("RangedAttack")) : FName(TEXT("Attack")));
+	const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(EffectiveAbility);
+	const int32 ReachCells = Def ? FMath::Max(1, Def->RangeCells) : 1;
+
+	const float HalfHeight = ControlledChar->GetCapsuleComponent() ? ControlledChar->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 96.f;
 	const FTCCellCoord SelfCell = Grid->WorldToCell(ControlledChar->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
 	const FTCCellCoord TargetCell = Grid->WorldToCell(TargetActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
 	if (!SelfCell.IsValid() || !TargetCell.IsValid())
@@ -1019,13 +1474,12 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 	{
 		FTCCombatActionProposal Proposal;
 		Proposal.ActorId = ControlledChar->GetEntityId();
-		Proposal.AbilityId = FName(TEXT("Attack"));
+		Proposal.AbilityId = EffectiveAbility;
 		Proposal.TargetEntityId = TargetEntityId;
 		TurnManager->SubmitProposal(Proposal, PlayerIndex);
 		return;
 	}
 
-	// 超出攻击距离：自动移动至预算内离目标最近的可达格，并在抵达后自动补击
 	const int32 Budget = FMath::RoundToInt(SourceAttrs->GetMovementBudgetUnits());
 	FTCGridPathFilter Filter;
 	Filter.IgnoredEntities.Add(ControlledChar->GetEntityId());
@@ -1051,6 +1505,7 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 
 	if (BestCell == SelfCell)
 	{
+		TurnManager->EmitFeedback(NSLOCTEXT("TC", "CantReachTarget", "移动力不足，无法接近该目标"), true);
 		return;
 	}
 
@@ -1068,15 +1523,16 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 				const FTCEntityId ActorId = ControlledChar->GetEntityId();
 				const int32 CallerIdx = PlayerIndex;
 				TWeakObjectPtr<UTCTurnManagerSubsystem> WeakTM(TurnManager);
-				MoveComp->OnPathFinished.RemoveAll(this);
-				MoveComp->OnPathFinished.AddWeakLambda(this, [WeakTM, ActorId, TargetEntityId, CallerIdx](bool bCompleted)
+				TWeakObjectPtr<ATCCharacterBase> WeakChar(ControlledChar);
+				MoveComp->OnPathFinished.AddWeakLambda(this, [WeakTM, WeakChar, ActorId, TargetEntityId, EffectiveAbility, CallerIdx](bool bCompleted)
 				{
 					UTCTurnManagerSubsystem* TM = WeakTM.Get();
-					if (bCompleted && TM && TM->IsInCombat())
+					ATCCharacterBase* Char = WeakChar.Get();
+					if (bCompleted && TM && TM->IsInCombat() && Char && Char->IsCombatAlive())
 					{
 						FTCCombatActionProposal AtkProp;
 						AtkProp.ActorId = ActorId;
-						AtkProp.AbilityId = FName(TEXT("Attack"));
+						AtkProp.AbilityId = EffectiveAbility;
 						AtkProp.TargetEntityId = TargetEntityId;
 						TM->SubmitProposal(AtkProp, CallerIdx);
 					}
@@ -1095,15 +1551,22 @@ bool ATCPlayerController::TryOpenOrExecuteInteraction(AActor* HitActor, ATCChara
 
 	FTCEntityId TargetEntityId;
 	FText DisplayTitle;
+	FName DirectLootContainerId;
 	if (const ATCInteractableActor* Obj = Cast<ATCInteractableActor>(HitActor))
 	{
 		TargetEntityId = Obj->EntityId;
 		DisplayTitle = Obj->DisplayName.IsEmpty() ? FText::FromName(Obj->EntityId.Id) : Obj->DisplayName;
+		DirectLootContainerId = Obj->LootContainerId;
 	}
 	else if (const ITCCombatant* Combatant = Cast<ITCCombatant>(HitActor))
 	{
 		TargetEntityId = Combatant->GetEntityId();
-		DisplayTitle = FText::FromName(TargetEntityId.Id);
+		DisplayTitle = FText::FromString(UTCItemCatalog::GetCharacterProfile(TargetEntityId).DisplayName);
+		if (!Combatant->IsCombatAlive())
+		{
+			DirectLootContainerId = FName(*FString::Printf(TEXT("Corpse_%s"), *TargetEntityId.ToString()));
+			DisplayTitle = FText::FromString(UTCItemCatalog::GetCharacterProfile(TargetEntityId).DisplayName + TEXT(" 的尸体"));
+		}
 	}
 
 	if (!TargetEntityId.IsValid())
@@ -1125,7 +1588,6 @@ bool ATCPlayerController::TryOpenOrExecuteInteraction(AActor* HitActor, ATCChara
 	if (Dist > 260.f && !bInCombat)
 	{
 		PendingInteractActor = HitActor;
-		// 目标中心往往被自身碰撞体占据，走近至其边缘 140cm 处确保 NavMesh 顺畅到达
 		const FVector ApproachDir = (ControlledChar->GetActorLocation() - HitActor->GetActorLocation()).GetSafeNormal2D();
 		const FVector ApproachPos = HitActor->GetActorLocation() + ApproachDir * 140.f;
 		Server_RequestExploreMove(ApproachPos);
@@ -1142,6 +1604,11 @@ bool ATCPlayerController::TryOpenOrExecuteInteraction(AActor* HitActor, ATCChara
 	{
 		if (Option.bEnabled)
 		{
+			if (Option.VerbId == FName(TEXT("Loot")) && !DirectLootContainerId.IsNone() && OnLootContainerRequested.IsBound())
+			{
+				OnLootContainerRequested.Broadcast(DirectLootContainerId, DisplayTitle);
+				return true;
+			}
 			Server_ExecuteAffordance(TargetEntityId, Option.VerbId);
 			return true;
 		}
