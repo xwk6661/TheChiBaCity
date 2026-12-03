@@ -3,6 +3,8 @@
 #include "TCLevelBakeSuite.h"
 #include "TCGridSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
+#include "TCCharacterBase.h"
+#include "TCInterfaces.h"
 #include "TCLog.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -122,10 +124,48 @@ bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 	Check(CoopStartCount >= 4, FString::Printf(TEXT("Co-op 出生点不足：%d（期望 4）"), CoopStartCount));
 	Check(CameraCount >= 6, FString::Printf(TEXT("固定探针机位不足：%d（期望 6）"), CameraCount));
 
+	// 对话接线：至少 1 个 NPC 配了可加载的 .sud 资产，且交互选项里真的出现 Talk
+	// 历史 bug：对话资产已导入、单元回归 PASS，但关卡没配 DialogueScriptPath，实机永远点不出"交谈"
+	int32 TalkReadyCount = 0;
+	for (TActorIterator<ATCCharacterBase> It(World); It; ++It)
+	{
+		ATCCharacterBase* Npc = *It;
+		if (!IsValid(Npc) || Npc->DialogueScriptPath.IsEmpty())
+		{
+			continue;
+		}
+
+		if (!LoadObject<UObject>(nullptr, *Npc->DialogueScriptPath))
+		{
+			Failures.Add(FString::Printf(TEXT("%s 的 DialogueScriptPath 无法加载：%s"),
+				*Npc->GetEntityId().ToString(), *Npc->DialogueScriptPath));
+			continue;
+		}
+
+		ITCInteractable* Interactable = Cast<ITCInteractable>(Npc);
+		if (!Interactable)
+		{
+			continue;
+		}
+
+		const TArray<FTCAffordanceOption> Options =
+			Interactable->GetAffordanceOptions(FTCEntityId(FName(TEXT("Party_Investigator"))));
+		const bool bHasTalk = Options.ContainsByPredicate([](const FTCAffordanceOption& Option)
+		{
+			return Option.VerbId == FName(TEXT("Talk"));
+		});
+
+		if (bHasTalk)
+		{
+			++TalkReadyCount;
+		}
+	}
+	Check(TalkReadyCount >= 1, TEXT("没有任何 NPC 提供可用的 Talk 动词（检查 DialogueScriptPath 与 GetAffordanceOptions）"));
+
 	if (Failures.Num() == 0)
 	{
-		OutDetails = FString::Printf(TEXT("网格 %d 格；实体 %d 个（0 重复）；出生点 %d；探针机位 %d"),
-			CellCount, EntityCount, CoopStartCount, CameraCount);
+		OutDetails = FString::Printf(TEXT("网格 %d 格；实体 %d 个（0 重复）；出生点 %d；探针机位 %d；可对话 NPC %d"),
+			CellCount, EntityCount, CoopStartCount, CameraCount, TalkReadyCount);
 		return true;
 	}
 

@@ -450,10 +450,17 @@ def build_entities():
         character.set_editor_property("AssignedPlayerIndex", player_index)
         character.set_editor_property("DefaultPlayerIndex", player_index)
 
-    guard_specs = [("NPC_DockGuard_01", (-150, 0)), ("NPC_DockGuard_02", (1050, 0))]
-    for entity_id, (x, y) in guard_specs:
-        spawn_entity(CLS_NPC, entity_id, ground(unreal.Vector(x, y, 0), 96.0),
-                     "04_Gameplay_Entities", entity_id)
+    # 守卫：NPC_DockGuard_01 挂垂直切片对话（缺 DialogueScriptPath 时"交谈"动词不会出现，
+    # 历史 bug：对话资产已导入但关卡没接线，实机永远无法触发 DE 对话闭环）
+    guard_specs = [
+        ("NPC_DockGuard_01", (-150, 0), "/Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard"),
+        ("NPC_DockGuard_02", (1050, 0), ""),
+    ]
+    for entity_id, (x, y), dialogue_path in guard_specs:
+        guard = spawn_entity(CLS_NPC, entity_id, ground(unreal.Vector(x, y, 0), 96.0),
+                             "04_Gameplay_Entities", entity_id)
+        if dialogue_path:
+            guard.set_editor_property("DialogueScriptPath", dialogue_path)
 
     log("出生点与角色完成")
 

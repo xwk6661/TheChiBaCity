@@ -57,8 +57,8 @@
   - [x] **战斗链路**：原生 Infinite 状态 GE（Prone/Poisoned/半掩体/四分之三掩体）+ ServerOnly 攻击能力接入 `SubmitProposal`。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
-  - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（59~158，无全黑/过曝）。
-  - [x] **渲染基线修复**：方向光朝向/强度（10 lux）+ 后处理曝光（-1.3EV）+ 灰色网格材质；黑屏与过曝两个阻断问题已闭环。
+  - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（150~200，无全黑/过曝）。
+  - [x] **渲染基线修复**：方向光朝向/强度（4.5 lux）+ 后处理曝光（-1.6EV）+ SkyAtmosphere/SkyLight(0.65)；黑屏与过曝两个阻断问题已闭环。
   - [x] **无头回归 PASS（当前 8 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`（玩家 Pawn 接管/EntityId/注册表/潜行/端到端进战）。
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
   - [x] **6 张探针图人工核验**：已完成 6 机位审图（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。

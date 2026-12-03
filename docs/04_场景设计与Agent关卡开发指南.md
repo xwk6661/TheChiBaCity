@@ -73,8 +73,8 @@ World Outliner (L_<AreaName>.umap)
    * 脚本结尾调用 `unreal.LevelEditorSubsystem.save_current_level()` 保存 `.umap`。
    * **不在脚本里 `BuildPaths`**：项目 `NavMesh` 为 `Runtime Generation = Dynamic`，运行时按 `NavMeshBoundsVolume` 自动生成；
      战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 225 格）。
-7. **灯光与曝光基线（白盒）**：方向光必须 `Mobility = Movable`（不烘焙光照贴图），`Intensity = 10 lux`（UE 默认，超出会自动曝光钳制导致全白）；
-   朝向用**逐字段赋值** `pitch=-50 / yaw=35 / roll=0`；配 `SkyAtmosphere` + `SkyLight(实时捕获)` + 无界 `PostProcessVolume(AutoExposureBias=-1.3)`；
+7. **灯光与曝光基线（白盒，`bake_vs_dockyard.py` 为唯一口径）**：方向光必须 `Mobility = Movable`（不烘焙光照贴图），`Intensity = 4.5 lux`（超出会自动曝光钳制导致全白）；
+   朝向用**逐字段赋值** `pitch=-50 / yaw=35 / roll=0`；配 `SkyAtmosphere` + `SkyLight(0.65, 实时捕获)` + `ExponentialHeightFog` + 无界 `PostProcessVolume(AutoExposureBias=-1.6)`；
    地面/掩体用 `WorldGridMaterial` 灰色网格便于判读。
 
 ---
@@ -100,5 +100,5 @@ World Outliner (L_<AreaName>.umap)
    * 命令：`Run_Visual_Probes.bat`（内部 `-TCVisualProbes -TCSceneCapture`）；截图落盘 `Saved/Screenshots/<Map>/Probe_01~06.png` 后自动退出。
    * **通道说明**：引擎视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿，故改用
      `SceneCapture2D → RenderTexture → PNG`（手动曝光 `bias=11.3` 便于判读）；加 `-TCWorldExposure` 可切换为世界自动曝光（等价玩家所见）。
-   * **自动校验**：每张图打印平均亮度；固定曝光正常 `100~160`、世界曝光 `59~90`、全黑约 `1`、过曝 `253` —— 越界即视为探针失败。
+   * **自动校验**：每张图打印平均亮度；固定曝光正常 `150~200`（StarterContent 石板地面偏亮）、世界曝光 `59~90`、全黑约 `1`、过曝 `>240` —— 越界即视为探针失败。
    * **人工核验**：无半身入土、无浮空道具、高台楼梯连接合理、机位不怼墙/不朝空处、UI 不重叠。

@@ -109,7 +109,7 @@
   * **数据与对话**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`import_dialogue.py` 已导入 `D_VS_GateGuard.sud`（含 `D_VS_GateGuardStrings`）并生成 `DT_Checks_VS`；`NPC_DockGuard_01` 挂载 `Talk` / `Pickpocket` / 尸体 `Loot` 动词，支持被动内心旁白、`Help`/`Guidance` 辅助、白检定锁态/线索解锁与红检定触发遭遇。
   * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。
   * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动，配 0-Tick 无头安全 `STCHUDOverlayWidget`（顶部探索/战斗状态栏、右侧 DE 滚动对话面板、左下世界事件日志），`Party_Cleric` 自动扇形跟随；角色接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（`PlaceholderMesh` 仅作无骨骼兜底）。
-  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 100.5~172.3）。
+  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 159.8~190.8）。
 * **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
@@ -164,11 +164,11 @@ TheChiBaCity/
 
 > **截图通道说明**：引擎自带的视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿帧。
 > 探针已改为 **SceneCapture2D → RenderTarget → PNG**（`-TCSceneCapture`），并输出每张图平均亮度用于自动校验
-> （固定曝光正常 100~160、世界曝光 59~90（含大片黑天空）、全黑约 1、过曝 253）。
+> （固定曝光正常 150~200（StarterContent 石板地面反照率偏高，均值本就偏上）、世界曝光 59~90（含大片黑天空）、全黑约 1、过曝 >240）。
 > 若 SceneCapture 仍异常，再退回编辑器视口通道 `Scripts/Levels/capture_probes.py`。
 >
-> **光照基线（白盒）**：方向光 `pitch=-50 / yaw=35`、强度 **10 lux**（UE 默认，配合自动曝光）；
-> 无界后处理体积 `AutoExposureBias=-1.3`；地面用 `WorldGridMaterial` 灰色网格便于判读。
+> **光照基线（白盒，以 `bake_vs_dockyard.py` 为准）**：方向光 `pitch=-50 / yaw=35`、强度 **4.5 lux**（Movable，配合自动曝光）；
+> `SkyLight` 实时捕获（强度 `0.65`）、`SkyAtmosphere` + 海港雾；无界后处理体积 `AutoExposureBias=-1.6`；暖色灯盏 `PointLight(12)`。
 > 探针若加 `-TCWorldExposure` 则走世界自动曝光（等价于玩家所见），否则用固定手动曝光出图。
 
 ### 6.1 已通过的门禁证据
@@ -208,6 +208,7 @@ TheChiBaCity/
 | 2026-12-03 | 玩家体验与表现打磨：修复单人 P1 牧师回合卡死、网格 `IgnoredEntities` 反转与移动占格/AI 近距逼近、多动词交互弹窗、油桶 `2d6` 火焰引爆、`WASD` 打断寻路、相机缩放/旋转、HUD 战报/血条/背包、接入 Manny/Quinn + `ABP_Unarmed` 与 StarterContent 码头港场景；全部 7 套回归、SUDS、蓝图编译与 6 机位审图 PASS | README |
 | 2026-12-03 | 操作、镜头与 UI 深度重构：引入独立 CRPG 摄像机 `ATCCameraRigActor`（镜头与角色朝向完全解耦，`WASD` 平移、中键/`Q`/`R` 旋转、滚轮缩放、`F` 回中）；升级 NavMesh 投影点地寻路与目的地路径指示；增加守卫 `[攻击（进入战斗）]` 动词、右键开战、热键栏 `[攻击/开战]` 及战中超距自动接近攻击；按 BG3/DOS2 重排左侧竖排小队头像、顶部战时先攻队列、右上任务目标指引、底部快捷动作栏（含背包抽屉）与右下可折叠日志；编译、`7/7` 回归、SUDS、全工程蓝图编译及实机启动冒烟通过 | README |
 | 2026-12-03 | **修复实机阻断 P0**：关卡静态小队角色被引擎 `AutoPossessAI` 自动附身 `AIController`，导致 `ATCGameMode` 的"无控制器才接管"条件永不成立，玩家拿到 `EntityId` 为空的占位 Pawn，攻击/对话/遭遇全部失效（日志 11 次"找不到遭遇发起者 None"）。修复：`ATCPartyCharacter` 关闭 `AutoPossessAI`、补 `SpawnDefaultPawnAtTransform` 接管路径、空身份兜底回填 `Party_P<index>`；同时开启 `NavAgentProperties.bCanCrouch` 恢复 C 潜行。新增 `VS_PlayerPawnIdentityAndStealth` 套件（身份/注册表/操控归属/潜行/端到端进战）堵住回归盲区，**8/8 PASS** | README/01/03/04/05/06 |
+| 2026-12-03 | **修复对话接线断链 P1**：`D_VS_GateGuard` 资产已导入且单元回归 PASS，但 `bake_vs_dockyard.py` 未给 `NPC_DockGuard_01` 写 `DialogueScriptPath`，`Talk` 动词因空路径被 `GetAffordanceOptions` 过滤，实机永远点不出"交谈"。修复：烘焙脚本写入脚本路径并重烘焙（Actor 数/实体/格数不变，.umap 仅增 163B），`VS_LevelBakeAndGridCoverage` 增加"至少 1 个 NPC 具备可加载脚本 + Talk 动词"断言。同时校准 SceneCapture 固定曝光 `11.3 -> 10.8`、统一亮度判据为 `150~200`，并校正文档中方向光 `10 -> 4.5 lux`、PP `-1.3 -> -1.6` 的旧值 | README/04/05/06 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 

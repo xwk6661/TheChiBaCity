@@ -223,10 +223,12 @@ void UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture()
 		else
 		{
 			// 固定手动曝光：避免极端亮度下画面全白/全黑，便于看图
+			// 基线 10.8 对应 StarterContent 石板地面 + SkyAtmosphere 天光（实测均值 120~160）；
+			// 旧值 11.3 是灰色 WorldGridMaterial 时代标定的，换正式地面后会整体过曝（均值 >190）
 			Capture->PostProcessSettings.bOverride_AutoExposureMethod = true;
 			Capture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
 			Capture->PostProcessSettings.bOverride_AutoExposureBias = true;
-			Capture->PostProcessSettings.AutoExposureBias = 11.3f;
+			Capture->PostProcessSettings.AutoExposureBias = 10.8f;
 			Capture->PostProcessBlendWeight = 1.f;
 		}
 
