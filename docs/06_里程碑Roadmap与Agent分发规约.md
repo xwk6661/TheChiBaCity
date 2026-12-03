@@ -33,7 +33,7 @@
 
 ### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架已落地，待补资产与联机冒烟
 * **并行任务分配**：
-  * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、7 个跨模块接口（含 `ITCCombatant`）及 `FTCGameplayTags`。
+  * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、8 个跨模块接口（含 `ITCCombatant` / `ITCCombatFeedbackSink`）及 `FTCGameplayTags`。
   * **Agent-RPG**：`UTCAttributeSet`（复制+钳位）、`UTCAbilitySystemComponent`（`Mixed`/`Minimal` 分级）、`UTCDnDRuleLibrary`（确定性 `CityHash64` 掷骰与优势抵消）。
   * **Agent-Grid**：`ATCGridVolume`、`UTCGridSubsystem`（`150cm` 稀疏多层 + **`AllocateCombatSnapCells` 防穿墙吸格**）与高度 A*。
   * **Agent-World**：`UTCWorldLedgerSubsystem`、`UTCSaveSubsystem`（Delta Save + `.tmp/.bak` + Checksum + `TryGet*`）、`UTCSceneSetupSubsystem`（Find-Or-Spawn + 唯一 ID 断言）。
@@ -44,7 +44,7 @@
   - [x] **吸格与联机基线测试 PASS（单机部分）**：3 人同点互斥吸格、跨层 `ΔZ>120cm` 不误吸、不可通行目标拒绝寻路全部 PASS。
   - [ ] ListenServer + 1 Client PIE 联机冒烟 —— **按当前优先级暂缓（先保单人可玩）**；`.umap` 与 Pawn 已就位，随时可补。
 
-### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人底座可玩，待内容资产与闭环
+### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人闭环可玩，待 `ExecCalc` 与实机手玩复核
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
   * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、6 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
@@ -57,6 +57,9 @@
   - [x] **战斗链路**：原生 Infinite 状态 GE（Prone/Poisoned/半掩体/四分之三掩体）+ ServerOnly 攻击能力接入 `SubmitProposal`。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
+  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话改为贴底 960×344 电影化控制台；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验（探索/对话/战斗/潜行四张）。
+  - [x] **潜行姿态动画**：`ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（资产移植自 CausalWorld），过渡期锁速。
+  - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
   - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（150~200，无全黑/过曝）。
   - [x] **渲染基线修复**：方向光朝向/强度（4.5 lux）+ 后处理曝光（-1.6EV）+ SkyAtmosphere/SkyLight(0.65)；黑屏与过曝两个阻断问题已闭环。
   - [x] **无头回归 PASS（当前 8 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`（玩家 Pawn 接管/EntityId/注册表/潜行/端到端进战）。
@@ -66,7 +69,7 @@
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
 ### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）
-* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术（含非战斗法术 `Misty Step`/`Charm Person`）与短/长休；完成角色卡/背包/法术书 UI（`UInvalidationBox` 0-Tick）。
+* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术（含非战斗法术 `Misty Step`/`Charm Person`）与短/长休；完成角色卡/背包/法术书 UI（沿用事件驱动 0-Tick Slate，不做逐帧轮询）。
 * **验收标准**：
   - [ ] 5e 规则矩阵正/反 Suite 全 PASS（18 技能、优势劣势抵消、`while` 连升多级、10+ 状态行动拦截、专注打断、短/长休存档一致）；
   - [ ] `CompileAllBlueprints` 0 错误 + 角色卡/背包视觉探针验收通过。

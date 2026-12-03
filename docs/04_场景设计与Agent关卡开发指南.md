@@ -89,7 +89,8 @@ World Outliner (L_<AreaName>.umap)
    * 全关卡 `EntityId` / `Guid` 无重复；
    * 全部地面无 `NoCollision` 漏洞；
    * **`Grid ↔ NavMesh` 一致性通过**：`TCGrid` 全部可通行格中心点均位于有效 `NavMesh` 内（误差 `< 25cm`），楼梯连接处上下层 `GridLink` 双向可达；
-   * 角色已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（阵营分色由动态材质实例处理），`PlaceholderMesh` 仅在骨骼网格加载失败时兜底显示，0 悬空/陷地；禁止改动受保护骨架资产。
+   * 角色已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（阵营分色由动态材质实例处理），潜行时切 `ABP_Crouch`；`PlaceholderMesh` 仅在骨骼网格加载失败时兜底显示，0 悬空/陷地；禁止改动受保护骨架资产。
+   * 关卡依赖资产必须入库：`Content/Characters/Mannequins`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`（二进制走 Git LFS）；否则他人检出后网格/掩体/LOS 全部缺失。
 2. **全量蓝图编译**：
    ```powershell
    & "$env:UE_ENGINE_ROOT\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectRoot>\TheChiBaCity.uproject" -run=CompileAllBlueprints -unattended -nullrhi -nosplash

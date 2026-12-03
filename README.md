@@ -5,7 +5,7 @@
 > **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
-> **更新日期**：2026-12-02
+> **更新日期**：2026-12-03
 
 ---
 
@@ -113,7 +113,18 @@
   * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 159.8~190.8）；HUD/对话/战斗/潜行四张实机截图核验通过。
 * **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
-* **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
+
+### 5.6 版本控制与 Git LFS 规约（2026-12-03）
+
+| 项 | 约定 |
+|---|---|
+| 主干 | 单主干 `master`；每个**可验证状态**一次提交，前缀 `feat:` / `fix:` / `docs:` / `chore:` / `assets:` |
+| 忽略 | `.gitignore` 按 UE 标准：`Binaries/` `Build/` `DerivedDataCache/` `Intermediate/` `Saved/` `.vs/` `.vscode/` `.idea/` `*.sln` `*.suo` 等；另排除本机配置（`BuildConfiguration.xml`）、生成资产（`Content/Data/*.uasset`）、本地证据（`Regression_Summary.json` / `Probe_*.png` / `*.log`） |
+| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` `*.png` `*.wav` `*.fbx` `*.tga` `*.exr` 启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf` |
+| 必须入库 | 关卡依赖资产（`Content/Characters/Mannequins`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`）；否则仅凭代码检出无法复现关卡 |
+| 禁止入库 | 引擎与插件二进制、`Intermediate/`、`Saved/`、`*.log`、`BuildConfiguration.xml`、`UE_ENGINE_ROOT`/`UE_SDKS_ROOT` 等本机环境变量 |
+| 复核命令 | `git lfs ls-files | wc -l` 与 `Content/` 二进制数量一致；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件" |
+* **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
 ---
 
@@ -123,36 +134,44 @@
 TheChiBaCity/
 ├── TheChiBaCity.uproject          # 11 模块 + GameplayAbilities/EnhancedInput/SUDS/Python
 ├── Source/
-│   ├── TCCore/                    # L0：值类型 / 7 个跨模块接口 / GameplayTags / 确定性随机 / 服务注册表
+│   ├── TCCore/                    # L0：值类型 / 8 个跨模块接口 / GameplayTags / 确定性随机 / 服务注册表
 │   ├── TCWorld/                   # L1：世界账本 / 任务 / 增量原子存档 / 场景装配
 │   ├── TCRPG/                     # L1：AttributeSet / ASC / 5e 规则库 / 规则查询 / 角色注册
 │   ├── TCGrid/                    # L1：150cm 多层网格 / 防穿墙吸格 / 高度 A* / LOS 掩体
 │   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
-│   ├── TCUI/                      # L3：本地模态栈 / 对话与战斗 HUD 视图模型（0-Tick）
+│   ├── TCUI/                      # L3：本地模态栈 / STCHUDOverlayWidget（CausalWorld 风格）/ 浮动提示
 │   ├── TCAutomation/              # L3：无头回归 Runner + 8 套件 + 视觉探针 + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
 ├── Plugins/SUDS/                  # 外部源固定 commit 8b36640
+├── .gitignore                     # UE 标准忽略（产物/本机配置/生成资产）
+├── .gitattributes                 # LFS 追踪 uasset/umap 等二进制 + 文本 eol 规范
 ├── Run_Playable_Demo.bat          # 【入口】单人可玩切片（独立窗口，不打开编辑器）
 ├── Run_Visual_Probes.bat          # 【入口】6 机位视觉探针截图
 ├── Run_Regression.bat             # 【入口】无头回归 + 摘要
 ├── Scripts/
-│   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF
+│   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF + 纯 ASCII 输出
 │   └── Levels/
-│       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId）
+│       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId / 对话接线）
 │       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
+│       ├── import_dialogue.py     # .sud -> USUDSScript + StringTable + DT_Checks_VS
 │       ├── audit_level.py         # Actor 分类 + EntityId 缺失
 │       ├── audit_lights.py        # 光源 Mobility/强度/天光/后处理巡检
 │       ├── audit_meshes.py        # 静态网格资产赋值巡检
+│       ├── audit_party.py         # 小队/守卫 EntityId 与 AssignedPlayerIndex 巡检（只读）
 │       ├── audit_scene.py         # 几何巡检：落地贴合 / 掩体分级 / 取景 / 穿插
 │       └── capture_probes.py      # 编辑器视口截图（-game 截图不可用时的备选通道）
 └── Content/
-    ├── Maps/L_VS_DockyardGate.umap   # 垂直切片白盒关卡（34 Actor / 4 出生点 / 6 探针机位）
-    ├── Data/DT_Skills.csv, DT_Backgrounds.csv   # 唯一权威源（.uasset 由脚本生成，不入库）
-    └── Dialogue/D_VS_GateGuard.sud              # 被动旁白 + 白/红检定剧本
+    ├── Maps/L_VS_DockyardGate.umap            # 垂直切片关卡（34 Actor / 4 出生点 / 6 探针机位）
+    ├── Data/DT_Skills.csv, DT_Backgrounds.csv # 唯一权威源（.uasset 由脚本生成，不入库）
+    ├── Dialogue/D_VS_GateGuard.sud            # 被动旁白 + 白/红检定剧本（唯一权威源）
+    ├── Dialogue/*.uasset                      # 导入产物（.sud 为源，重导入可重建，已入库便于直接试玩）
+    ├── Characters/Mannequins/                 # Manny/Quinn 骨骼网格 + Unarmed 动画（关卡依赖，入库）
+    ├── Combat/Animations/Crouch/              # 潜行姿态：ABP_Crouch + 蹲伏待机/移动/起落过渡
+    └── StarterContent/                        # 码头石板/砖墙/海面/建筑与照明素材（关卡依赖，入库）
 ```
 
 ### 6.0 单人试玩与视觉验证入口
@@ -172,6 +191,12 @@ TheChiBaCity/
 > `SkyLight` 实时捕获（强度 `0.65`）、`SkyAtmosphere` + 海港雾；无界后处理体积 `AutoExposureBias=-1.6`；暖色灯盏 `PointLight(12)`。
 > 探针若加 `-TCWorldExposure` 则走世界自动曝光（等价于玩家所见），否则用固定手动曝光出图。
 
+> **联调/截图入口（仅带参生效，不影响正常启动）**：
+> `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
+> `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句（露出三个选项卡片）；
+> `-TCDemoCombat` 自动触发 `Enc_VS_DockGate`；`-TCDemoCrouch` 自动进入潜行姿态。
+> 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
+
 ### 6.1 已通过的门禁证据
 
 | 门禁 | 命令 | 结果 |
@@ -187,12 +212,15 @@ TheChiBaCity/
 | 蓝图编译 | `-run=CompileAllBlueprints -nullrhi` | `0 errors, 0 warnings, 0 failed to load`（含 `ABP_Unarmed` 与 Mannequins/StarterContent） |
 | 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 15 / 问题 0：落地贴合、掩体分级、取景、穿插、光源朝向全部 PASS |
 | 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3/DOS2 风格 0-Tick Slate HUD；独立 `ATCCameraRigActor`（`WASD` 平移镜头、滚轮缩放、中键/`Q`/`R` 旋转、`F` 回中）；左键地面 NavMesh 寻路（战中 150cm 格移动）、左/右键守卫开战、多动词交互弹窗、`Tab`/左侧头像切人、`Space` 推进对话/结束回合 |
+| HUD / 对话控制台 | `-TCHudShot -TCDemoDialogue` | 贴底 960×344 电影化控制台：标题横幅（徽章 + 说话人 + 副标题）/ 4px 强调条台词框 / 掷骰横幅 / 三张选项卡（技能 · DC · 成功率 · 红检定标记）/ 协助与继续按钮；截图核验通过 |
+| 战斗 HUD | `-TCHudShot -TCDemoCombat` | 先攻序列条（第 N 轮 + 4 名参战者卡）+ 顶部浮动提示「遭遇战开始：4 名参战者，第 1 轮」+ 移动力/行动点/结束回合 + 敌方格框；截图核验通过 |
+| 潜行姿态 | `-TCHudShot -TCDemoCrouch` | `ABP_Crouch` 生效，角色明显压低屈膝；过渡期锁速；截图核验通过 |
 | 视觉探针 | `Run_Visual_Probes.bat` | 6 张图落盘 `Saved/Screenshots/L_VS_DockyardGate/`，人工多模态审图通过（Manny/Quinn 阵营分色、石板铺装、海面与海港雾效正常，无浮空/过曝/切边） |
 | 渲染基线 | 关卡内光源/后处理 | 方向光 `4.5`（`pitch=-50`，Movable）、`SkyAtmosphere` + `SkyLight(0.65)`、`ExponentialHeightFog`、暖色灯盏 `PointLight(12)`、PP `AutoExposureBias=-1.6` |
 
 ### 6.2 已知限制（当前版本）
 
-1. **骨骼动画待丰富**：角色已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` 与 `ABP_Unarmed`（含攻击/受击/死亡播放），暂缺武器/法术手部装备模型与专属施法动画。
+1. **骨骼动画待丰富**：已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（攻击/受击/死亡）与 `ABP_Crouch`（潜行待机/潜行/横移/起落过渡）；暂缺武器/法术手部装备模型与专属施法动画。
 2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产与 `GameplayCue` 在 M3 补齐。
 3. **联机未验证**：代码路径已按 Listen Server 权威实现（单人 `NM_Standalone` 允许 P0 代控小队队友回合），未做 2 人 PIE 冒烟。
 4. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向，曾在工程根生成 0 字节垃圾文件；`Scripts/*.bat` 已统一为英文输出，中文说明保留在 `docs/` 与 `rem` 之外的文档里。
@@ -212,6 +240,8 @@ TheChiBaCity/
 | 2026-12-03 | **修复实机阻断 P0**：关卡静态小队角色被引擎 `AutoPossessAI` 自动附身 `AIController`，导致 `ATCGameMode` 的"无控制器才接管"条件永不成立，玩家拿到 `EntityId` 为空的占位 Pawn，攻击/对话/遭遇全部失效（日志 11 次"找不到遭遇发起者 None"）。修复：`ATCPartyCharacter` 关闭 `AutoPossessAI`、补 `SpawnDefaultPawnAtTransform` 接管路径、空身份兜底回填 `Party_P<index>`；同时开启 `NavAgentProperties.bCanCrouch` 恢复 C 潜行。新增 `VS_PlayerPawnIdentityAndStealth` 套件（身份/注册表/操控归属/潜行/端到端进战）堵住回归盲区，**8/8 PASS** | README/01/03/04/05/06 |
 | 2026-12-03 | **修复对话接线断链 P1**：`D_VS_GateGuard` 资产已导入且单元回归 PASS，但 `bake_vs_dockyard.py` 未给 `NPC_DockGuard_01` 写 `DialogueScriptPath`，`Talk` 动词因空路径被 `GetAffordanceOptions` 过滤，实机永远点不出"交谈"。修复：烘焙脚本写入脚本路径并重烘焙（Actor 数/实体/格数不变，.umap 仅增 163B），`VS_LevelBakeAndGridCoverage` 增加"至少 1 个 NPC 具备可加载脚本 + Talk 动词"断言。同时校准 SceneCapture 固定曝光 `11.3 -> 10.8`、统一亮度判据为 `150~200`，并校正文档中方向光 `10 -> 4.5 lux`、PP `-1.3 -> -1.6` 的旧值 | README/04/05/06 |
 | 2026-12-03 | **UI 重构 + 蹲伏动画 + 战斗修复**：① HUD 按 CausalWorld 视觉语言重写（黑曜石/暖金/投影、标题横幅+徽章、卡片+强调条、检定 pill、浮动提示），对话改为贴底 960×344 电影化控制台；② 蹲伏接入 `ABP_Crouch` + 起身/下蹲过渡蒙太奇（资产自 CausalWorld 移植到 `Content/Combat/Animations/Crouch/`）；③ **吸格不落格心根因**：防穿墙扫掠未忽略自身胶囊 → 100% 退化为"足下临时格"，修复后 `fallback=0` 且回归新增"脚底距格心 ≤5cm"断言；④ 沿格移动重写（精确到点 + 平滑转向 + 终点吸附），攻击/移动被拒时给出中文浮动提示；⑤ 批处理脚本转纯 ASCII（cmd 按 OEM 码页解析中文会断行并误重定向） | README/03/05 |
+
+| 2026-12-03 | **全量一致性校准 + 仓库整理**：同步 HUD 重构 / 蹲伏姿态 / 战斗反馈 / 吸格修复的当前实现；`TCCore` 接口数 7→8（新增 `ITCCombatFeedbackSink`）并在 `02` 补齐契约；`03` 补「流程 C 操作拒绝与反馈」与吸格扫掠红线；`04/05/06` 同步资产入库与门禁项；README 新增 §5.6 版本控制与 Git LFS 规约、§6.0 联调截图入口、§6.1 三条视觉证据行；`.gitignore` 按 UE 标准重写、`.gitattributes` 启用 Git LFS | 全部 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 
