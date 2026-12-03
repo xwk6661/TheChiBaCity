@@ -59,10 +59,10 @@
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
   - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（59~158，无全黑/过曝）。
   - [x] **渲染基线修复**：方向光朝向/强度（10 lux）+ 后处理曝光（-1.3EV）+ 灰色网格材质；黑屏与过曝两个阻断问题已闭环。
-  - [x] **无头回归 PASS（当前 4 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`。
-  - [ ] **单机 5 分钟双路线实机闭环**（对话调查破局线 + 潜行/红检定开战强攻线）——需 `.sud` 资产导入与 `UTCDialogueCheckTable` 挂接。
-  - [ ] **待补回归套件**：`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`。
-  - [ ] **6 张探针图人工核验**（构图/遮挡/穿模终审）——自动亮度校验已通过，人工终审待做。
+  - [x] **无头回归 PASS（当前 7 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`。
+  - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
+  - [x] **6 张探针图人工核验**：已完成 6 机位审图（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
+  - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（在已落地 HUD 与对话上完整走一遍实机交互体验）。
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
 ### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）

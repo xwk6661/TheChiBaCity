@@ -169,6 +169,46 @@ void UTCWorldLedgerSubsystem::RegisterContainer(FName ContainerId, const FTCCont
 	Containers.Add(ContainerId, Record);
 }
 
+void UTCWorldLedgerSubsystem::AddItemToContainer(FName ContainerId, FName ItemId, int32 Count)
+{
+	if (ContainerId.IsNone() || ItemId.IsNone() || Count <= 0)
+	{
+		return;
+	}
+
+	FTCContainerRecord& Record = Containers.FindOrAdd(ContainerId);
+	Record.Items.FindOrAdd(ItemId) += Count;
+}
+
+int32 UTCWorldLedgerSubsystem::LootAllItems(FName FromContainer, FName ToContainer)
+{
+	FTCContainerRecord* Source = Containers.Find(FromContainer);
+	if (!Source || Source->Items.Num() == 0)
+	{
+		return 0;
+	}
+
+	TArray<TPair<FName, int32>> Entries;
+	for (const TPair<FName, int32>& Pair : Source->Items)
+	{
+		if (Pair.Value > 0)
+		{
+			Entries.Add(Pair);
+		}
+	}
+
+	int32 MovedKinds = 0;
+	for (const TPair<FName, int32>& Pair : Entries)
+	{
+		if (MoveItem(FromContainer, ToContainer, Pair.Key, Pair.Value))
+		{
+			++MovedKinds;
+		}
+	}
+
+	return MovedKinds;
+}
+
 int32 UTCWorldLedgerSubsystem::GetItemCount(FName ContainerId, FName ItemId) const
 {
 	const FTCContainerRecord* Record = Containers.Find(ContainerId);

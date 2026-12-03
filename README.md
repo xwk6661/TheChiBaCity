@@ -1,7 +1,7 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡 底座打通（2026-12-02 设备B实测）`——单人可玩、6 机位视觉探针、几何巡检已通；
-> M2 剩余：`.sud` 资产导入与 `CheckTable` 挂接、GE/GA 资产替换过渡直伤、5 分钟双路线闭环、探针图人工核验。
+> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成（2026-12-02 设备B实测）`——单人可玩、SUDS 对话检定闭环、6 机位视觉探针、几何巡检、7 套回归与 `CompileAllBlueprints` 均已通过；
+> M2 剩余：GE `ExecCalc` 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩复核。
 > **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
@@ -104,14 +104,13 @@
 
 * **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` 46/46 PASS。
 * **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行；吸格/存档/规则数学/关卡烘焙 4 套回归 PASS。
-* **M2 底座已打通（单人优先）**：
-  * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
-  * **数据**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库（尚未接入运行时）。
-  * **战斗**：原生 Infinite 状态 GE（Prone / Poisoned / 半掩体 +2AC / 四分之三掩体 +5AC / 高地）+ ServerOnly 攻击能力，已接入 `SubmitProposal`；伤害走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（ExecCalc 资产待 M3）。
-  * **单人可玩**：`Run_Playable_Demo.bat` 独立窗口启动，WASD/点地移动、E 交互、C 潜行、**F 触发遭遇或攻击最近敌人**、空格结束回合；角色用圆柱占位网格。
-  * **验收**：4 套回归全 PASS；几何巡检 14 项 0 问题；6 机位 SceneCapture 探针出图并自带平均亮度自检。
-  * **渲染基线**：方向光 `pitch=-50 / yaw=35`、强度 `10 lux`；无界后处理 `AutoExposureBias=-1.3`；地面 `WorldGridMaterial` 灰色网格。
-* **M2 待办**：`.sud` 资产导入与 `UTCDialogueCheckTable` 挂接、GE/GA 蓝图资产替换过渡直伤、单机 5 分钟双路线闭环、6 张探针图人工核验。
+* **M2 单人闭环主干已打通**：
+  * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner；修正台阶接至高台西沿、补给箱/油桶内移、静态小队角色接管不重刷占位缸）。
+  * **数据与对话**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`import_dialogue.py` 已导入 `D_VS_GateGuard.sud`（含 `D_VS_GateGuardStrings`）并生成 `DT_Checks_VS`；`NPC_DockGuard_01` 挂载 `Talk` / `Pickpocket` / 尸体 `Loot` 动词，支持被动内心旁白、`Help`/`Guidance` 辅助、白检定锁态/线索解锁与红检定触发遭遇。
+  * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。
+  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动，配 0-Tick 无头安全 `STCHUDOverlayWidget`（顶部探索/战斗状态栏、右侧 DE 滚动对话面板、左下世界事件日志），`Party_Cleric` 自动扇形跟随；角色用圆柱占位网格。
+  * **验收**：7 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 100.5~172.3）。
+* **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
 
@@ -176,25 +175,25 @@ TheChiBaCity/
 
 | 门禁 | 命令 | 结果 |
 |---|---|---|
-| 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0（114 actions / 61s） |
+| 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
 | 无头启动 | `Scripts\run_headless.bat` | 退出码 0，`Game class is 'TCGameMode'`，IMC 运行时装配成功 |
-| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**4/4** 套件通过 |
+| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**7/7** 套件通过（含对话锁态/防 S/L 回退/高地 LOS 借机专注） |
+| SUDS 插件用例 | `-ExecCmds="Automation RunTests SUDSTest; Quit"` | 退出码 0 |
 | 模块自检 | 日志 | 9 个子系统全部 `初始化完成`，`InitGlobalData 完成（GAS 就绪）` |
-| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功（载入并清空 34 Actor 后重建），产出 `L_VS_DockyardGate.umap` |
+| 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功，产出 `L_VS_DockyardGate.umap`（StarterContent 石板地面/砖墙/海面/码头建筑与照明 + Manny/Quinn 角色） |
 | 关卡验收 | `-TCRunRegression`（切片关卡） | `VS_LevelBakeAndGridCoverage` PASS：网格 225 格 / 实体 8 个 0 重复 / 出生点 4 / 探针机位 6 |
-| 数据资产 | `import_data_tables.py` | `DT_Skills` 18 行、`DT_Backgrounds` 6 行 |
-| 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 14 / 问题 0：落地贴合、掩体分级、取景、穿插全部 PASS |
-| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 启动；WASD/点地移动、E 交互、C 潜行、F 触发遭遇/攻击、空格结束回合 |
-| 视觉探针 | `Run_Visual_Probes.bat` | 6 张图落盘 `Saved/Screenshots/L_VS_DockyardGate/`，亮度自检 59~158（无全黑/过曝） |
-| 渲染基线 | 关卡内光源/后处理 | 方向光 `10 lux`（`pitch=-50`，Movable）、`SkyAtmosphere` + `SkyLight` 实时捕获、PP `AutoExposureBias=-1.3` |
+| 数据与对话 | `import_data_tables.py` / `import_dialogue.py` | `DT_Skills`(18) / `DT_Backgrounds`(6)；`D_VS_GateGuard` + `D_VS_GateGuardStrings` + `DT_Checks_VS`(2) |
+| 蓝图编译 | `-run=CompileAllBlueprints -nullrhi` | `0 errors, 0 warnings, 0 failed to load`（含 `ABP_Unarmed` 与 Mannequins/StarterContent） |
+| 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 15 / 问题 0：落地贴合、掩体分级、取景、穿插、光源朝向全部 PASS |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3/DOS2 风格 0-Tick Slate HUD；独立 `ATCCameraRigActor`（`WASD` 平移镜头、滚轮缩放、中键/`Q`/`R` 旋转、`F` 回中）；左键地面 NavMesh 寻路（战中 150cm 格移动）、左/右键守卫开战、多动词交互弹窗、`Tab`/左侧头像切人、`Space` 推进对话/结束回合 |
+| 视觉探针 | `Run_Visual_Probes.bat` | 6 张图落盘 `Saved/Screenshots/L_VS_DockyardGate/`，人工多模态审图通过（Manny/Quinn 阵营分色、石板铺装、海面与海港雾效正常，无浮空/过曝/切边） |
+| 渲染基线 | 关卡内光源/后处理 | 方向光 `4.5`（`pitch=-50`，Movable）、`SkyAtmosphere` + `SkyLight(0.65)`、`ExponentialHeightFog`、暖色灯盏 `PointLight(12)`、PP `AutoExposureBias=-1.6` |
 
 ### 6.2 已知限制（当前版本）
 
-1. **无正式美术资产**：角色/道具为引擎基础形状占位（圆柱/方块），无动画与骨骼网格；正式 `SK_Mannequin` 接入后替换 `PlaceholderMesh`。
-2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产在 M3 补齐。
-3. **对话未接运行时**：`D_VS_GateGuard.sud` 已入库，但 `.sud` 导入流程与 `UTCDialogueCheckTable` 资产尚未接线，`E` 交互目前只覆盖门/容器/油桶。
-4. **联机未验证**：代码路径已按 Listen Server 权威实现，但未做 2 人 PIE 冒烟。
-5. **NavMesh 覆盖断言为条件跳过**：运行时 `Dynamic` 生成，回归启动过早时打印"NavMesh 尚未生成"并跳过断言。
+1. **骨骼动画待丰富**：角色已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` 与 `ABP_Unarmed`（含攻击/受击/死亡播放），暂缺武器/法术手部装备模型与专属施法动画。
+2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产与 `GameplayCue` 在 M3 补齐。
+3. **联机未验证**：代码路径已按 Listen Server 权威实现（单人 `NM_Standalone` 允许 P0 代控小队队友回合），未做 2 人 PIE 冒烟。
 
 ---
 
@@ -206,6 +205,8 @@ TheChiBaCity/
 | 2026-12-02 | M1 骨架落地：11 模块编译通过、契约冻结、吸格/存档回归 PASS | 01/02/05/06 |
 | 2026-12-02 | M2 底座打通：关卡烘焙、DataTable、GAS 攻击、对话观战复制、单人可玩、SceneCapture 探针、几何巡检；**黑屏（方向光朝向）与过曝（10 lux + PP 曝光）两个阻断问题闭环** | 全部 |
 | 2026-12-02 | 本次一致性校准：删除"规划态/待制作"旧表述、模块数统一为 11、修正容器/门 pivot 规则、移除不存在的 `BuildPaths` 口径、把 `GridLink`/`CameraFade` 标注为 M5 规划项、补"已知限制" | 全部 |
+| 2026-12-03 | 玩家体验与表现打磨：修复单人 P1 牧师回合卡死、网格 `IgnoredEntities` 反转与移动占格/AI 近距逼近、多动词交互弹窗、油桶 `2d6` 火焰引爆、`WASD` 打断寻路、相机缩放/旋转、HUD 战报/血条/背包、接入 Manny/Quinn + `ABP_Unarmed` 与 StarterContent 码头港场景；全部 7 套回归、SUDS、蓝图编译与 6 机位审图 PASS | README |
+| 2026-12-03 | 操作、镜头与 UI 深度重构：引入独立 CRPG 摄像机 `ATCCameraRigActor`（镜头与角色朝向完全解耦，`WASD` 平移、中键/`Q`/`R` 旋转、滚轮缩放、`F` 回中）；升级 NavMesh 投影点地寻路与目的地路径指示；增加守卫 `[攻击（进入战斗）]` 动词、右键开战、热键栏 `[攻击/开战]` 及战中超距自动接近攻击；按 BG3/DOS2 重排左侧竖排小队头像、顶部战时先攻队列、右上任务目标指引、底部快捷动作栏（含背包抽屉）与右下可折叠日志；编译、`7/7` 回归、SUDS、全工程蓝图编译及实机启动冒烟通过 | README |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 

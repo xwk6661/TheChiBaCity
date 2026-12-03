@@ -7,7 +7,7 @@ echo   独立视口自动遍历 6 个探针机位截图，约 15 秒后自动退
 echo ================================================================
 echo   输出目录: Saved\Screenshots\L_VS_DockyardGate\
 echo   用途: 捕捉自动化无法发现的穿模/浮空/陷地/遮挡/构图问题
-echo   通道: SceneCapture2D -> RenderTarget -> PNG（视口截图在部分环境返回全黑/纯绿）
+echo   通道: SceneCapture2D -^> RenderTarget -^> PNG（视口截图在部分环境返回全黑/纯绿）
 echo ================================================================
 
 if not defined UE_ENGINE_ROOT (

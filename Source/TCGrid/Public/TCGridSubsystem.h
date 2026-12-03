@@ -60,6 +60,12 @@ public:
 
 	FTCCellCoord FindNearestWalkableCell(const FVector& FootWorldPos, int32 MaxRadius) const;
 
+	/** 更新战斗格占用（单位移动时清理旧格、占领新格） */
+	void MoveOccupant(const FTCEntityId& EntityId, const FTCCellCoord& FromCell, const FTCCellCoord& ToCell);
+
+	/** 清理指定实体的格占用（死亡或退战时使用） */
+	void ClearOccupant(const FTCEntityId& EntityId);
+
 	// ---- ITCGridQueryService ----
 	virtual FTCCellCoord WorldToCell(const FVector& WorldPos) const override;
 	virtual FVector CellToWorld(const FTCCellCoord& Cell) const override;

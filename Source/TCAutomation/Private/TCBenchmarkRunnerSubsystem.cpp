@@ -6,6 +6,9 @@
 #include "TCSaveRoundTripSuite.h"
 #include "TCGridSnapSuite.h"
 #include "TCLevelBakeSuite.h"
+#include "TCDialogueCheckSuite.h"
+#include "TCAntiSaveScumSuite.h"
+#include "TCCombatHeightLOSOASuite.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -43,7 +46,10 @@ int32 UTCBenchmarkRunnerSubsystem::RunAllSuites()
 		UTCRuleMathSuite::StaticClass(),
 		UTCGridSnapSuite::StaticClass(),
 		UTCSaveRoundTripSuite::StaticClass(),
-		UTCLevelBakeSuite::StaticClass()
+		UTCLevelBakeSuite::StaticClass(),
+		UTCDialogueCheckSuite::StaticClass(),
+		UTCAntiSaveScumSuite::StaticClass(),
+		UTCCombatHeightLOSOASuite::StaticClass()
 	};
 
 	int32 FailureCount = 0;

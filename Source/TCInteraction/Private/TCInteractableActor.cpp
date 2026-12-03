@@ -1,13 +1,23 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCInteractableActor.h"
+#include "TCCharacterBase.h"
+#include "TCAttributeSet.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCServiceRegistry.h"
+#include "TCDnDRuleLibrary.h"
+#include "TCDeterministicRandom.h"
+#include "TCSaveSubsystem.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
+#include "Engine/GameInstance.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "Particles/ParticleSystem.h"
+#include "Sound/SoundBase.h"
 
 namespace
 {
@@ -17,6 +27,7 @@ namespace
 	static const FName VerbLockpick(TEXT("Lockpick"));
 	static const FName VerbForce(TEXT("Force"));
 	static const FName VerbPickpocket(TEXT("Pickpocket"));
+	static const FName VerbIgnite(TEXT("Ignite"));
 }
 
 ATCInteractableActor::ATCInteractableActor()
@@ -27,6 +38,7 @@ ATCInteractableActor::ATCInteractableActor()
 	MeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	SetRootComponent(MeshComponent);
 	MeshComponent->SetCollisionProfileName(TEXT("BlockAll"));
+	MeshComponent->SetCollisionResponseToChannel(ECC_GameTraceChannel2, ECR_Block);
 	MeshComponent->SetGenerateOverlapEvents(false);
 
 	LockSkillTag = TCTags::Skill::SleightOfHand;
@@ -50,6 +62,13 @@ void ATCInteractableActor::BeginPlay()
 				FTCContainerRecord Record;
 				Record.OwnerEntityId = EntityId;
 				Ledger->RegisterContainer(LootContainerId, Record);
+
+				// 垂直切片初始补给箱物资（含线索道具 Clue_DockLedger）
+				if (LootContainerId == FName(TEXT("Cont_Supply_01")))
+				{
+					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Clue_DockLedger")), 1);
+					Ledger->AddItemToContainer(LootContainerId, FName(TEXT("Item_Gold")), 15);
+				}
 			}
 		}
 	}
@@ -68,6 +87,15 @@ void ATCInteractableActor::SetLockSkillByName(const FString& SkillTagName)
 TArray<FTCAffordanceOption> ATCInteractableActor::GetAffordanceOptions(const FTCEntityId& InteractorId) const
 {
 	TArray<FTCAffordanceOption> Options;
+	const bool bIsOilBarrel = (EntityId.Id == FName(TEXT("Prop_OilBarrel_01")));
+
+	if (bIsOilBarrel && ObjectHP > 0)
+	{
+		FTCAffordanceOption Ignite;
+		Ignite.VerbId = VerbIgnite;
+		Ignite.DisplayLabel = NSLOCTEXT("TC", "VerbIgnite", "引爆油桶");
+		Options.Add(Ignite);
+	}
 
 	FTCAffordanceOption Inspect;
 	Inspect.VerbId = VerbInspect;
@@ -78,6 +106,25 @@ TArray<FTCAffordanceOption> ATCInteractableActor::GetAffordanceOptions(const FTC
 
 	if (bIsLocked)
 	{
+		if (!RequiredKeyId.IsNone())
+		{
+			const UWorld* World = GetWorld();
+			const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+			const bool bHasKey = Ledger && Ledger->GetItemCount(FName(TEXT("Player_Inventory")), RequiredKeyId) > 0;
+			FTCAffordanceOption OpenWithKey;
+			OpenWithKey.VerbId = VerbOpen;
+			OpenWithKey.DisplayLabel = NSLOCTEXT("TC", "VerbUnlockWithKey", "用钥匙开启");
+			OpenWithKey.RequiredToolOrKey = RequiredKeyId;
+			OpenWithKey.bEnabled = bHasKey;
+			if (!bHasKey)
+			{
+				OpenWithKey.DisabledReason = FText::Format(
+					NSLOCTEXT("TC", "MissingKey", "需要钥匙：{0}"),
+					FText::FromName(RequiredKeyId));
+			}
+			Options.Add(OpenWithKey);
+		}
+
 		FTCAffordanceOption Lockpick;
 		Lockpick.VerbId = VerbLockpick;
 		Lockpick.DisplayLabel = NSLOCTEXT("TC", "VerbLockpick", "撬锁");
@@ -97,7 +144,7 @@ TArray<FTCAffordanceOption> ATCInteractableActor::GetAffordanceOptions(const FTC
 		Force.DC = LockDC + 2;
 		Options.Add(Force);
 	}
-	else
+	else if (!bIsOilBarrel)
 	{
 		FTCAffordanceOption Open;
 		Open.VerbId = VerbOpen;
@@ -188,9 +235,34 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 
 	const FString ContextKey = FString::Printf(TEXT("Interact:%s:%s"), *EntityId.ToString(), *VerbId.ToString());
 
+	if (VerbId == VerbIgnite)
+	{
+		if (ObjectHP <= 0)
+		{
+			return false;
+		}
+		DetonateBarrel(InteractorId);
+		OnAffordanceExecuted(VerbId, true);
+		return true;
+	}
+
 	if (VerbId == VerbInspect)
 	{
 		const bool bPassed = TryCheck(InteractorId, TCTags::Skill::Investigation, 10, FName(*ContextKey));
+		if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+		{
+			if (bPassed && EntityId.Id == FName(TEXT("Cont_Supply_01")))
+			{
+				Ledger->SetFact(FName(TEXT("Clue_DockLedger")), 1);
+			}
+			FTCWorldEvent Event;
+			Event.EventTag = bPassed ? TCTags::WorldEvent::CheckPassed : TCTags::WorldEvent::CheckFailed;
+			Event.InstigatorId = InteractorId;
+			Event.TargetId = EntityId;
+			Event.PayloadName = VerbId;
+			Event.PayloadInt = bPassed ? 1 : 0;
+			Ledger->EmitWorldEvent(Event);
+		}
 		if (bPassed)
 		{
 			UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s 检视 %s 成功：%s"),
@@ -212,13 +284,22 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 			return Unlock(InteractorId, VerbId);
 		}
 
+		if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+		{
+			FTCWorldEvent FailEvent;
+			FailEvent.EventTag = TCTags::WorldEvent::CheckFailed;
+			FailEvent.InstigatorId = InteractorId;
+			FailEvent.TargetId = EntityId;
+			FailEvent.PayloadName = VerbId;
+			Ledger->EmitWorldEvent(FailEvent);
+		}
 		OnAffordanceExecuted(VerbId, false);
 		return false;
 	}
 
 	if (VerbId == VerbForce)
 	{
-		if (!bIsLocked)
+		if (!bIsLocked && EntityId.Id != FName(TEXT("Prop_OilBarrel_01")))
 		{
 			return false;
 		}
@@ -229,6 +310,12 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 
 		if (ObjectHP <= 0)
 		{
+			if (EntityId.Id == FName(TEXT("Prop_OilBarrel_01")))
+			{
+				DetonateBarrel(InteractorId);
+				OnAffordanceExecuted(VerbId, true);
+				return true;
+			}
 			return Unlock(InteractorId, VerbId);
 		}
 
@@ -240,6 +327,16 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 	{
 		if (bIsLocked)
 		{
+			if (!RequiredKeyId.IsNone())
+			{
+				if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+				{
+					if (Ledger->GetItemCount(FName(TEXT("Player_Inventory")), RequiredKeyId) > 0)
+					{
+						return Unlock(InteractorId, VerbId);
+					}
+				}
+			}
 			return false;
 		}
 
@@ -276,9 +373,23 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 		{
 			if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 			{
-				const int32 Moved = Ledger->MoveItem(LootContainerId, FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")), 1);
-				UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s 搜刮 %s：%s"),
-					*InteractorId.ToString(), *LootContainerId.ToString(), Moved ? TEXT("成功") : TEXT("无物可拿"));
+				const int32 Moved = Ledger->LootAllItems(LootContainerId, FName(TEXT("Player_Inventory")));
+				if (Moved > 0)
+				{
+					if (LootContainerId == FName(TEXT("Cont_Supply_01")))
+					{
+						Ledger->SetFact(FName(TEXT("Clue_DockLedger")), 1);
+					}
+					FTCWorldEvent LootEvent;
+					LootEvent.EventTag = TCTags::WorldEvent::ItemMoved;
+					LootEvent.InstigatorId = InteractorId;
+					LootEvent.TargetId = EntityId;
+					LootEvent.PayloadName = LootContainerId;
+					LootEvent.PayloadInt = Moved;
+					Ledger->EmitWorldEvent(LootEvent);
+				}
+				UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s 搜刮 %s：转移 %d 种物品"),
+					*InteractorId.ToString(), *LootContainerId.ToString(), Moved);
 			}
 		}
 
@@ -288,4 +399,86 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 
 	UE_LOG(LogTCInteraction, Warning, TEXT("[Interact] 未知动词 %s"), *VerbId.ToString());
 	return false;
+}
+
+void ATCInteractableActor::DetonateBarrel(const FTCEntityId& InstigatorId)
+{
+	if (!HasAuthority() || ObjectHP <= 0)
+	{
+		ObjectHP = 0;
+	}
+	ObjectHP = 0;
+
+	if (MeshComponent)
+	{
+		MeshComponent->SetVisibility(false, true);
+		MeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	const FVector ExplosionPos = GetActorLocation();
+	if (!IsRunningDedicatedServer())
+	{
+		if (UParticleSystem* ExplosionFX = LoadObject<UParticleSystem>(nullptr, TEXT("/Game/StarterContent/Particles/P_Explosion.P_Explosion")))
+		{
+			UGameplayStatics::SpawnEmitterAtLocation(World, ExplosionFX, ExplosionPos, FRotator::ZeroRotator, FVector(1.5f), true);
+		}
+		if (USoundBase* ExplosionSfx = LoadObject<USoundBase>(nullptr, TEXT("/Game/StarterContent/Audio/Explosion_Cue.Explosion_Cue")))
+		{
+			UGameplayStatics::PlaySoundAtLocation(World, ExplosionSfx, ExplosionPos);
+		}
+	}
+
+	int64 SaveSeed = 0;
+	if (const UGameInstance* GI = World->GetGameInstance())
+	{
+		if (const UTCSaveSubsystem* SaveSys = GI->GetSubsystem<UTCSaveSubsystem>())
+		{
+			SaveSeed = SaveSys->GetSaveSeed();
+		}
+	}
+
+	FTCDiceExpr FireDice;
+	FireDice.Count = 2;
+	FireDice.Sides = 6;
+	FireDice.DamageTypeTag = TCTags::Damage::Fire;
+
+	constexpr float BlastRadiusCm = 360.f;
+	UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+	for (TActorIterator<ATCCharacterBase> It(World); It; ++It)
+	{
+		ATCCharacterBase* Char = *It;
+		if (!Char || !Char->IsCombatAlive())
+		{
+			continue;
+		}
+		if (FVector::Dist2D(ExplosionPos, Char->GetActorLocation()) <= BlastRadiusCm)
+		{
+			if (UTCAttributeSet* Attrs = Char->GetAttributeSet())
+			{
+				const int64 Seed = FTCDeterministicRandom::MakeSeed(SaveSeed, Char->GetEntityId().DeterministicGuid, FName(TEXT("OilBarrelBlast")));
+				const int32 Damage = FMath::Max(2, UTCDnDRuleLibrary::RollDiceExpr(FireDice, Seed));
+				Attrs->ApplyDirectDamage(static_cast<float>(Damage), FGameplayEffectContextHandle());
+
+				if (Ledger)
+				{
+					FTCWorldEvent BlastEvent;
+					BlastEvent.EventTag = TCTags::Cue::CombatHit;
+					BlastEvent.InstigatorId = EntityId;
+					BlastEvent.TargetId = Char->GetEntityId();
+					BlastEvent.PayloadInt = Damage;
+					BlastEvent.PayloadName = FName(TEXT("Barrel_2d6_Fire"));
+					Ledger->EmitWorldEvent(BlastEvent);
+				}
+			}
+		}
+	}
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Interact] 油桶 %s 由 %s 引爆（半径 %.0fcm）"),
+		*EntityId.ToString(), *InstigatorId.ToString(), BlastRadiusCm);
 }

@@ -1,5 +1,4 @@
 // Copyright TheChiBaCity. All Rights Reserved.
-// 默认 GameMode：小队角色 + TC 玩家控制器；Standalone 即 1 人服务端（Listen Server 同构）。
 
 #pragma once
 
@@ -16,4 +15,9 @@ public:
 	ATCGameMode();
 
 	virtual void BeginPlay() override;
+
+	virtual APawn* SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot) override;
+
+private:
+	void SetupPartyFollow();
 };

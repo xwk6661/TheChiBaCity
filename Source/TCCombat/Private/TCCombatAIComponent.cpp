@@ -2,6 +2,7 @@
 
 #include "TCCombatAIComponent.h"
 #include "TCTurnManagerSubsystem.h"
+#include "TCCombatMovementComponent.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
@@ -42,10 +43,15 @@ void UTCCombatAIComponent::ExecuteTurn()
 
 	AActor* SelfActor = Registry->FindCharacter(CurrentEntityId);
 	const ITCCombatant* SelfCombatant = Cast<ITCCombatant>(SelfActor);
+	const UTCAbilitySystemComponent* SelfASC = Registry->FindAbilitySystem(CurrentEntityId);
 	if (!SelfActor || !SelfCombatant)
 	{
 		return;
 	}
+
+	const bool bRangedUnit = SelfASC && SelfASC->HasMatchingGameplayTag(
+		FGameplayTag::RequestGameplayTag(FName(TEXT("Combat.Range.Ranged")), false));
+	const int32 AttackReachCells = bRangedUnit ? 8 : 1;
 
 	// 选最近的敌对存活目标
 	AActor* BestTarget = nullptr;
@@ -79,7 +85,10 @@ void UTCCombatAIComponent::ExecuteTurn()
 
 	if (!BestTarget)
 	{
-		TurnManager->ForceEndActiveTurn();
+		if (TurnManager->IsInCombat())
+		{
+			TurnManager->ForceEndActiveTurn();
+		}
 		return;
 	}
 
@@ -91,40 +100,104 @@ void UTCCombatAIComponent::ExecuteTurn()
 
 	const FTCCellCoord SelfCell = Grid->WorldToCell(SelfActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
 	const FTCCellCoord TargetCell = Grid->WorldToCell(BestTarget->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
-
 	const ITCCombatant* TargetCombatant = Cast<ITCCombatant>(BestTarget);
+	const FTCEntityId TargetEntityId = TargetCombatant ? TargetCombatant->GetEntityId() : FTCEntityId();
+
+	auto TrySubmitAttack = [TurnManager, this, &TargetEntityId]() -> bool
+	{
+		if (!TargetEntityId.IsValid() || !TurnManager->IsInCombat())
+		{
+			return false;
+		}
+		FTCCombatActionProposal AttackProposal;
+		AttackProposal.ActorId = CurrentEntityId;
+		AttackProposal.AbilityId = FName(TEXT("Attack"));
+		AttackProposal.TargetEntityId = TargetEntityId;
+		return TurnManager->SubmitProposal(AttackProposal, -1);
+	};
 
 	if (SelfCell.IsValid() && TargetCell.IsValid())
 	{
 		const int32 Chebyshev = FMath::Max(FMath::Abs(SelfCell.X - TargetCell.X), FMath::Abs(SelfCell.Y - TargetCell.Y));
-		if (Chebyshev > 1)
+		if (Chebyshev > AttackReachCells)
 		{
-			FTCCombatActionProposal Proposal;
-			Proposal.ActorId = CurrentEntityId;
-			Proposal.AbilityId = FName(TEXT("Move"));
-			Proposal.TargetCell = TargetCell;
-			Proposal.TargetEntityId = TargetCombatant ? TargetCombatant->GetEntityId() : FTCEntityId();
+			const UTCAttributeSet* SelfAttrs = Registry->FindAttributeSet(CurrentEntityId);
+			const int32 Budget = SelfAttrs ? FMath::Max(10, FMath::RoundToInt(SelfAttrs->GetMovementBudgetUnits())) : 60;
+			FTCGridPathFilter Filter;
+			Filter.IgnoredEntities.Add(CurrentEntityId);
 
-			if (TurnManager->SubmitProposal(Proposal, -1))
+			const TArray<FTCReachableCellInfo> Reachable = Grid->QueryReachableCells(SelfCell, Budget, Filter);
+			FTCCellCoord BestMoveCell = SelfCell;
+			int32 BestChebyshev = Chebyshev;
+			float BestWorldDistSq = FVector::DistSquared(Grid->CellToWorld(SelfCell), BestTarget->GetActorLocation());
+			int32 BestCost = MAX_int32;
+
+			for (const FTCReachableCellInfo& Info : Reachable)
 			{
-				// 移动是异步的：给足时间后强制结束回合（M5 改为监听移动完成事件）
-				if (World)
+				if (Info.Cell == SelfCell)
 				{
-					TWeakObjectPtr<UTCTurnManagerSubsystem> WeakTurnManager(TurnManager);
-					World->GetTimerManager().SetTimer(TurnTimer, [WeakTurnManager]()
-					{
-						if (UTCTurnManagerSubsystem* Manager = WeakTurnManager.Get())
-						{
-							Manager->ForceEndActiveTurn();
-						}
-					}, 1.5f, false);
+					continue;
 				}
-				return;
+				const int32 DistCheb = FMath::Max(FMath::Abs(Info.Cell.X - TargetCell.X), FMath::Abs(Info.Cell.Y - TargetCell.Y));
+				const float WorldDistSq = FVector::DistSquared(Grid->CellToWorld(Info.Cell), BestTarget->GetActorLocation());
+				const bool bBetterCheb = (DistCheb < BestChebyshev);
+				const bool bSameChebCloser = (DistCheb == BestChebyshev && (WorldDistSq < BestWorldDistSq - 1.f || (FMath::IsNearlyEqual(WorldDistSq, BestWorldDistSq, 1.f) && Info.CostUnits < BestCost)));
+				if (bBetterCheb || bSameChebCloser)
+				{
+					BestMoveCell = Info.Cell;
+					BestChebyshev = DistCheb;
+					BestWorldDistSq = WorldDistSq;
+					BestCost = Info.CostUnits;
+				}
+			}
+
+			if (!(BestMoveCell == SelfCell))
+			{
+				FTCCombatActionProposal Proposal;
+				Proposal.ActorId = CurrentEntityId;
+				Proposal.AbilityId = FName(TEXT("Move"));
+				Proposal.TargetCell = BestMoveCell;
+				Proposal.TargetEntityId = TargetEntityId;
+
+				if (TurnManager->SubmitProposal(Proposal, -1))
+				{
+					if (UTCCombatMovementComponent* Movement = SelfActor->FindComponentByClass<UTCCombatMovementComponent>())
+					{
+						TWeakObjectPtr<UTCCombatAIComponent> WeakAI(this);
+						TWeakObjectPtr<UTCTurnManagerSubsystem> WeakTurnManager(TurnManager);
+						Movement->OnPathFinished.RemoveAll(this);
+						Movement->OnPathFinished.AddWeakLambda(this, [WeakAI, WeakTurnManager, TargetEntityId](bool /*bCompleted*/)
+						{
+							UTCCombatAIComponent* SelfAI = WeakAI.Get();
+							UTCTurnManagerSubsystem* Manager = WeakTurnManager.Get();
+							if (!SelfAI || !Manager || !Manager->IsInCombat())
+							{
+								return;
+							}
+							if (TargetEntityId.IsValid())
+							{
+								FTCCombatActionProposal AttackProposal;
+								AttackProposal.ActorId = SelfAI->CurrentEntityId;
+								AttackProposal.AbilityId = FName(TEXT("Attack"));
+								AttackProposal.TargetEntityId = TargetEntityId;
+								Manager->SubmitProposal(AttackProposal, -1);
+							}
+							if (Manager->IsInCombat())
+							{
+								Manager->ForceEndActiveTurn();
+							}
+						});
+						return;
+					}
+				}
 			}
 		}
 	}
 
-	// 已在近战距离：M2 接入 GAS 攻击能力，此处直接结束回合
-	UE_LOG(LogTCCombat, Log, TEXT("[CombatAI] %s 无可用动作，结束回合"), *CurrentEntityId.ToString());
-	TurnManager->ForceEndActiveTurn();
+	TrySubmitAttack();
+
+	if (TurnManager->IsInCombat())
+	{
+		TurnManager->ForceEndActiveTurn();
+	}
 }

@@ -35,6 +35,9 @@ public:
 	/** 仅 Server：开始一段对话 */
 	bool StartDialogue(USUDSScript* Script, FName DialogueId, const FTCEntityId& SpeakerId, const FTCEntityId& InitiatorId);
 
+	/** 仅 Server：按资产路径加载并开始一段对话 */
+	bool StartDialogueByPath(const FString& ScriptAssetPath, FName DialogueId, const FTCEntityId& SpeakerId, const FTCEntityId& InitiatorId);
+
 	/** 仅 Server：决策者提交选项（白/红检定在此结算） */
 	bool SelectChoice(int32 ChoiceIndex, const FTCEntityId& RequesterId);
 
@@ -47,8 +50,19 @@ public:
 
 	bool IsDialogueActive() const { return ClientView.bIsActive; }
 
+	/** 仅 Server：开关检定前辅助（Help / Guidance） */
+	bool ToggleAssist(FName AssistId, const FTCEntityId& RequesterId);
+
+	bool HasAssist(FName AssistId) const { return ActiveAssists.Contains(AssistId); }
+
 	/** 供参与者桥按前缀注入变量 */
 	bool ResolveVariable(FName VariableName, FSUDSValue& OutValue);
+
+	/** 供参与者桥分发 [event Name Args...] */
+	void HandleDialogueEvent(FName EventName, const TArray<FSUDSValue>& Arguments);
+
+	/** 辅助：从 FName/String 构造颜色 */
+	static FLinearColor ParseHexColor(FName HexName);
 
 	FTCOnDialogueViewUpdated OnViewUpdated;
 
@@ -60,11 +74,15 @@ public:
 private:
 	void RebuildView();
 
-	void PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive);
+	void PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive, const FLinearColor& VoiceColor = FLinearColor::White);
 
-	FName ReadChoiceMetadata(const struct FSUDSScriptEdge& Edge, FName Key) const;
+	FName ReadChoiceMetadata(int32 ChoiceIndex, FName Key) const;
 
-	int32 ComputeSuccessChancePct(int32 TotalBonus, int32 DC) const;
+	FName ReadSpeakerMetadata(FName Key) const;
+
+	bool ReadSpeakerBoolMetadata(FName Key) const;
+
+	int32 ComputeSuccessChancePct(int32 TotalBonus, int32 DC, ETCAdvantageMode AdvMode) const;
 
 	bool IsWhiteCheckLocked(const FTCDialogueCheckDef& Def, const FTCEntityId& RequesterId, FText& OutReason) const;
 
@@ -82,4 +100,10 @@ private:
 	FTCEntityId DecisionOwner;
 
 	FName CurrentDialogueId;
+
+	/** 当前轮待叠加的桌游辅助（Help / Guidance），结算一次检定后清空 */
+	TSet<FName> ActiveAssists;
+
+	/** 各白色检定曾使用过的辅助（用于第 4 条解锁通道） */
+	TMap<FName, TSet<FName>> UsedAssistsByCheck;
 };

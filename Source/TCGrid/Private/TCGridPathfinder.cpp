@@ -38,7 +38,7 @@ bool UTCGridPathfinder::IsCellUsable(const UTCGridSubsystem& Grid, const FTCCell
 		return false;
 	}
 
-	if (Cell->OccupantId.IsValid() && Filter.IgnoredEntities.Contains(Cell->OccupantId))
+	if (Cell->OccupantId.IsValid() && !Filter.IgnoredEntities.Contains(Cell->OccupantId))
 	{
 		return false;
 	}

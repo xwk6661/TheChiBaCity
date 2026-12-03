@@ -608,6 +608,61 @@ void UTCGridSubsystem::ReleaseCombatOccupancyForEncounter(const TArray<FTCEntity
 	}
 }
 
+void UTCGridSubsystem::MoveOccupant(const FTCEntityId& EntityId, const FTCCellCoord& FromCell, const FTCCellCoord& ToCell)
+{
+	if (!EntityId.IsValid())
+	{
+		return;
+	}
+
+	if (FromCell.IsValid())
+	{
+		if (FTCGridCellData* OldCell = FindMutableCell(FromCell))
+		{
+			if (OldCell->OccupantId == EntityId)
+			{
+				OldCell->OccupantId = FTCEntityId();
+				ReservedCells.Remove(FromCell);
+			}
+		}
+	}
+
+	for (TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
+	{
+		if (Pair.Value.OccupantId == EntityId && !(Pair.Key == ToCell))
+		{
+			Pair.Value.OccupantId = FTCEntityId();
+			ReservedCells.Remove(Pair.Key);
+		}
+	}
+
+	if (ToCell.IsValid())
+	{
+		if (FTCGridCellData* NewCell = FindMutableCell(ToCell))
+		{
+			NewCell->OccupantId = EntityId;
+			ReservedCells.Add(ToCell);
+		}
+	}
+}
+
+void UTCGridSubsystem::ClearOccupant(const FTCEntityId& EntityId)
+{
+	if (!EntityId.IsValid())
+	{
+		return;
+	}
+
+	for (TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
+	{
+		if (Pair.Value.OccupantId == EntityId)
+		{
+			Pair.Value.OccupantId = FTCEntityId();
+			ReservedCells.Remove(Pair.Key);
+		}
+	}
+}
+
 TArray<FTCReachableCellInfo> UTCGridSubsystem::QueryReachableCells(const FTCCellCoord& Origin, int32 MoveBudgetUnits, const FTCGridPathFilter& Filter) const
 {
 	if (!Pathfinder)

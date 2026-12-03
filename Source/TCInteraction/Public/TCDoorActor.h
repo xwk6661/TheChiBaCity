@@ -21,6 +21,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "TC|Door")
 	bool IsOpen() const { return bIsOpen; }
 
+	void ResetDoorState(bool bInLocked, bool bInOpen);
+
 protected:
 	UFUNCTION(NetMulticast, Reliable)
 	void Multicast_SetOpen(bool bOpen);

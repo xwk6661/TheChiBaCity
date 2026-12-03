@@ -6,6 +6,7 @@
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
 #include "TCCharacterRegistrySubsystem.h"
+#include "TCGridSubsystem.h"
 #include "TCRuleResolver.h"
 #include "TCGameplayAbility_Attack.h"
 #include "TCDnDRuleLibrary.h"
@@ -15,12 +16,16 @@
 #include "TCGameplayTags.h"
 #include "TCDeterministicRandom.h"
 #include "TCLog.h"
+#include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Components/CapsuleComponent.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
 #include "AbilitySystemInterface.h"
 
 namespace
@@ -422,6 +427,23 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 第 %d 轮，%s 开始行动"), RoundNumber, *Entry.EntityId.ToString());
 	OnTurnStarted.Broadcast(Entry.EntityId, RoundNumber);
 
+	// 单人测试模式：自动将操控权切换到当前行动的己方角色，避免因小队编号不同卡死
+	if (World && World->GetNetMode() == NM_Standalone && Entry.PlayerIndex >= 0 && Registry)
+	{
+		if (APlayerController* PC = World->GetFirstPlayerController())
+		{
+			if (APawn* ActivePawn = Cast<APawn>(Registry->FindCharacter(Entry.EntityId)))
+			{
+				if (PC->GetPawn() != ActivePawn)
+				{
+					PC->Possess(ActivePawn);
+				}
+			}
+		}
+	}
+
+	RefreshCombatGridVisuals();
+
 	// AI 回合：交给 AI 组件自行结束回合
 	if (Entry.PlayerIndex < 0 && Registry)
 	{
@@ -446,7 +468,7 @@ void UTCTurnManagerSubsystem::AdvanceTurn()
 	TickTurnEffects(ETCTurnTickPhase::OnSourceTurnEnd, EndingEntity);
 	OnTurnEnded.Broadcast(EndingEntity);
 
-	if (AreAllHostilesDefeated())
+	if (AreAllHostilesDefeated() || AreAllPartyDefeated())
 	{
 		EndCombat();
 		return;
@@ -481,7 +503,9 @@ bool UTCTurnManagerSubsystem::RequestEndTurn(int32 CallerPlayerIndex)
 		return false;
 	}
 
-	if (InitiativeOrder[ActiveIndex].PlayerIndex != CallerPlayerIndex)
+	const FTCInitiativeEntry& ActiveEntry = InitiativeOrder[ActiveIndex];
+	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && CallerPlayerIndex == 0 && ActiveEntry.PlayerIndex >= 0);
+	if (ActiveEntry.PlayerIndex != CallerPlayerIndex && !bStandalonePartyControl)
 	{
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 越权结束回合：玩家 %d 非当前行动者"), CallerPlayerIndex);
 		return false;
@@ -544,30 +568,49 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 		Waypoints.Add(Grid->CellToWorld(PathResult.Path[Index]) + FVector(0.f, 0.f, HalfHeight));
 	}
 
-	// 借机攻击威胁格：路径格与敌对单位相邻即视为离开威胁格
+	// 借机攻击威胁格：从敌对单位邻接格（Chebyshev<=1）离开至非邻接格（>1）时触发断点
 	TArray<FTCCellCoord> OpportunityCells;
-	for (const FTCInitiativeEntry& Other : InitiativeOrder)
+	const bool bDisengaged = ASC && ASC->HasMatchingGameplayTag(TCTags::Action::Disengage);
+	if (!bDisengaged)
 	{
-		if (Other.EntityId == Entry.EntityId || !Other.bAlive)
+		for (const FTCInitiativeEntry& Other : InitiativeOrder)
 		{
-			continue;
-		}
-
-		AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
-		ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
-		ITCCombatant* SelfCombatant = Cast<ITCCombatant>(Actor);
-		if (!OtherActor || !OtherCombatant || !SelfCombatant || OtherCombatant->GetFactionTag() == SelfCombatant->GetFactionTag())
-		{
-			continue;
-		}
-
-		const FTCCellCoord ThreatCell = Grid->WorldToCell(OtherActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
-		for (const FTCCellCoord& PathCell : PathCells)
-		{
-			const int32 Chebyshev = FMath::Max(FMath::Abs(PathCell.X - ThreatCell.X), FMath::Abs(PathCell.Y - ThreatCell.Y));
-			if (Chebyshev == 1 && !OpportunityCells.Contains(PathCell))
+			if (Other.EntityId == Entry.EntityId || !Other.bAlive)
 			{
-				OpportunityCells.Add(PathCell);
+				continue;
+			}
+
+			AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
+			ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
+			ITCCombatant* SelfCombatant = Cast<ITCCombatant>(Actor);
+			UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
+			UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
+			if (!OtherActor || !OtherCombatant || !SelfCombatant || OtherCombatant->GetFactionTag() == SelfCombatant->GetFactionTag())
+			{
+				continue;
+			}
+
+			if (!OtherCombatant->IsCombatAlive() || !OtherAttrs || OtherAttrs->GetReactionPoints() < 1.f)
+			{
+				continue;
+			}
+
+			if (OtherASC && OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated))
+			{
+				continue;
+			}
+
+			const FTCCellCoord ThreatCell = Grid->WorldToCell(OtherActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
+			for (int32 StepIdx = 1; StepIdx < PathResult.Path.Num(); ++StepIdx)
+			{
+				const FTCCellCoord& PrevCell = PathResult.Path[StepIdx - 1];
+				const FTCCellCoord& NextCell = PathResult.Path[StepIdx];
+				const int32 PrevCheb = FMath::Max(FMath::Abs(PrevCell.X - ThreatCell.X), FMath::Abs(PrevCell.Y - ThreatCell.Y));
+				const int32 NextCheb = FMath::Max(FMath::Abs(NextCell.X - ThreatCell.X), FMath::Abs(NextCell.Y - ThreatCell.Y));
+				if (PrevCheb <= 1 && NextCheb > 1 && !OpportunityCells.Contains(NextCell))
+				{
+					OpportunityCells.Add(NextCell);
+				}
 			}
 		}
 	}
@@ -578,10 +621,19 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 		return false;
 	}
 
+	Movement->OnReactionWindow.RemoveAll(this);
+	Movement->OnReactionWindow.AddUObject(this, &UTCTurnManagerSubsystem::HandleReactionWindow, Entry.EntityId);
+
 	const float SpeedCmPerSec = 300.f;
 	Movement->StartPathMove(PathResult.Path, OpportunityCells, Waypoints, SpeedCmPerSec);
 
+	if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
+	{
+		GridSubsystem->MoveOccupant(Entry.EntityId, FromCell, Proposal.TargetCell);
+	}
+
 	Attributes->SetMovementBudgetUnits(FMath::Max(0.f, static_cast<float>(Budget - PathResult.TotalCostUnits)));
+	RefreshCombatGridVisuals();
 
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 移动 %s -> %s（%d 段，消耗 %d）"),
 		*Entry.EntityId.ToString(), *FromCell.ToString(), *Proposal.TargetCell.ToString(),
@@ -634,7 +686,101 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 	Attributes->SetActionPoints(0.f);
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 攻击 %s（行动已消耗）"),
 		*Entry.EntityId.ToString(), *Proposal.TargetEntityId.ToString());
+
+	if (AActor* TargetActor = Registry->FindCharacter(Proposal.TargetEntityId))
+	{
+		const ITCCombatant* TargetCombatant = Cast<ITCCombatant>(TargetActor);
+		if (TargetCombatant && !TargetCombatant->IsCombatAlive())
+		{
+			if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
+			{
+				GridSubsystem->ClearOccupant(Proposal.TargetEntityId);
+			}
+		}
+	}
+
+	RefreshCombatGridVisuals();
+
+	if (AreAllHostilesDefeated() || AreAllPartyDefeated())
+	{
+		EndCombat();
+	}
 	return true;
+}
+
+void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId)
+{
+	if (!bOpened || !IsInCombat())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!Registry)
+	{
+		return;
+	}
+
+	AActor* MoverActor = Registry->FindCharacter(MoverId);
+	ITCCombatant* MoverCombatant = Cast<ITCCombatant>(MoverActor);
+	if (!MoverActor || !MoverCombatant)
+	{
+		return;
+	}
+
+	for (const FTCInitiativeEntry& Other : InitiativeOrder)
+	{
+		if (Other.EntityId == MoverId || !Other.bAlive)
+		{
+			continue;
+		}
+
+		AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
+		ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
+		UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
+		UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
+		if (!OtherActor || !OtherCombatant || !OtherASC || !OtherAttrs)
+		{
+			continue;
+		}
+
+		if (OtherCombatant->GetFactionTag() == MoverCombatant->GetFactionTag()
+			|| !OtherCombatant->IsCombatAlive()
+			|| OtherAttrs->GetReactionPoints() < 1.f
+			|| OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated))
+		{
+			continue;
+		}
+
+		if (FVector::Dist2D(OtherActor->GetActorLocation(), MoverActor->GetActorLocation()) <= TCGridConstants::CellSizeCm * 2.2f)
+		{
+			OtherASC->SetPendingCombatTarget(MoverId);
+			OtherASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
+			OtherASC->ClearPendingCombatTarget();
+			OtherAttrs->SetReactionPoints(0.f);
+
+			UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击：%s 截击脱离的 %s（格 %s）"),
+				*Other.EntityId.ToString(), *MoverId.ToString(), *Cell.ToString());
+			break;
+		}
+	}
+
+	if (UTCCombatMovementComponent* Movement = MoverActor->FindComponentByClass<UTCCombatMovementComponent>())
+	{
+		if (!MoverCombatant->IsCombatAlive())
+		{
+			Movement->StopMovement();
+			if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
+			{
+				GridSubsystem->ClearOccupant(MoverId);
+			}
+		}
+		else
+		{
+			Movement->ResumeAfterReactionWindow();
+		}
+	}
 }
 
 bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Proposal, int32 CallerPlayerIndex)
@@ -652,7 +798,7 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 
 	const FTCInitiativeEntry& Entry = InitiativeOrder[ActiveIndex];
 
-	// 归属校验：只有当前行动者且操控权匹配才可提交
+	// 归属校验：只有当前行动者且操控权匹配才可提交（单人模式允许 P0 代控己方）
 	if (!(Entry.EntityId == Proposal.ActorId))
 	{
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：%s 不是当前行动者 %s"),
@@ -660,7 +806,8 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 		return false;
 	}
 
-	if (Entry.PlayerIndex != CallerPlayerIndex)
+	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && CallerPlayerIndex == 0 && Entry.PlayerIndex >= 0);
+	if (Entry.PlayerIndex != CallerPlayerIndex && !bStandalonePartyControl)
 	{
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：玩家 %d 无权操控 %s"),
 			CallerPlayerIndex, *Entry.EntityId.ToString());
@@ -722,6 +869,119 @@ bool UTCTurnManagerSubsystem::AreAllHostilesDefeated() const
 	return !bAnyHostileAlive;
 }
 
+bool UTCTurnManagerSubsystem::AreAllPartyDefeated() const
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!Registry)
+	{
+		return false;
+	}
+
+	bool bAnyPartyTracked = false;
+	for (const FTCInitiativeEntry& Entry : InitiativeOrder)
+	{
+		if (Entry.PlayerIndex < 0)
+		{
+			continue;
+		}
+		bAnyPartyTracked = true;
+		if (AActor* Actor = Registry->FindCharacter(Entry.EntityId))
+		{
+			const ITCCombatant* Combatant = Cast<ITCCombatant>(Actor);
+			if (Combatant && Combatant->IsCombatAlive())
+			{
+				return false;
+			}
+		}
+	}
+
+	return bAnyPartyTracked;
+}
+
+void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || FParse::Param(FCommandLine::Get(), TEXT("TCVisualProbes")))
+	{
+		return;
+	}
+
+	FlushPersistentDebugLines(World);
+	if (!IsInCombat() || !InitiativeOrder.IsValidIndex(ActiveIndex))
+	{
+		return;
+	}
+
+	UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>();
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	if (!Grid || !Registry)
+	{
+		return;
+	}
+
+	const FTCInitiativeEntry& ActiveEntry = InitiativeOrder[ActiveIndex];
+	AActor* ActiveActor = Registry->FindCharacter(ActiveEntry.EntityId);
+	if (!ActiveActor)
+	{
+		return;
+	}
+
+	float HalfHeight = 96.f;
+	if (const ACharacter* Char = Cast<ACharacter>(ActiveActor))
+	{
+		HalfHeight = Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	}
+
+	const FTCCellCoord ActiveCell = Grid->WorldToCell(ActiveActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
+	if (ActiveCell.IsValid())
+	{
+		const FVector Center = Grid->CellToWorld(ActiveCell) + FVector(0.f, 0.f, 4.f);
+		DrawDebugBox(World, Center, FVector(68.f, 68.f, 3.f), FColor(0, 220, 255), true, -1.f, 0, 3.5f);
+	}
+
+	// 玩家回合时绘制可达格与敌方位置框
+	if (ActiveEntry.PlayerIndex >= 0 && ActiveCell.IsValid())
+	{
+		const UTCAttributeSet* Attrs = Registry->FindAttributeSet(ActiveEntry.EntityId);
+		const int32 Budget = Attrs ? FMath::RoundToInt(Attrs->GetMovementBudgetUnits()) : 60;
+		FTCGridPathFilter Filter;
+		Filter.IgnoredEntities.Add(ActiveEntry.EntityId);
+
+		const TArray<FTCReachableCellInfo> Reachable = Grid->QueryReachableCells(ActiveCell, Budget, Filter);
+		for (const FTCReachableCellInfo& Info : Reachable)
+		{
+			if (Info.Cell == ActiveCell)
+			{
+				continue;
+			}
+			const FVector Center = Grid->CellToWorld(Info.Cell) + FVector(0.f, 0.f, 2.f);
+			DrawDebugBox(World, Center, FVector(64.f, 64.f, 2.f), FColor(60, 210, 110), true, -1.f, 0, 1.5f);
+		}
+	}
+
+	for (const FTCInitiativeEntry& Other : InitiativeOrder)
+	{
+		if (Other.PlayerIndex >= 0 || !Other.bAlive)
+		{
+			continue;
+		}
+		if (AActor* Hostile = Registry->FindCharacter(Other.EntityId))
+		{
+			const ITCCombatant* Combatant = Cast<ITCCombatant>(Hostile);
+			if (Combatant && Combatant->IsCombatAlive())
+			{
+				const FTCCellCoord EnemyCell = Grid->WorldToCell(Hostile->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
+				if (EnemyCell.IsValid())
+				{
+					const FVector Center = Grid->CellToWorld(EnemyCell) + FVector(0.f, 0.f, 5.f);
+					DrawDebugBox(World, Center, FVector(68.f, 68.f, 3.f), FColor(235, 65, 65), true, -1.f, 0, 3.0f);
+				}
+			}
+		}
+	}
+}
+
 void UTCTurnManagerSubsystem::EndCombat()
 {
 	if (Phase == ETCCombatPhase::Exploration)
@@ -729,6 +989,7 @@ void UTCTurnManagerSubsystem::EndCombat()
 		return;
 	}
 
+	const bool bVictory = AreAllHostilesDefeated() && !AreAllPartyDefeated();
 	SetPhase(ETCCombatPhase::TransitioningToExploration);
 
 	if (ITCGridQueryService* Grid = TCGetGridQueryService(this))
@@ -750,6 +1011,29 @@ void UTCTurnManagerSubsystem::EndCombat()
 				}
 			}
 		}
+
+		// 单人模式战后交还操控权给存活的 P0 主角
+		if (World && World->GetNetMode() == NM_Standalone)
+		{
+			if (APlayerController* PC = World->GetFirstPlayerController())
+			{
+				for (const FTCInitiativeEntry& Entry : InitiativeOrder)
+				{
+					if (Entry.PlayerIndex == 0)
+					{
+						if (APawn* Leader = Cast<APawn>(Registry->FindCharacter(Entry.EntityId)))
+						{
+							const ITCCombatant* Combatant = Cast<ITCCombatant>(Leader);
+							if (Combatant && Combatant->IsCombatAlive() && PC->GetPawn() != Leader)
+							{
+								PC->Possess(Leader);
+							}
+						}
+						break;
+					}
+				}
+			}
+		}
 	}
 
 	if (UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
@@ -757,6 +1041,7 @@ void UTCTurnManagerSubsystem::EndCombat()
 		FTCWorldEvent Event;
 		Event.EventTag = TCTags::WorldEvent::CombatEnded;
 		Event.PayloadName = CurrentEncounterId;
+		Event.PayloadInt = bVictory ? 1 : 0;
 		Ledger->EmitWorldEvent(Event);
 	}
 
@@ -766,7 +1051,8 @@ void UTCTurnManagerSubsystem::EndCombat()
 	RoundNumber = 0;
 
 	SetPhase(ETCCombatPhase::Exploration);
-	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 战斗结束，回切 NavMesh 探索"));
+	RefreshCombatGridVisuals();
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 战斗结束（胜利=%s），回切 NavMesh 探索"), bVictory ? TEXT("true") : TEXT("false"));
 }
 
 bool UTCTurnManagerSubsystem::IsEntityInCombat(const FTCEntityId& EntityId) const

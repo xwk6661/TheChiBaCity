@@ -38,6 +38,10 @@ void UTCDialogueParticipantBridge::OnDialogueSpeakerLine_Implementation(USUDSDia
 void UTCDialogueParticipantBridge::OnDialogueEvent_Implementation(USUDSDialogue* Dialogue, FName EventName, const TArray<FSUDSValue>& Arguments)
 {
 	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 事件 %s（参数 %d 个）"), *EventName.ToString(), Arguments.Num());
+	if (UTCDialogueManagerSubsystem* ManagerPtr = Manager.Get())
+	{
+		ManagerPtr->HandleDialogueEvent(EventName, Arguments);
+	}
 }
 
 int UTCDialogueParticipantBridge::GetDialogueParticipantPriority_Implementation() const

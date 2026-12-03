@@ -86,9 +86,15 @@ private:
 
 	bool AreAllHostilesDefeated() const;
 
+	bool AreAllPartyDefeated() const;
+
+	void RefreshCombatGridVisuals() const;
+
 	bool TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
 
 	bool TryHandleAttackProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry);
+
+	void HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId);
 
 	UPROPERTY()
 	TArray<FTCInitiativeEntry> InitiativeOrder;

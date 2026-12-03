@@ -6,13 +6,23 @@
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCWorldLedgerSubsystem.h"
+#include "TCDialogueManagerSubsystem.h"
+#include "TCTurnManagerSubsystem.h"
+#include "TCGameplayAbility_Attack.h"
+#include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
@@ -24,6 +34,7 @@ ATCCharacterBase::ATCCharacterBase()
 	SetReplicateMovement(true);
 
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel2, ECR_Block);
 
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
@@ -32,6 +43,7 @@ ATCCharacterBase::ATCCharacterBase()
 	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
 	{
 		Movement->bOrientRotationToMovement = true;
+		Movement->bRunPhysicsWithNoController = true;
 		Movement->RotationRate = FRotator(0.f, 480.f, 0.f);
 		Movement->MaxWalkSpeed = 300.f;
 		Movement->BrakingDecelerationWalking = 2000.f;
@@ -55,29 +67,79 @@ ATCCharacterBase::ATCCharacterBase()
 		PlaceholderMesh->SetStaticMesh(CylinderMesh.Object);
 	}
 
+	if (USkeletalMeshComponent* SkelMesh = GetMesh())
+	{
+		SkelMesh->SetRelativeLocation(FVector(0.f, 0.f, -96.f));
+		SkelMesh->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+		SkelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		SkelMesh->bCastDynamicShadow = true;
+
+		static ConstructorHelpers::FObjectFinder<USkeletalMesh> MannyMesh(
+			TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+		if (MannyMesh.Succeeded())
+		{
+			SkelMesh->SetSkeletalMeshAsset(MannyMesh.Object);
+			PlaceholderMesh->SetVisibility(false, true);
+			PlaceholderMesh->SetHiddenInGame(true);
+		}
+
+		static ConstructorHelpers::FClassFinder<UAnimInstance> UnarmedAnimBP(
+			TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
+		if (UnarmedAnimBP.Succeeded())
+		{
+			SkelMesh->SetAnimInstanceClass(UnarmedAnimBP.Class);
+		}
+	}
+
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->TargetArmLength = 1200.f;
+	CameraBoom->SetUsingAbsoluteRotation(true);
+	CameraBoom->TargetArmLength = 1350.f;
 	CameraBoom->SetRelativeRotation(FRotator(-55.f, 0.f, 0.f));
 	CameraBoom->bDoCollisionTest = false;
 	CameraBoom->bUsePawnControlRotation = false;
+	CameraBoom->bInheritPitch = false;
+	CameraBoom->bInheritYaw = false;
+	CameraBoom->bInheritRoll = false;
 
 	TopDownCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("TopDownCamera"));
 	TopDownCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	TopDownCamera->bUsePawnControlRotation = false;
 }
 
+void ATCCharacterBase::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	ApplyCharacterVisuals();
+}
+
 void ATCCharacterBase::BeginPlay()
 {
 	Super::BeginPlay();
 
+	ApplyCharacterVisuals();
+
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+		TWeakObjectPtr<ATCCharacterBase> WeakAnimOwner(this);
+		AbilitySystemComponent->AbilityActivatedCallbacks.AddWeakLambda(this, [WeakAnimOwner](UGameplayAbility* ActivatedAbility)
+		{
+			ATCCharacterBase* Self = WeakAnimOwner.Get();
+			if (Self && Cast<UTCGameplayAbility_Attack>(ActivatedAbility))
+			{
+				Self->PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"), false);
+			}
+		});
 	}
 
 	RegisterWithSubsystems();
 	ApplyBaseAttributes();
+
+	if (HasAuthority() && AbilitySystemComponent)
+	{
+		AbilitySystemComponent->GrantDefaultCombatAbilities();
+	}
 
 	if (AttributeSet)
 	{
@@ -85,9 +147,20 @@ void ATCCharacterBase::BeginPlay()
 		AttributeSet->OnDamaged.AddLambda([WeakThis](float /*Damage*/, const FGameplayEffectContextHandle& /*Context*/)
 		{
 			ATCCharacterBase* Self = WeakThis.Get();
-			if (Self && Self->HasAuthority() && Self->AttributeSet && Self->AttributeSet->GetHealth() <= 0.f)
+			if (!Self)
 			{
-				Self->HandleDeath();
+				return;
+			}
+			if (Self->AttributeSet && Self->AttributeSet->GetHealth() <= 0.f)
+			{
+				if (Self->HasAuthority())
+				{
+					Self->HandleDeath();
+				}
+			}
+			else
+			{
+				Self->PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01"), false);
 			}
 		});
 	}
@@ -130,6 +203,65 @@ void ATCCharacterBase::ApplyBaseAttributes()
 	if (!HasAuthority() || !AttributeSet)
 	{
 		return;
+	}
+
+	// 垂直切片角色模板默认值（M3 起由 DT_BaseClasses / DT_Backgrounds 驱动）
+	if (EntityId.Id == FName(TEXT("Party_Investigator")))
+	{
+		BaseStrength = 16;
+		BaseDexterity = 14;
+		BaseConstitution = 14;
+		BaseIntelligence = 14;
+		BaseWisdom = 14;
+		BaseCharisma = 14;
+		AttributeSet->SetArmorClass(14.f);
+		if (AbilitySystemComponent)
+		{
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Insight);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Investigation);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Persuasion);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::SleightOfHand);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Athletics);
+		}
+	}
+	else if (EntityId.Id == FName(TEXT("Party_Cleric")))
+	{
+		BaseStrength = 12;
+		BaseDexterity = 12;
+		BaseConstitution = 14;
+		BaseIntelligence = 12;
+		BaseWisdom = 16;
+		BaseCharisma = 12;
+		AttributeSet->SetArmorClass(15.f);
+		if (AbilitySystemComponent)
+		{
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Insight);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Religion);
+			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Medicine);
+		}
+	}
+	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
+	{
+		BaseStrength = 14;
+		BaseDexterity = 12;
+		BaseConstitution = 12;
+		AttributeSet->SetArmorClass(12.f);
+		if (DialogueScriptPath.IsEmpty())
+		{
+			DialogueScriptPath = TEXT("/Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard");
+		}
+	}
+	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_02")))
+	{
+		BaseStrength = 10;
+		BaseDexterity = 16;
+		BaseConstitution = 12;
+		AttributeSet->SetArmorClass(13.f);
+		if (AbilitySystemComponent)
+		{
+			AbilitySystemComponent->AddLooseGameplayTag(
+				FGameplayTag::RequestGameplayTag(FName(TEXT("Combat.Range.Ranged")), false));
+		}
 	}
 
 	AttributeSet->SetStrength(static_cast<float>(BaseStrength));
@@ -212,6 +344,110 @@ bool ATCCharacterBase::IsCombatAlive() const
 void ATCCharacterBase::SetEntityIdFromString(const FString& InId)
 {
 	EntityId = FTCEntityId::FromString(InId);
+	ApplyCharacterVisuals();
+}
+
+void ATCCharacterBase::ApplyCharacterVisuals()
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh)
+	{
+		return;
+	}
+
+	const bool bUseQuinn = (EntityId.Id == FName(TEXT("Party_Cleric")));
+	const TCHAR* MeshPath = bUseQuinn
+		? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple")
+		: TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+
+	if (USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, MeshPath))
+	{
+		if (SkelMesh->GetSkeletalMeshAsset() != LoadedMesh)
+		{
+			SkelMesh->SetSkeletalMeshAsset(LoadedMesh);
+		}
+		if (PlaceholderMesh)
+		{
+			PlaceholderMesh->SetVisibility(false, true);
+			PlaceholderMesh->SetHiddenInGame(true);
+		}
+	}
+
+	if (!SkelMesh->GetAnimClass())
+	{
+		if (UClass* AnimBPClass = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")))
+		{
+			SkelMesh->SetAnimInstanceClass(AnimBPClass);
+		}
+	}
+
+	// 按阵营与角色分工区分服装与高亮色（主角蓝、牧师金、守卫红；MI_Manny_01_New 参数名为 "Paint Tint"）
+	const bool bIsEnemy = (EntityId.Id == FName(TEXT("NPC_DockGuard_01")) || EntityId.Id == FName(TEXT("NPC_DockGuard_02"))
+		|| (FactionTag.IsValid() && FactionTag != TCTags::Faction::Player));
+	const FLinearColor PaintColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
+		? FLinearColor(0.95f, 0.72f, 0.18f, 1.0f)
+		: (bIsEnemy ? FLinearColor(0.75f, 0.10f, 0.10f, 1.0f) : FLinearColor(0.14f, 0.42f, 0.92f, 1.0f));
+	const FLinearColor LogoColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
+		? FLinearColor(1.0f, 0.90f, 0.40f, 1.0f)
+		: (bIsEnemy ? FLinearColor(1.0f, 0.25f, 0.15f, 1.0f) : FLinearColor(0.35f, 0.78f, 1.0f, 1.0f));
+
+	const TCHAR* Mat0Path = bUseQuinn
+		? TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_01.MI_Quinn_01")
+		: TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_01_New.MI_Manny_01_New");
+	const TCHAR* Mat1Path = bUseQuinn
+		? TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_02.MI_Quinn_02")
+		: TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_02_New.MI_Manny_02_New");
+
+	if (UMaterialInterface* BaseMat0 = LoadObject<UMaterialInterface>(nullptr, Mat0Path))
+	{
+		if (SkelMesh->GetNumMaterials() > 0)
+		{
+			if (UMaterialInstanceDynamic* MID0 = UMaterialInstanceDynamic::Create(BaseMat0, this))
+			{
+				MID0->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
+				MID0->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
+				SkelMesh->SetMaterial(0, MID0);
+			}
+		}
+	}
+	if (UMaterialInterface* BaseMat1 = LoadObject<UMaterialInterface>(nullptr, Mat1Path))
+	{
+		if (SkelMesh->GetNumMaterials() > 1)
+		{
+			if (UMaterialInstanceDynamic* MID1 = UMaterialInstanceDynamic::Create(BaseMat1, this))
+			{
+				MID1->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
+				MID1->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
+				SkelMesh->SetMaterial(1, MID1);
+			}
+		}
+	}
+}
+
+void ATCCharacterBase::PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeFinalPose)
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh || !SkelMesh->GetSkeletalMeshAsset() || IsRunningDedicatedServer())
+	{
+		return;
+	}
+
+	UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, AssetPath);
+	if (!Seq)
+	{
+		return;
+	}
+
+	if (bFreezeFinalPose)
+	{
+		SkelMesh->PlayAnimation(Seq, false);
+		return;
+	}
+
+	if (UAnimInstance* AnimInst = SkelMesh->GetAnimInstance())
+	{
+		AnimInst->PlaySlotAnimationAsDynamicMontage(Seq, FName(TEXT("DefaultSlot")), 0.1f, 0.15f, 1.f);
+	}
 }
 
 void ATCCharacterBase::HandleDeath()
@@ -223,6 +459,7 @@ void ATCCharacterBase::HandleDeath()
 
 	if (AbilitySystemComponent)
 	{
+		AbilitySystemComponent->RemoveAllConcentrationEffects();
 		AbilitySystemComponent->AddLooseGameplayTag(TCTags::State::Dead);
 	}
 
@@ -232,14 +469,210 @@ void ATCCharacterBase::HandleDeath()
 		Movement->DisableMovement();
 	}
 
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	}
+
+	PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01"), true);
+
 	if (UWorld* World = GetWorld())
 	{
 		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 		{
 			Ledger->ConvertDeadNPCToCorpse(EntityId);
+			const FName CorpseId(*FString::Printf(TEXT("Corpse_%s"), *EntityId.ToString()));
+			Ledger->AddItemToContainer(CorpseId, FName(TEXT("Item_Gold")), 10);
+			if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
+			{
+				Ledger->AddItemToContainer(CorpseId, FName(TEXT("Key_DockGate")), 1);
+			}
+
+			FTCWorldEvent DeathEvent;
+			DeathEvent.EventTag = TCTags::WorldEvent::EntityDied;
+			DeathEvent.InstigatorId = EntityId;
+			DeathEvent.TargetId = EntityId;
+			Ledger->EmitWorldEvent(DeathEvent);
 		}
 	}
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 阵亡，已转尸体容器 Corpse_%s"),
 		*EntityId.ToString(), *EntityId.ToString());
+}
+
+TArray<FTCAffordanceOption> ATCCharacterBase::GetAffordanceOptions(const FTCEntityId& InteractorId) const
+{
+	TArray<FTCAffordanceOption> Options;
+	if (InteractorId == EntityId)
+	{
+		return Options;
+	}
+
+	if (!IsCombatAlive())
+	{
+		FTCAffordanceOption Loot;
+		Loot.VerbId = FName(TEXT("Loot"));
+		Loot.DisplayLabel = NSLOCTEXT("TC", "VerbLootCorpse", "搜刮尸体");
+		Options.Add(Loot);
+
+		FTCAffordanceOption Inspect;
+		Inspect.VerbId = FName(TEXT("Inspect"));
+		Inspect.DisplayLabel = NSLOCTEXT("TC", "VerbInspectCorpse", "验尸");
+		Inspect.SkillTag = TCTags::Skill::Medicine;
+		Inspect.DC = 10;
+		Options.Add(Inspect);
+		return Options;
+	}
+
+	if (FactionTag != TCTags::Faction::Player)
+	{
+		const UWorld* World = GetWorld();
+		const UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+		const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+		const bool bInCombat = TurnManager && TurnManager->IsInCombat();
+		const bool bHostile = Ledger && Ledger->GetNPCAlertLevel(EntityId) == ETCAlertLevel::Hostile;
+
+		if (!bInCombat && !bHostile && !DialogueScriptPath.IsEmpty())
+		{
+			FTCAffordanceOption Talk;
+			Talk.VerbId = FName(TEXT("Talk"));
+			Talk.DisplayLabel = NSLOCTEXT("TC", "VerbTalk", "交谈");
+			Options.Add(Talk);
+		}
+
+		if (!bInCombat)
+		{
+			FTCAffordanceOption Pickpocket;
+			Pickpocket.VerbId = FName(TEXT("Pickpocket"));
+			Pickpocket.DisplayLabel = NSLOCTEXT("TC", "VerbPickpocket", "扒窃");
+			Pickpocket.SkillTag = TCTags::Skill::SleightOfHand;
+			Pickpocket.DC = 12;
+			Options.Add(Pickpocket);
+
+			FTCAffordanceOption AttackOpt;
+			AttackOpt.VerbId = FName(TEXT("Attack"));
+			AttackOpt.DisplayLabel = NSLOCTEXT("TC", "VerbAttackNPC", "攻击（进入战斗）");
+			Options.Add(AttackOpt);
+		}
+	}
+
+	return Options;
+}
+
+bool ATCCharacterBase::Server_ExecuteAffordance(const FTCEntityId& InteractorId, FName VerbId)
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+
+	if (VerbId == FName(TEXT("Loot")) && !IsCombatAlive())
+	{
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			const FName CorpseId(*FString::Printf(TEXT("Corpse_%s"), *EntityId.ToString()));
+			const int32 Moved = Ledger->LootAllItems(CorpseId, FName(TEXT("Player_Inventory")));
+			if (Moved > 0)
+			{
+				FTCWorldEvent LootEvent;
+				LootEvent.EventTag = TCTags::WorldEvent::ItemMoved;
+				LootEvent.InstigatorId = InteractorId;
+				LootEvent.TargetId = EntityId;
+				LootEvent.PayloadName = CorpseId;
+				LootEvent.PayloadInt = Moved;
+				Ledger->EmitWorldEvent(LootEvent);
+			}
+			UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 搜刮尸体 %s：获得 %d 种物品"),
+				*InteractorId.ToString(), *CorpseId.ToString(), Moved);
+			return Moved > 0;
+		}
+		return false;
+	}
+
+	if (VerbId == FName(TEXT("Attack")) && IsCombatAlive())
+	{
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			Ledger->SetNPCAlertLevel(EntityId, ETCAlertLevel::Hostile);
+		}
+		bool bAmbushSurprise = false;
+		if (UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
+		{
+			if (const ACharacter* Attacker = Cast<ACharacter>(Registry->FindCharacter(InteractorId)))
+			{
+				bAmbushSurprise = Attacker->bIsCrouched;
+			}
+		}
+		if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
+		{
+			UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 主动攻击 %s（突袭=%s），触发遭遇战 Enc_VS_DockGate"),
+				*InteractorId.ToString(), *EntityId.ToString(), bAmbushSurprise ? TEXT("true") : TEXT("false"));
+			CombatTrigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), InteractorId, bAmbushSurprise);
+			return true;
+		}
+		return false;
+	}
+
+	if (VerbId == FName(TEXT("Talk")) && IsCombatAlive())
+	{
+		if (UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
+		{
+			return DialogueManager->StartDialogueByPath(DialogueScriptPath, EntityId.Id, EntityId, InteractorId);
+		}
+		return false;
+	}
+
+	if (VerbId == FName(TEXT("Pickpocket")) && IsCombatAlive())
+	{
+		ITCRuleQueryService* Rules = TCGetRuleQueryService(this);
+		UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+		if (!Rules || !Ledger)
+		{
+			return false;
+		}
+
+		const int32 PassivePerception = Rules->GetPassiveSkillScore(EntityId, TCTags::Skill::Perception);
+		FTCRollRequest Request;
+		Request.RollerId = InteractorId;
+		Request.CheckOrSkillTag = TCTags::Skill::SleightOfHand;
+		Request.DC = FMath::Max(10, PassivePerception);
+		Request.ContextSeedKey = FName(*FString::Printf(TEXT("Pickpocket:%s"), *EntityId.ToString()));
+
+		const FTCRollResult Result = Rules->ExecuteDeterministicRoll(Request);
+		if (Result.bSuccess)
+		{
+			if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
+			{
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate")), 1);
+			}
+			UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 扒窃 %s 成功"), *InteractorId.ToString(), *EntityId.ToString());
+			return true;
+		}
+
+		// Fail-Forward：初犯升 Suspicious，再犯升 Hostile 并入战
+		const ETCAlertLevel CurrentAlert = Ledger->GetNPCAlertLevel(EntityId);
+		if (CurrentAlert == ETCAlertLevel::Calm)
+		{
+			Ledger->SetNPCAlertLevel(EntityId, ETCAlertLevel::Suspicious);
+			UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 扒窃 %s 失败，警戒升为 Suspicious"),
+				*InteractorId.ToString(), *EntityId.ToString());
+		}
+		else
+		{
+			Ledger->SetNPCAlertLevel(EntityId, ETCAlertLevel::Hostile);
+			if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
+			{
+				CombatTrigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), InteractorId, false);
+			}
+		}
+		return false;
+	}
+
+	return false;
 }

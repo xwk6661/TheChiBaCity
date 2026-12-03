@@ -17,7 +17,7 @@ class UCameraComponent;
 class UStaticMeshComponent;
 
 UCLASS()
-class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant
+class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant, public ITCInteractable
 {
 	GENERATED_BODY()
 
@@ -25,6 +25,8 @@ public:
 	ATCCharacterBase();
 
 	virtual void BeginPlay() override;
+
+	virtual void OnConstruction(const FTransform& Transform) override;
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -43,6 +45,14 @@ public:
 	virtual bool IsCombatAlive() const override;
 	virtual FGameplayTag GetFactionTag() const override { return FactionTag; }
 	virtual int32 GetAssignedPlayerIndex() const override { return AssignedPlayerIndex; }
+
+	// ---- ITCInteractable ----
+	virtual TArray<FTCAffordanceOption> GetAffordanceOptions(const FTCEntityId& InteractorId) const override;
+	virtual bool Server_ExecuteAffordance(const FTCEntityId& InteractorId, FName VerbId) override;
+
+	/** 可选对话脚本路径（如 /Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Dialogue")
+	FString DialogueScriptPath;
 
 	UFUNCTION(BlueprintPure, Category = "TC|Character")
 	UTCAttributeSet* GetAttributeSet() const { return AttributeSet; }
@@ -106,6 +116,13 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
 	float BaseWalkSpeed = 300.f;
+
+	/** 根据 EntityId/Faction 绑定 Manny/Quinn 骨骼网格、ABP_Unarmed 与阵营区分色 */
+	UFUNCTION(BlueprintCallable, Category = "TC|Character")
+	void ApplyCharacterVisuals();
+
+	/** 播放攻击/受击/死亡动作（缺骨骼资产时安全跳过） */
+	void PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeFinalPose = false);
 
 	/** 注册进 Registry / SceneSetup（BeginPlay 自动执行） */
 	virtual void RegisterWithSubsystems();

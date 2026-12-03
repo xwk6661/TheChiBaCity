@@ -91,10 +91,18 @@ public:
 
 	int32 GetItemCount(FName ContainerId, FName ItemId) const;
 
+	const FTCContainerRecord* GetContainer(FName ContainerId) const { return Containers.Find(ContainerId); }
+
 	bool HasCorpse(const FTCEntityId& EntityId) const;
 
 	/** 容器登记（场景装配时由箱子/尸体调用） */
 	void RegisterContainer(FName ContainerId, const FTCContainerRecord& Record);
+
+	/** 向已有或新建容器补充物品（掉落/初始物资） */
+	void AddItemToContainer(FName ContainerId, FName ItemId, int32 Count);
+
+	/** 将源容器内所有物品一次性转移至目标容器，返回转移种类数 */
+	int32 LootAllItems(FName FromContainer, FName ToContainer);
 
 	FTCOnWorldEventEmitted OnWorldEventEmitted;
 

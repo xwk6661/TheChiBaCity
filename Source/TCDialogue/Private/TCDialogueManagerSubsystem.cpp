@@ -6,6 +6,7 @@
 #include "TCWorldLedgerSubsystem.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
+#include "TCDeterministicRandom.h"
 #include "TCLog.h"
 #include "SUDSDialogue.h"
 #include "SUDSScript.h"
@@ -18,6 +19,23 @@
 namespace
 {
 	constexpr int32 MaxHistoryLines = 100;
+	static const FName AssistHelp(TEXT("Help"));
+	static const FName AssistGuidance(TEXT("Guidance"));
+
+	FName ExtractNameFromSUDSValue(const FSUDSValue& Value)
+	{
+		switch (Value.GetType())
+		{
+		case ESUDSValueType::Name:
+			return Value.GetNameValue();
+		case ESUDSValueType::Text:
+			return FName(*Value.GetTextValue().ToString());
+		case ESUDSValueType::Int:
+			return FName(*FString::FromInt(Value.GetIntValue()));
+		default:
+			return NAME_None;
+		}
+	}
 }
 
 bool UTCDialogueManagerSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -42,12 +60,43 @@ void UTCDialogueManagerSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 		ParticipantBridge->Initialize(this);
 	}
 
+	// 自动加载检定表资产；若尚未烘焙资产则构造默认垂直切片检定表兜底
+	if (!CheckTable)
+	{
+		CheckTable = LoadObject<UTCDialogueCheckTable>(nullptr, TEXT("/Game/Dialogue/DT_Checks_VS.DT_Checks_VS"));
+	}
+	if (!CheckTable)
+	{
+		UTCDialogueCheckTable* FallbackTable = NewObject<UTCDialogueCheckTable>(this, TEXT("FallbackVSCheckTable"));
+
+		FTCDialogueCheckDef Persuade;
+		Persuade.CheckId = FName(TEXT("Persuade_DockGate"));
+		Persuade.CheckType = ETCCheckType::White;
+		Persuade.SkillTag = TCTags::Skill::Persuasion;
+		Persuade.DC = 12;
+		Persuade.UnlockFact = FName(TEXT("Clue_DockLedger"));
+		Persuade.bAllowAssist = true;
+		FallbackTable->Checks.Add(Persuade.CheckId, Persuade);
+
+		FTCDialogueCheckDef Intimidate;
+		Intimidate.CheckId = FName(TEXT("Intimidate_DockGate"));
+		Intimidate.CheckType = ETCCheckType::Red;
+		Intimidate.SkillTag = TCTags::Skill::Intimidation;
+		Intimidate.DC = 14;
+		Intimidate.bAllowAssist = true;
+		Intimidate.FailureEncounterId = FName(TEXT("Enc_VS_DockGate"));
+		FallbackTable->Checks.Add(Intimidate.CheckId, Intimidate);
+
+		CheckTable = FallbackTable;
+	}
+
 	if (UTCServiceRegistry* Registry = GetWorld() ? GetWorld()->GetSubsystem<UTCServiceRegistry>() : nullptr)
 	{
 		Registry->RegisterService(TCServiceKeys::DialogueManager, this);
 	}
 
-	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 初始化完成（SUDS 桥就绪）"));
+	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 初始化完成（SUDS 桥就绪，检定表条目 %d）"),
+		CheckTable ? CheckTable->Checks.Num() : 0);
 }
 
 void UTCDialogueManagerSubsystem::Deinitialize()
@@ -59,12 +108,20 @@ void UTCDialogueManagerSubsystem::Deinitialize()
 
 	Dialogue = nullptr;
 	ParticipantBridge = nullptr;
+	ActiveAssists.Reset();
+	UsedAssistsByCheck.Reset();
 	Super::Deinitialize();
 }
 
 void UTCDialogueManagerSubsystem::RegisterCheckTable(UTCDialogueCheckTable* InTable)
 {
 	CheckTable = InTable;
+}
+
+bool UTCDialogueManagerSubsystem::StartDialogueByPath(const FString& ScriptAssetPath, FName DialogueId, const FTCEntityId& SpeakerId, const FTCEntityId& InitiatorId)
+{
+	USUDSScript* Script = !ScriptAssetPath.IsEmpty() ? LoadObject<USUDSScript>(nullptr, *ScriptAssetPath) : nullptr;
+	return StartDialogue(Script, DialogueId, SpeakerId, InitiatorId);
 }
 
 bool UTCDialogueManagerSubsystem::StartDialogue(USUDSScript* Script, FName DialogueId, const FTCEntityId& SpeakerId, const FTCEntityId& InitiatorId)
@@ -97,6 +154,7 @@ bool UTCDialogueManagerSubsystem::StartDialogue(USUDSScript* Script, FName Dialo
 	DecisionOwner = InitiatorId;
 	ClientView.History.Reset();
 	ClientView.bHasLastRoll = false;
+	ActiveAssists.Reset();
 
 	Dialogue->Start();
 
@@ -107,29 +165,70 @@ bool UTCDialogueManagerSubsystem::StartDialogue(USUDSScript* Script, FName Dialo
 	return true;
 }
 
-FName UTCDialogueManagerSubsystem::ReadChoiceMetadata(const FSUDSScriptEdge& Edge, FName Key) const
+FName UTCDialogueManagerSubsystem::ReadChoiceMetadata(int32 ChoiceIndex, FName Key) const
 {
-	const TMap<FName, FSUDSExpression>& Metadata = Edge.GetUserMetadata();
-	const FSUDSExpression* Expression = Metadata.Find(Key);
-	if (!Expression)
+	if (!Dialogue)
 	{
 		return NAME_None;
 	}
 
-	if (Expression->IsTextLiteral())
-	{
-		return FName(*Expression->GetTextLiteralValue().ToString());
-	}
-
-	return NAME_None;
+	return ExtractNameFromSUDSValue(Dialogue->GetChoiceUserMetadata(ChoiceIndex, Key));
 }
 
-int32 UTCDialogueManagerSubsystem::ComputeSuccessChancePct(int32 TotalBonus, int32 DC) const
+FName UTCDialogueManagerSubsystem::ReadSpeakerMetadata(FName Key) const
 {
-	// 5e d20：需要骰面 >= DC - Bonus
+	if (!Dialogue)
+	{
+		return NAME_None;
+	}
+
+	return ExtractNameFromSUDSValue(Dialogue->GetSpeakerLineUserMetadata(Key));
+}
+
+bool UTCDialogueManagerSubsystem::ReadSpeakerBoolMetadata(FName Key) const
+{
+	if (!Dialogue)
+	{
+		return false;
+	}
+
+	const FSUDSValue Value = Dialogue->GetSpeakerLineUserMetadata(Key);
+	return Value.GetType() == ESUDSValueType::Boolean && Value.GetBooleanValue();
+}
+
+FLinearColor UTCDialogueManagerSubsystem::ParseHexColor(FName HexName)
+{
+	if (HexName.IsNone())
+	{
+		return FLinearColor::White;
+	}
+
+	FString Hex = HexName.ToString();
+	if (!Hex.StartsWith(TEXT("#")))
+	{
+		Hex = TEXT("#") + Hex;
+	}
+	return FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
+}
+
+int32 UTCDialogueManagerSubsystem::ComputeSuccessChancePct(int32 TotalBonus, int32 DC, ETCAdvantageMode AdvMode) const
+{
+	// 5e d20：需要骰面 >= DC - Bonus（自然 20 恒成功、自然 1 恒失败）
 	const int32 Needed = DC - TotalBonus;
-	const int32 SuccessFaces = FMath::Clamp(21 - Needed, 0, 20);
-	return FMath::Clamp(FMath::RoundToInt(SuccessFaces / 20.f * 100.f), 5, 95);
+	const int32 SuccessFaces = FMath::Clamp(21 - Needed, 1, 19);
+	const float SingleProb = static_cast<float>(SuccessFaces) / 20.f;
+
+	float FinalProb = SingleProb;
+	if (AdvMode == ETCAdvantageMode::Advantage)
+	{
+		FinalProb = 1.f - FMath::Square(1.f - SingleProb);
+	}
+	else if (AdvMode == ETCAdvantageMode::Disadvantage)
+	{
+		FinalProb = FMath::Square(SingleProb);
+	}
+
+	return FMath::Clamp(FMath::RoundToInt(FinalProb * 100.f), 5, 95);
 }
 
 bool UTCDialogueManagerSubsystem::IsWhiteCheckLocked(const FTCDialogueCheckDef& Def, const FTCEntityId& RequesterId, FText& OutReason) const
@@ -147,23 +246,24 @@ bool UTCDialogueManagerSubsystem::IsWhiteCheckLocked(const FTCDialogueCheckDef& 
 	}
 
 	const FTCCheckLedgerEntry* Entry = Ledger->FindCheckEntry(Def.CheckId);
-	if (!Entry || !Entry->AttemptCount)
+	if (!Entry || Entry->AttemptCount == 0)
 	{
 		return false;
 	}
 
-	if (Entry->bUnlocked)
+	// 解锁通道 1：显式/已通过标记
+	if (Entry->bUnlocked || Entry->bPassed)
 	{
 		return false;
 	}
 
-	// 解锁通道 1：线索/证物
+	// 解锁通道 2：获得指定线索/证物（UnlockFact）
 	if (!Def.UnlockFact.IsNone() && Ledger->GetFact(Def.UnlockFact) > 0)
 	{
 		return false;
 	}
 
-	// 解锁通道 2：关联技能加值提升
+	// 解锁通道 3：关联技能加值提升（含升级或穿戴提供正修正的装备）
 	if (ITCRuleQueryService* Rules = TCGetRuleQueryService(this))
 	{
 		TArray<FTCModifierBreakdown> Breakdown;
@@ -174,8 +274,22 @@ bool UTCDialogueManagerSubsystem::IsWhiteCheckLocked(const FTCDialogueCheckDef& 
 		}
 	}
 
+	// 解锁通道 4：引入了此前未在该检定上使用过的新辅助（Help / Guidance）
+	if (Def.bAllowAssist && ActiveAssists.Num() > 0)
+	{
+		const TSet<FName>* PreviouslyUsed = UsedAssistsByCheck.Find(Def.CheckId);
+		for (const FName AssistId : ActiveAssists)
+		{
+			if (!PreviouslyUsed || !PreviouslyUsed->Contains(AssistId))
+			{
+				return false;
+			}
+		}
+	}
+
 	OutReason = FText::Format(
-		NSLOCTEXT("TC", "WhiteCheckLocked", "需要新的线索或更高的{0}加值（DC {1}）"),
+		NSLOCTEXT("TC", "WhiteCheckLocked", "锁定：需线索({0})、更高{1}加值或队友辅助（DC {2}）"),
+		Def.UnlockFact.IsNone() ? NSLOCTEXT("TC", "NoFact", "新线索") : FText::FromName(Def.UnlockFact),
 		Def.SkillTag.IsValid() ? FText::FromName(Def.SkillTag.GetTagName()) : FText::GetEmpty(),
 		FText::AsNumber(Def.DC));
 
@@ -198,19 +312,24 @@ void UTCDialogueManagerSubsystem::RebuildView()
 	NewView.LineText = Dialogue->GetText();
 	NewView.bIsActive = !Dialogue->IsEnded();
 	NewView.History = SavedHistory;
+	NewView.LastRoll = ClientView.LastRoll;
+	NewView.bHasLastRoll = ClientView.bHasLastRoll;
+	NewView.bHelpActive = ActiveAssists.Contains(AssistHelp);
+	NewView.bGuidanceActive = ActiveAssists.Contains(AssistGuidance);
+
+	const bool bIsPassiveLine = ReadSpeakerBoolMetadata(FName(TEXT("IsPassive")));
+	const FLinearColor VoiceColor = ParseHexColor(ReadSpeakerMetadata(FName(TEXT("VoiceColor"))));
 
 	ITCRuleQueryService* Rules = TCGetRuleQueryService(this);
 	const TArray<FSUDSScriptEdge>& Choices = Dialogue->GetChoices();
 
 	for (int32 Index = 0; Index < Choices.Num(); ++Index)
 	{
-		const FSUDSScriptEdge& Edge = Choices[Index];
-
 		FTCDialogueChoiceVM ChoiceVM;
 		ChoiceVM.ChoiceIndex = Index;
 		ChoiceVM.DisplayText = Dialogue->GetChoiceText(Index);
 
-		const FName CheckId = ReadChoiceMetadata(Edge, FName(TEXT("CheckId")));
+		const FName CheckId = ReadChoiceMetadata(Index, FName(TEXT("CheckId")));
 		if (!CheckId.IsNone() && CheckTable)
 		{
 			if (const FTCDialogueCheckDef* Def = CheckTable->FindCheck(CheckId))
@@ -226,8 +345,26 @@ void UTCDialogueManagerSubsystem::RebuildView()
 				{
 					TotalBonus = Rules->GetSkillModifier(DecisionOwner, Def->SkillTag, Breakdown);
 				}
+
+				ETCAdvantageMode PreviewAdv = ETCAdvantageMode::Normal;
+				if (Def->bAllowAssist)
+				{
+					if (ActiveAssists.Contains(AssistHelp))
+					{
+						PreviewAdv = ETCAdvantageMode::Advantage;
+						FTCModifierBreakdown HelpEntry(NSLOCTEXT("TC", "AssistHelp", "队友协助 Help"), 0);
+						HelpEntry.bGrantsAdvantage = true;
+						Breakdown.Add(HelpEntry);
+					}
+					if (ActiveAssists.Contains(AssistGuidance))
+					{
+						TotalBonus += 2; // 期望展示 +1d4 (~2.5)
+						Breakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "AssistGuidance", "神导术 Guidance (+1d4)"), 2));
+					}
+				}
+
 				ChoiceVM.Breakdown = Breakdown;
-				ChoiceVM.SuccessChancePct = static_cast<float>(ComputeSuccessChancePct(TotalBonus, Def->DC));
+				ChoiceVM.SuccessChancePct = static_cast<float>(ComputeSuccessChancePct(TotalBonus, Def->DC, PreviewAdv));
 
 				FText LockReason;
 				if (IsWhiteCheckLocked(*Def, DecisionOwner, LockReason))
@@ -252,24 +389,101 @@ void UTCDialogueManagerSubsystem::RebuildView()
 
 		if (!bDuplicate)
 		{
-			PushHistoryLine(NewView.SpeakerName, NewView.LineText, false);
+			PushHistoryLine(NewView.SpeakerName, NewView.LineText, bIsPassiveLine, VoiceColor);
 		}
 	}
 
 	OnViewUpdated.Broadcast(ClientView);
 }
 
-void UTCDialogueManagerSubsystem::PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive)
+void UTCDialogueManagerSubsystem::PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive, const FLinearColor& VoiceColor)
 {
 	FTCDialogueLine HistoryLine;
 	HistoryLine.SpeakerName = Speaker;
 	HistoryLine.LineText = Line;
 	HistoryLine.bIsPassive = bIsPassive;
+	HistoryLine.VoiceColor = VoiceColor;
 
 	ClientView.History.Add(HistoryLine);
 	if (ClientView.History.Num() > MaxHistoryLines)
 	{
 		ClientView.History.RemoveAt(0, ClientView.History.Num() - MaxHistoryLines);
+	}
+}
+
+bool UTCDialogueManagerSubsystem::ToggleAssist(FName AssistId, const FTCEntityId& RequesterId)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client || !Dialogue)
+	{
+		return false;
+	}
+
+	if (!(RequesterId == DecisionOwner))
+	{
+		return false;
+	}
+
+	if (AssistId != AssistHelp && AssistId != AssistGuidance)
+	{
+		return false;
+	}
+
+	if (ActiveAssists.Contains(AssistId))
+	{
+		ActiveAssists.Remove(AssistId);
+	}
+	else
+	{
+		ActiveAssists.Add(AssistId);
+	}
+
+	RebuildView();
+	return true;
+}
+
+void UTCDialogueManagerSubsystem::HandleDialogueEvent(FName EventName, const TArray<FSUDSValue>& Arguments)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	if (EventName == FName(TEXT("TC_SetFact")) && Arguments.Num() >= 2)
+	{
+		const FName FactKey = ExtractNameFromSUDSValue(Arguments[0]);
+		const int32 FactValue = Arguments[1].GetType() == ESUDSValueType::Int
+			? Arguments[1].GetIntValue()
+			: (Arguments[1].GetType() == ESUDSValueType::Boolean ? (Arguments[1].GetBooleanValue() ? 1 : 0) : 1);
+
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			Ledger->SetFact(FactKey, FactValue);
+			UE_LOG(LogTCDialogue, Log, TEXT("[DialogueEvent] SetFact %s = %d"), *FactKey.ToString(), FactValue);
+		}
+		return;
+	}
+
+	if (EventName == FName(TEXT("TC_UnlockCheck")) && Arguments.Num() >= 1)
+	{
+		const FName CheckId = ExtractNameFromSUDSValue(Arguments[0]);
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			Ledger->RecordDialogueCheckAttempt(CheckId, DecisionOwner, 0, false, true);
+			UE_LOG(LogTCDialogue, Log, TEXT("[DialogueEvent] UnlockCheck %s"), *CheckId.ToString());
+		}
+		return;
+	}
+
+	if (EventName == FName(TEXT("TC_TriggerEncounter")) && Arguments.Num() >= 1)
+	{
+		const FName EncounterId = ExtractNameFromSUDSValue(Arguments[0]);
+		if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
+		{
+			UE_LOG(LogTCDialogue, Log, TEXT("[DialogueEvent] TriggerEncounter %s"), *EncounterId.ToString());
+			CombatTrigger->TriggerEncounter(EncounterId, DecisionOwner, true);
+		}
 	}
 }
 
@@ -294,7 +508,7 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 		return false;
 	}
 
-	const FName CheckId = ReadChoiceMetadata(Choices[ChoiceIndex], FName(TEXT("CheckId")));
+	const FName CheckId = ReadChoiceMetadata(ChoiceIndex, FName(TEXT("CheckId")));
 	if (!CheckId.IsNone() && CheckTable)
 	{
 		if (const FTCDialogueCheckDef* Def = CheckTable->FindCheck(CheckId))
@@ -317,9 +531,44 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 			Request.RollerId = RequesterId;
 			Request.CheckOrSkillTag = Def->SkillTag;
 			Request.DC = Def->DC;
-			Request.ContextSeedKey = FName(*FString::Printf(TEXT("Dialogue:%s:%d"), *CurrentDialogueId.ToString(), ChoiceIndex));
+			Request.ContextSeedKey = FName(*FString::Printf(TEXT("Dialogue:%s:%s"), *CurrentDialogueId.ToString(), *CheckId.ToString()));
 
-			const FTCRollResult Result = Rules->ExecuteDeterministicRoll(Request);
+			if (Def->bAllowAssist)
+			{
+				if (ActiveAssists.Contains(AssistHelp))
+				{
+					Request.BaseAdvMode = ETCAdvantageMode::Advantage;
+					Request.AssistIds.Add(AssistHelp);
+				}
+				if (ActiveAssists.Contains(AssistGuidance))
+				{
+					Request.AssistIds.Add(AssistGuidance);
+				}
+			}
+
+			FTCRollResult Result = Rules->ExecuteDeterministicRoll(Request);
+
+			// Guidance 附加 1d4 独立确定性子骰
+			if (Def->bAllowAssist && ActiveAssists.Contains(AssistGuidance))
+			{
+				const int64 BaseSeed = FTCDeterministicRandom::MakeSeed(0, RequesterId.DeterministicGuid, Request.ContextSeedKey);
+				const int64 GuidanceSeed = FTCDeterministicRandom::DeriveSubSeed(BaseSeed, AssistGuidance);
+				const int32 GuidanceDie = FTCDeterministicRandom::RollDie(4, GuidanceSeed);
+				Result.BonusDieTotal += GuidanceDie;
+				Result.FinalTotal += GuidanceDie;
+				Result.bSuccess = Result.bCritSuccess || (!Result.bCritFail && Result.FinalTotal >= Result.DC);
+				Result.Breakdown.Add(FTCModifierBreakdown(
+					FText::Format(NSLOCTEXT("TC", "GuidanceRoll", "Guidance 1d4 (+{0})"), FText::AsNumber(GuidanceDie)),
+					GuidanceDie));
+			}
+
+			// 记录本次使用过的辅助，供白色检定防重复刷辅助锁态判定
+			TSet<FName>& UsedSet = UsedAssistsByCheck.FindOrAdd(Def->CheckId);
+			for (const FName AssistId : Request.AssistIds)
+			{
+				UsedSet.Add(AssistId);
+			}
+			ActiveAssists.Reset();
 
 			ClientView.LastRoll = Result;
 			ClientView.bHasLastRoll = true;
@@ -332,7 +581,8 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 
 			if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 			{
-				Ledger->RecordDialogueCheckAttempt(Def->CheckId, RequesterId, Result.FinalTotal - Result.ChosenDie, Result.bSuccess, Result.bSuccess);
+				const int32 SkillRankSnapshot = Result.TotalBonus;
+				Ledger->RecordDialogueCheckAttempt(Def->CheckId, RequesterId, SkillRankSnapshot, Result.bSuccess, Result.bSuccess);
 
 				FTCWorldEvent Event;
 				Event.EventTag = Result.bSuccess ? TCTags::WorldEvent::CheckPassed : TCTags::WorldEvent::CheckFailed;
@@ -341,12 +591,15 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 				Ledger->EmitWorldEvent(Event);
 			}
 
-			// 红色检定失败 -> 分支代价（可自动开战）
+			// 红色检定失败兜底（若剧本未用 [event TC_TriggerEncounter] 显式触发，此处仍可兜底开战）
 			if (!Result.bSuccess && Def->CheckType == ETCCheckType::Red && !Def->FailureEncounterId.IsNone())
 			{
 				if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
 				{
-					CombatTrigger->TriggerEncounter(Def->FailureEncounterId, RequesterId, true);
+					if (!CombatTrigger->IsEntityInCombat(RequesterId))
+					{
+						CombatTrigger->TriggerEncounter(Def->FailureEncounterId, RequesterId, true);
+					}
 				}
 			}
 		}
@@ -395,6 +648,7 @@ void UTCDialogueManagerSubsystem::EndDialogue()
 	}
 
 	Dialogue = nullptr;
+	ActiveAssists.Reset();
 	ClientView.bIsActive = false;
 	ClientView.Choices.Reset();
 	OnViewUpdated.Broadcast(ClientView);

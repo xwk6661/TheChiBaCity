@@ -26,7 +26,10 @@ public class TCAutomation : ModuleRules
 			"RenderCore",
 			"RHI",
 			"NavigationSystem",
-			"AIModule"
+			"AIModule",
+			"GameplayAbilities",
+			"GameplayTags",
+			"GameplayTasks"
 		});
 	}
 }

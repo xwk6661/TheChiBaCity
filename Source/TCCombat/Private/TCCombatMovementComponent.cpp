@@ -81,6 +81,7 @@ void UTCCombatMovementComponent::StopMovement()
 		{
 			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 			{
+				Movement->Velocity = FVector::ZeroVector;
 				Movement->SetMovementMode(MOVE_Walking);
 			}
 		}
@@ -105,18 +106,18 @@ void UTCCombatMovementComponent::AdvanceWaypoint()
 	if (WaypointIndex >= Waypoints.Num())
 	{
 		bIsMoving = false;
-		OnPathFinished.Broadcast(true);
-
 		if (AActor* Owner = GetOwner())
 		{
 			if (ACharacter* Character = Cast<ACharacter>(Owner))
 			{
 				if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
 				{
+					Movement->Velocity = FVector::ZeroVector;
 					Movement->SetMovementMode(MOVE_Walking);
 				}
 			}
 		}
+		OnPathFinished.Broadcast(true);
 		return;
 	}
 
@@ -191,6 +192,19 @@ void UTCCombatMovementComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	const float StepDistance = FMath::Min(SpeedCmPerSec * DeltaTime, Distance);
 	const FVector Direction = ToTarget / Distance;
 	Owner->SetActorLocation(Current + Direction * StepDistance, true, nullptr, ETeleportType::None);
+
+	const FVector HorizontalDir(Direction.X, Direction.Y, 0.f);
+	if (!HorizontalDir.IsNearlyZero())
+	{
+		Owner->SetActorRotation(HorizontalDir.Rotation());
+		if (ACharacter* Character = Cast<ACharacter>(Owner))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				Movement->Velocity = HorizontalDir.GetSafeNormal() * SpeedCmPerSec;
+			}
+		}
+	}
 
 	if (PathCells.IsValidIndex(WaypointIndex))
 	{

@@ -1,6 +1,10 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCAttributeSet.h"
+#include "TCAbilitySystemComponent.h"
+#include "TCDnDRuleLibrary.h"
+#include "TCDeterministicRandom.h"
+#include "TCGameplayTags.h"
 #include "TCCoreTypes.h"
 #include "TCLog.h"
 #include "GameplayEffectExtension.h"
@@ -124,6 +128,7 @@ void UTCAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 			UE_LOG(LogTCRPG, Verbose, TEXT("[AttributeSet] 受到 %.1f 伤害，剩余 %.1f/%.1f"),
 				LocalDamage, GetHealth(), GetMaxHealth());
 
+			CheckConcentrationSave(LocalDamage);
 			OnDamaged.Broadcast(LocalDamage, Data.EffectSpec.GetContext());
 		}
 		return;
@@ -148,7 +153,65 @@ void UTCAttributeSet::ApplyDirectDamage(float Damage, const FGameplayEffectConte
 	const float NewHealth = FMath::Clamp(GetHealth() - Damage, 0.f, GetMaxHealth());
 	SetHealth(NewHealth);
 
+	CheckConcentrationSave(Damage);
 	OnDamaged.Broadcast(Damage, Context);
+}
+
+void UTCAttributeSet::CheckConcentrationSave(float Damage)
+{
+	if (Damage <= 0.f || GetHealth() <= 0.f)
+	{
+		return;
+	}
+
+	UTCAbilitySystemComponent* ASC = Cast<UTCAbilitySystemComponent>(GetOwningAbilitySystemComponent());
+	if (!ASC)
+	{
+		return;
+	}
+
+	bool bHasConcentration = ASC->HasMatchingGameplayTag(TCTags::State::Concentration);
+	if (!bHasConcentration)
+	{
+		for (const FTCRegisteredTurnEffect& Effect : ASC->GetTurnEffects())
+		{
+			if (Effect.Spec.bIsConcentration)
+			{
+				bHasConcentration = true;
+				break;
+			}
+		}
+	}
+
+	if (!bHasConcentration)
+	{
+		return;
+	}
+
+	const int32 SaveDC = FMath::Max(10, FMath::FloorToInt(Damage / 2.f));
+	const int32 ConMod = UTCDnDRuleLibrary::GetAbilityModifier(FMath::RoundToInt(GetConstitution()));
+	const int64 Seed = FTCDeterministicRandom::MakeSeed(
+		static_cast<int64>(FMath::RoundToInt(GetHealth() * 100.f)),
+		FGuid(0xC0C0, 0x1234, 0x5678, static_cast<uint32>(SaveDC)),
+		FName(TEXT("ConcentrationSave")));
+	const int32 Roll = FTCDeterministicRandom::RollDie(20, Seed);
+	const int32 Total = Roll + ConMod;
+
+	if (Total < SaveDC)
+	{
+		const int32 Removed = ASC->RemoveAllConcentrationEffects();
+		if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration))
+		{
+			ASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
+		}
+		UE_LOG(LogTCRPG, Log, TEXT("[Concentration] %s 专注 CON 豁免失败（%d+%d=%d < DC %d），打断 %d 个效果"),
+			*GetNameSafe(GetOwningActor()), Roll, ConMod, Total, SaveDC, Removed);
+	}
+	else
+	{
+		UE_LOG(LogTCRPG, Log, TEXT("[Concentration] %s 专注 CON 豁免成功（%d+%d=%d >= DC %d）"),
+			*GetNameSafe(GetOwningActor()), Roll, ConMod, Total, SaveDC);
+	}
 }
 
 void UTCAttributeSet::ResetTurnResources(bool bIsSurprised)

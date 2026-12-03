@@ -26,7 +26,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TC|Attack")
 	FTCDiceExpr DamageDice;
 
-	/** 近战触及格数（1 格 = 150cm = 5ft） */
+	/** 近战/远程触及格数（1 格 = 150cm = 5ft） */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TC|Attack")
 	int32 RangeCells = 1;
+
+	/** 最近一次攻击是否命中（供调用方/日志读取） */
+	UPROPERTY(BlueprintReadOnly, Category = "TC|Attack")
+	bool bLastAttackHit = false;
 };

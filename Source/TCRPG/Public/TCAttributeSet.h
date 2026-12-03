@@ -141,6 +141,9 @@ public:
 	/** 服务端直接结算伤害（M2 过渡：GE ExecCalc 资产就绪后由 GE 接管，仍是本 Set 唯一权威） */
 	void ApplyDirectDamage(float Damage, const FGameplayEffectContextHandle& Context);
 
+	/** 受伤后专注 CON 豁免（DC = max(10, floor(Damage/2))，失败移除全部专注 GE） */
+	void CheckConcentrationSave(float Damage);
+
 protected:
 	UFUNCTION()
 	void OnRep_Strength(const FGameplayAttributeData& OldValue);

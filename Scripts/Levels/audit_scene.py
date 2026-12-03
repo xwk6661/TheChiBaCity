@@ -18,7 +18,7 @@ MAP = "/Game/Maps/L_VS_DockyardGate"
 
 level_subsystem = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-world = unreal.UnrealEditorSubsystem().get_editor_world()
+world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
 
 issues = []
 checked = 0
@@ -108,10 +108,18 @@ def main():
                 issues.append("%s 高度 %.1fcm 不在四分之三掩体 145~165 区间" % (label, height))
             if label.startswith("Cover_Full") and height < 220.0:
                 issues.append("%s 高度 %.1fcm 低于全掩体 220 下限" % (label, height))
-            if label.startswith("Platform") and abs((origin.z + extent.z) - 200.0) > 5.0:
-                issues.append("%s 台面 Z=%.1f，应为 200（高地阈值）" % (label, origin.z + extent.z))
-            if label.startswith("Stair_Step"):
+            if label.startswith("Platform"):
+                if abs((origin.z + extent.z) - 200.0) > 5.0:
+                    issues.append("%s 台面 Z=%.1f，应为 200（高地阈值）" % (label, origin.z + extent.z))
                 covers.append((label, origin, extent))
+            if label.startswith("Stair_Step") or label.startswith("Cover_"):
+                covers.append((label, origin, extent))
+
+        elif cls == "DirectionalLight":
+            rot = actor.get_actor_rotation()
+            checked += 1
+            if rot.pitch > -15.0:
+                issues.append("%s 俯角不足（pitch=%.1f，需 <= -15 否则地面无光）" % (label, rot.pitch))
 
         elif cls == "CameraActor":
             tags = [str(t) for t in actor.get_editor_property("tags")]
@@ -192,8 +200,9 @@ def main():
     log("检查项 %d，问题 %d 条" % (checked, len(issues)))
     for item in issues:
         log("  [ISSUE] " + item)
-    if not issues:
-        log("  PASS：落地贴合 / 掩体分级 / 取景 / 穿插 全部通过")
+    if issues:
+        raise RuntimeError("场景几何巡检失败：%d 条问题" % len(issues))
+    log("  PASS：落地贴合 / 掩体分级 / 取景 / 穿插 / 光照朝向 全部通过")
 
 
 main()

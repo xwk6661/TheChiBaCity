@@ -48,3 +48,9 @@ void ATCDoorActor::Multicast_SetOpen_Implementation(bool bOpen)
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Door] %s 状态 -> %s"), *EntityId.ToString(), bOpen ? TEXT("Open") : TEXT("Closed"));
 }
+
+void ATCDoorActor::ResetDoorState(bool bInLocked, bool bInOpen)
+{
+	bIsLocked = bInLocked;
+	Multicast_SetOpen(bInOpen);
+}

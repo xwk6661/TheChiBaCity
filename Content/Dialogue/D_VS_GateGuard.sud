@@ -1,30 +1,48 @@
 # D_VS_GateGuard
 # 码头警岗垂直切片对话（M2 规格，见 docs/06 §M2）
 # 结构：1 条被动内心旁白（Insight 被动 11）+ 1 个白色游说检定（Persuasion DC 12，可解锁）
-#       + 1 个红色威吓检定（Intimidation DC 14，失败触发遭遇 Enc_VS_DockGate）
-# 铁律：白检定的锁态由 TCDialogue 依据 CheckLedger 置灰显示，严禁包进 [if] 隐藏。
+#       + 1 个红色威吓检定（Intimidate_DockGate DC 14，失败触发遭遇 Enc_VS_DockGate）
+# 语法铁律：
+#   - 表达式变量必须带花括号 {Var}（SUDSExpression 正则要求）
+#   - #% 用户元数据必须写在目标台词/选项行的上方，使用反引号 `Name` / 布尔 / 数字
+#   - [event] 参数以逗号分隔、名值用反引号
 
 Guard: 站住。今夜码头不通行，谁来都一样。
 
-#% IsPassive = true
-#% Skill = Insight
-#% PassiveDC = 11
-#% VoiceColor = #7FB2FF
-Player: （他右手一直按着刀柄，可眼神却总往身后的货箱飘。他在等谁，或者，在怕谁。）
+[if {Passive.Insight_11}]
+  #% IsPassive = true
+  #% Skill = `Insight`
+  #% PassiveDC = 11
+  #% VoiceColor = `7FB2FF`
+  Player: （[洞悉] 他右手一直按着刀柄，可眼神却总往身后的补给箱飘。他在等账房凭证，或者在怕查账。）
+[endif]
 
+:MainChoices
 Player: 我想过去。
 
+  #% CheckId = `Persuade_DockGate`
   * 我只是来找夜班的账房先生，账还没结。
-    #% CheckId = Persuade_DockGate
-    Guard: 账房？这个钟点？……你最好别骗我。
-      Guard: 罢了，进去吧。别让我再看见你。
-      [event TC_SetFact DockGate_Passed 1]
+    [if {LastCheckSuccess}]
+      Guard: 账房？这个钟点？……罢了，进去吧。别让我再看见你。
+      [event TC_SetFact `DockGate_Passed`, 1]
+      [goto end]
+    [else]
+      Guard: 鬼扯！账房早下班了。没有凭证或真本事别想混过去！
+      [goto MainChoices]
+    [endif]
 
+  #% CheckId = `Intimidate_DockGate`
   * 让开，否则我拆了你的岗亭。
-    #% CheckId = Intimidate_DockGate
-    Guard: 你敢威胁税关的人？
-      Guard: 那就别怪我不客气了。
-      [event TC_TriggerEncounter Enc_VS_DockGate]
+    [if {LastCheckSuccess}]
+      Guard: ……算你狠。就当没看见你，赶紧滚进去！
+      [event TC_SetFact `DockGate_Passed`, 1]
+      [goto end]
+    [else]
+      Guard: 你敢威胁税关的人？那就别怪我不客气了！
+      [event TC_TriggerEncounter `Enc_VS_DockGate`]
+      [goto end]
+    [endif]
 
   * （后退半步，装作走错路）
     Guard: 下次看清路牌。
+    [goto end]

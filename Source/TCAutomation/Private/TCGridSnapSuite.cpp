@@ -67,6 +67,9 @@ bool UTCGridSnapSuite::RunSuite(UWorld* World, FString& OutDetails)
 	}
 	Check(AssignedCells.Num() == 3, TEXT("出现双人同格（互斥占格失效）"));
 
+	// 占格遮挡验证：未忽略已占格时 A* 绕行或被挡；释放占格后恢复直达对角 5 格 / 代价 60
+	Grid->ReleaseCombatOccupancyForEncounter({ Candidates[0].EntityId, Candidates[1].EntityId, Candidates[2].EntityId });
+
 	// 正向：对角 A* 代价 = 4 * 15
 	FTCGridPathFilter Filter;
 	const FTCGridPathResult Path = Grid->FindPath(
@@ -103,7 +106,7 @@ bool UTCGridSnapSuite::RunSuite(UWorld* World, FString& OutDetails)
 			TEXT("跨层误吸：目标格与足底高差超限"));
 	}
 
-	Grid->ReleaseCombatOccupancyForEncounter({ Candidates[0].EntityId, Candidates[1].EntityId, Candidates[2].EntityId, HighCandidate.EntityId });
+	Grid->ReleaseCombatOccupancyForEncounter({ HighCandidate.EntityId });
 
 	if (Failures.Num() == 0)
 	{

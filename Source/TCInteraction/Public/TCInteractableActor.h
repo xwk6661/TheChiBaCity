@@ -78,4 +78,6 @@ protected:
 	bool Unlock(const FTCEntityId& InteractorId, FName SourceVerb);
 
 	bool TryCheck(const FTCEntityId& InteractorId, FGameplayTag SkillTag, int32 DC, FName ContextKey) const;
+
+	void DetonateBarrel(const FTCEntityId& InstigatorId);
 };

@@ -89,4 +89,10 @@ struct TCDIALOGUE_API FTCDialogueClientView
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC|Dialogue")
 	bool bHasLastRoll = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC|Dialogue")
+	bool bHelpActive = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC|Dialogue")
+	bool bGuidanceActive = false;
 };
