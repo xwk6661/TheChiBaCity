@@ -1,6 +1,6 @@
 # 06 里程碑 Roadmap 与 Agent 分发规约
 
-> **状态**：`执行中（M0/M1 已交付，M2/M3 核心战斗与 UI 重构已落地，单人优先）` | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
+> **状态**：`执行中（M0 已交付；M1 骨架与数据资产已落地、仅待联机冒烟；M2 仅待 —game 5 分钟手玩复核；M3 核心战斗 / 模块化 UI / 表现层占位特效已落地，单人优先）` | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
 
 ---
 
@@ -22,16 +22,16 @@
 > 双端差异与隔离规则见 [README.md §五](../README.md#五双设备环境与隔离规约2026-12-02)。下列任务中，环境配置由各端按设备私有值执行，插件以外部固定版本为锚点（注：后续已完成 `git init` 并启用 Git LFS）。
 
 * **核心任务**：
-  1. 两端各自配置本地 `UE_ENGINE_ROOT`（A: `D:\UnrealEngine\UE_5.6`；B: `D:\UnrealEngine\UE_5.6`，见 [README §5.3](../README.md#53-设备b当前设备2026-12-03-复测)），调优 `BuildConfiguration.xml`（`bAllowUBAExecutor=false`、`MemoryPerActionBytes=0`、`MaxParallelActions` 按物理核数，本机 12 核取 8）；`Intermediate` 用目录联接放到 NVMe（本机 `E:` 为机械盘）；B端另确认工具链（现由本机 VS2022 `D:\Program Files\Microsoft Visual Studio\2022` 提供）可被 UBT 识别。
+  1. 两端各自配置本地 `UE_ENGINE_ROOT`（A: `D:\UnrealEngine\UE_5.6`；B: 未设置，脚本回退命中 `D:\UnrealEngine\UE_5.6`，见 [README §5.3](../README.md#53-设备b当前设备2026-12-03-复测)），调优 `BuildConfiguration.xml`（`bAllowUBAExecutor=false`、`MemoryPerActionBytes=0`、`MaxParallelActions` 按**核数 × 内存**取小值：本机 12 核 / 16GB 取 **4**，取 8 会触发子进程创建失败并伪装成 `code 5`）；`Intermediate` 用目录联接放到 NVMe（本机 `E:` 为机械盘）；B端另确认工具链（由本机 VS2022 `D:\Program Files\Microsoft Visual Studio\2022` 提供）可被 UBT 识别。
   2. 两端按登记的 URL + Commit/Tag 从外部源（GitHub 等）获取同一版本 SUDS，各自组装至 `Plugins/SUDS/`（B端无 `E:\llmUsage`，禁止引用A端路径）；`.uproject` 启用 `GameplayAbilities`、`EnhancedInput`、`SUDS`。
-  3. 搭建 `Scripts/*.bat`（CRLF + `chcp 65001`，只读 `UE_ENGINE_ROOT` 并支持 A→B 探测）与 `TCCore` 空壳 + `UTCAssetManager`（`InitGlobalData()`）。
+  3. 搭建 `Scripts/*.bat`（CRLF + 纯 ASCII 输出 + `chcp 936`，只读 `UE_ENGINE_ROOT` 并支持 `D:`→`F:` 探测）与 `TCCore` 空壳 + `UTCAssetManager`（`InitGlobalData()`）。
 * **可验证验收标准（设备B 实测证据）**：
   - [x] `Scripts/build.bat` 全量编译退出码 `0`（`Result: Succeeded`，114 actions / 61s；增量 4~16s）。
   - [x] `-game -nullrhi -unattended -nosplash` 启动空白图退出码 `0`，日志 `Game class is 'TCGameMode'`、9 个子系统初始化完成。
   - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（M0 当时 3/3 套件；现行套件数以 [README §6.1](../README.md#61-已通过的门禁证据) 为准）。
   - [x] 原生 `-ExecCmds="Automation RunTests SUDSTest; Quit"` 全部 PASS（46/46，0 失败）。
 
-### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架已落地，待补资产与联机冒烟
+### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架与数据资产均已落地，仅待联机冒烟
 * **并行任务分配**：
   * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、8 个跨模块接口（含 `ITCCombatant` / `ITCCombatFeedbackSink`）及 `FTCGameplayTags`。
   * **Agent-RPG**：`UTCAttributeSet`（复制+钳位）、`UTCAbilitySystemComponent`（`Mixed`/`Minimal` 分级）、`UTCDnDRuleLibrary`（确定性 `CityHash64` 掷骰与优势抵消）。
@@ -57,7 +57,7 @@
   - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 13 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
-  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话改为贴底 960×344 电影化控制台；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验（探索/对话/战斗/潜行四张）。
+  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已升级为 1080 宽（历史滚动 + 检定拆解 + 6 选项 + 离开入口，见 2026-12-03 增补项）；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验。
   - [x] **潜行姿态动画**：`ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（资产移植自 CausalWorld），过渡期锁速。
   - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
   - [x] **战斗视线误判闭环（2026-12-03）**：采样射线命中目标自身胶囊导致攻击恒判「全掩体」→ 角色胶囊忽略 `ECC_TC_CombatLOS`；实跑确认反馈恢复为正常射程提示。
@@ -67,13 +67,17 @@
   - [x] **无头回归 PASS（套件数以 README §6.1 为准）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`、`VS_CombatActionsEquipmentAndUI`。
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
   - [x] **6 张探针图人工核验**：已完成 6 机位审图（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
-  - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（在已落地 HUD 与对话上完整走一遍实机交互体验）。
+  - [x] **表现层占位特效（2026-12-03 夜间增补）**：`ATCCombatEffectActor` + `TCCombatVFX` 覆盖「烈火瓶抛掷→落点爆炸 / 命中火花 / 未命中灰点 / 治疗光团」，由世界事件驱动（ADR-07），`-TCDemoFireBomb` 飞行帧与爆炸帧核验；正式 `GameplayCue` 资产仍为 ⏳。
+  - [x] **对话与背包交互完善（2026-12-03 夜间增补）**：对话 1080 宽 + 历史 3 句 + 检定拆解（d20/加值/辅助骰/优劣势/DC/构成）+ 6 选项 + `Server_EndDialogue`；背包已装备标记 / 负重条 / 「将替换」对比 / 页脚提示；四组 1600×900 截图核验。
+  - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖四组 `-TCDemo*` 探针，但"人类连续 5 分钟双路线"仍未跑）。
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
-### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作、装备 AC 与模块化 UI 骨架已落地
-* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）。
+### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作、装备 AC、模块化 UI 与表现层占位特效已落地
+* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**把 13 个动作从 `if` 链迁移到 `UTCAbilityDataAsset` 数据驱动**（新增动作不再改回合机）。
 * **验收标准**：
   - [x] **核心战斗 ExecCalc、13 个战斗动作法术、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
+  - [x] **表现层与交互**：烈火瓶抛掷/爆炸、命中/治疗占位特效；对话历史与检定拆解、离开入口；背包装备标记与负重条（2026-12-03 夜间）；
+  - [ ] 动作定义迁移到 `UTCAbilityDataAsset`（当前仍是 `TryHandleSpellOrUtilityProposal` 内 `if` 链，新增第 14 个动作要改 3 处）；
   - [ ] 全职业 Lv1–5 成长树、10+ 剩余控制状态（`Blinded`/`Paralyzed`/`Restrained` 等）与短/长休机制补全后完成 Gate 3 封板。
 
 ### M4：横向扩展 II — 跑团高自由度生态、任务网与门禁经济（对齐 Gate 3）

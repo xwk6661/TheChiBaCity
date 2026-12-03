@@ -16,7 +16,7 @@
 | 编号 | 文档路径 | 定位与职责 | 核心读者 |
 |---|---|---|---|
 | **00** | [README.md](README.md) | 总览入口、信源裁决优先级、角色阅读路径 | 全员 |
-| **01** | [docs/01_总体架构与技术决策.md](docs/01_总体架构与技术决策.md) | 引擎与 `UE-SUDS` 版本核验、核心架构决策（ADR-01~06）、11 模块 DAG 划分、端到端数据流 | 架构师、全员 |
+| **01** | [docs/01_总体架构与技术决策.md](docs/01_总体架构与技术决策.md) | 引擎与 `UE-SUDS` 版本核验、核心架构决策（ADR-01~07）、11 模块 DAG 划分、端到端数据流 | 架构师、全员 |
 | **02** | [docs/02_模块接口与数据契约.md](docs/02_模块接口与数据契约.md) | `TCCore` 冻结结构体/服务接口、RPC 边界、GAS 属性与状态契约、DataAsset/Tag/SUDS/存档 Schema | 并行模块开发 Agent |
 | **03** | [docs/03_核心子系统与联机设计.md](docs/03_核心子系统与联机设计.md) | D&D 5e+GAS 回合驱动设计、DE 叙事精髓×跑团自由度、`NavMesh↔Grid` 切换状态机、多人联机复制与增量存档 | RPG/对话/网格/战斗/联机 Agent |
 | **04** | [docs/04_场景设计与Agent关卡开发指南.md](docs/04_场景设计与Agent关卡开发指南.md) | 网格对齐空间规范、高低差/掩体/屋顶遮挡、多人出生点、Agent Editor Python 烘焙流水线与一致性巡检 | 关卡 Agent、策划、QA |
@@ -90,7 +90,7 @@
 | `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | 用户级 `UE_ENGINE_ROOT` **未设置**（脚本回退命中 `D:`）；`UE_SDKS_ROOT=E:\UE_AutoSDK` 也不存在 | 不强制设置；任何脚本不得写死盘符；**均不入仓库** |
 | 工具链 | VS2022 `D:\Program Files\Microsoft Visual Studio\2022`（MSVC `14.44.35207` + WinSDK `10.0.26100.0`），`vswhere` 可查 | 12-02 走的 AutoSDK 方案本机已不适用；UBT 报「非首选编译器版本」仅为告警，`Build.bat` 0 错误为准 |
 | `BuildConfiguration.xml` | `bAllowUBAExecutor=false`、`MaxParallelActions=4`、`MemoryPerActionBytes=0`、`bUseUnityBuild=true`、`bUseAdaptiveUnityBuild=true` | 12-02 的 `6` / 12-03 白天的 `8` 均偏低或偏高：本机 12 核但仅 16GB，`8` 路并行会触发子进程创建失败并伪装成 `code 5`，**现取 `4`**；原文件备份为 `BuildConfiguration.xml.bak_parallel`；实测增量编译 6~12s |
-| 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量 C 16G / D 112G / E 147G | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘 |
+| 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量（12-03 夜间实测）C 31G / D 111G / E 168G | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘 |
 | SUDS 源 | `Plugins/SUDS` @ `https://github.com/sinbad/SUDS` commit `8b36640df715cfb703746bb032140bad0766f2de`，3 模块编译通过 | 与 12-02 一致，版本锚点不变 |
 | MCP / 外部插件 | `E:\llmUsage\Unreal_mcp` 目录仍在但 `.uproject` **未引用**；无 `EngineWire`，未写死本机插件目录 | 与 12-02 一致；本机 MCP/插件配置不入库 |
 
@@ -225,7 +225,7 @@ TheChiBaCity/
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
 | 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | `Regression_Summary.json` → `Status=PASS`，**9/9** 套件通过（含 `VS_CombatActionsEquipmentAndUI`：`ExecCalc`/TempHP/装备AC存档/Dash·Bless·悬停预测/18技能与UI模态） |
 | 蓝图编译 | `-run=CompileAllBlueprints -unattended -nullrhi` | `0 errors, 0 warnings, 0 failed to load` |
-| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / 贴底对话控制台 / 背包装备 `[I]` / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / **贴底对话控制台：历史 3 句 + 检定拆解 + 6 选项 + 离开 [Esc]** / **背包装备 `[I]`：装备槽 + 负重条 + 替换对比** / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 + **战斗占位特效（烈火瓶抛掷→落点爆炸 / 命中火花 / 治疗光团）** |
 | 战斗与 UI 实机核验 | `-TCHudShot -TCDemoCombat` / `-TCDemoInventory` / `-TCDemoCharSheet` | 悬停预测卡（命中%/豁免 DC/掩体提示）、动作经济栏（`结束回合 [Space]` 无遮挡）、3 栏纸娃娃背包装备、18 项技能与内心声线角色表 1600×900 截图核验通过 |
 | 战斗视线与可走范围修复 | `-TCDemoCombat` 实跑 + 回归 | 攻击不再误判「全掩体」（反馈改为正常射程提示）；同一格位可达格 `18 → 36`，`RefreshDynamicObstacles` 变化数 `3 → 0`；回归 9/9 PASS |
 | 战斗表现层（占位特效） | `-TCDemoFireBomb` | `FireBombFlight.png` 可见飞行中的橙色抛射物；`FireBombCheck.png` 可见落点地面附近「亮核 + 橙壳」爆炸并照亮地面；`-nullrhi` 回归不受影响（9/9 PASS） |
