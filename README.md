@@ -212,7 +212,7 @@ TheChiBaCity/
 | 数据与对话 | `import_data_tables.py` / `import_dialogue.py` | `DT_Skills`(18) / `DT_Backgrounds`(6)；`D_VS_GateGuard` + `D_VS_GateGuardStrings` + `DT_Checks_VS`(2) |
 | 蓝图编译 | `-run=CompileAllBlueprints -nullrhi` | `0 errors, 0 warnings, 0 failed to load`（含 `ABP_Unarmed` 与 Mannequins/StarterContent） |
 | 几何巡检 | `Scripts/Levels/audit_scene.py` | 检查项 15 / 问题 0：落地贴合、掩体分级、取景、穿插、光源朝向全部 PASS |
-| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3/DOS2 风格 0-Tick Slate HUD；独立 `ATCCameraRigActor`（`WASD` 平移镜头、滚轮缩放、中键/`Q`/`R` 旋转、`F` 回中）；左键地面 NavMesh 寻路（战中 150cm 格移动）、左/右键守卫开战、多动词交互弹窗、`Tab`/左侧头像切人、`Space` 推进对话/结束回合 |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + CausalWorld 风格 0-Tick Slate HUD（先攻条 / 小队卡 / 任务卡 / 动作栏 / 战况日志 / 贴底对话控制台 / 浮动提示）；独立 `ATCCameraRigActor`（`WASD` 平移镜头、滚轮缩放、中键/`Q`/`R` 旋转、`F` 回中）；左键地面 NavMesh 寻路（战中 150cm 格移动）、左/右键守卫开战、`C` 潜行（`ABP_Crouch`）、多动词交互弹窗、`Tab`/左侧头像切人、`Space` 推进对话/结束回合 |
 | HUD / 对话控制台 | `-TCHudShot -TCDemoDialogue` | 贴底 960×344 电影化控制台：标题横幅（徽章 + 说话人 + 副标题）/ 4px 强调条台词框 / 掷骰横幅 / 三张选项卡（技能 · DC · 成功率 · 红检定标记）/ 协助与继续按钮；截图核验通过 |
 | 战斗 HUD | `-TCHudShot -TCDemoCombat` | 先攻序列条（第 N 轮 + 4 名参战者卡）+ 顶部浮动提示「遭遇战开始：4 名参战者，第 1 轮」+ 移动力/行动点/结束回合 + 敌方格框；截图核验通过 |
 | 潜行姿态 | `-TCHudShot -TCDemoCrouch` | `ABP_Crouch` 生效，角色明显压低屈膝；过渡期锁速；截图核验通过 |
