@@ -6,6 +6,9 @@
 #include "TCExplorationMovementComponent.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
+#include "TCDialogueManagerSubsystem.h"
+#include "TCCharacterRegistrySubsystem.h"
+#include "TCCharacterBase.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCBenchmarkRunnerSubsystem.h"
 #include "TCVisualProbeSubsystem.h"
@@ -16,6 +19,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
+#include "UnrealClient.h"
 #include "Misc/Parse.h"
 #include "HAL/PlatformMisc.h"
 #include "TimerManager.h"
@@ -317,6 +321,18 @@ void ATCGameMode::BeginPlay()
 		{
 			Self->SetupPartyFollow();
 
+			// HUD 首次装配发生在角色注册之前（小队卡片会空白），此处补一次全量刷新
+			if (APlayerController* LocalPC = CachedWorld->GetFirstPlayerController())
+			{
+				if (ULocalPlayer* LP = LocalPC->GetLocalPlayer())
+				{
+					if (UTCUIManagerSubsystem* UIManager = LP->GetSubsystem<UTCUIManagerSubsystem>())
+					{
+						UIManager->NotifyHUDStateChanged();
+					}
+				}
+			}
+
 			if (UTCTurnManagerSubsystem* TurnManager = CachedWorld->GetSubsystem<UTCTurnManagerSubsystem>())
 			{
 				TurnManager->OnCombatPhaseChanged.AddWeakLambda(Self, [WeakSelf = TWeakObjectPtr<ATCGameMode>(Self), WeakW = TWeakObjectPtr<UWorld>(CachedWorld)](ETCCombatPhase /*Old*/, ETCCombatPhase NewPhase)
@@ -347,6 +363,105 @@ void ATCGameMode::BeginPlay()
 			}
 		}
 	}, 0.5f, false);
+
+	// HUD 截图核验入口：-TCHudShot 在加载后 N 秒抓一张含 Slate UI 的整屏图到 Saved/Screenshots/
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCHudShot")))
+	{
+		FTimerHandle HudShotTimer;
+		World->GetTimerManager().SetTimer(HudShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("HUDCheck"), true, false);
+		}, 4.0f, false);
+	}
+
+	// 蹲伏姿态核验入口：-TCDemoCrouch 自动进入潜行（截图/联调用）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoCrouch")))
+	{
+		FTimerHandle DemoCrouchTimer;
+		World->GetTimerManager().SetTimer(DemoCrouchTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+
+			if (UTCCharacterRegistrySubsystem* Registry = W->GetSubsystem<UTCCharacterRegistrySubsystem>())
+			{
+				if (ATCCharacterBase* Party = Cast<ATCCharacterBase>(Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Investigator")))))
+				{
+					Party->SetStealthMode(true);
+				}
+			}
+		}, 2.0f, false);
+	}
+
+	// 战斗 HUD 核验入口：-TCDemoCombat 自动触发码头遭遇战（截图/联调用）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoCombat")))
+	{
+		FTimerHandle DemoCombatTimer;
+		World->GetTimerManager().SetTimer(DemoCombatTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+
+			if (UTCTurnManagerSubsystem* TurnManager = W->GetSubsystem<UTCTurnManagerSubsystem>())
+			{
+				TurnManager->StartEncounter(
+					FName(TEXT("Enc_VS_DockGate")),
+					FTCEntityId::FromString(TEXT("Party_Investigator")), false);
+			}
+		}, 2.0f, false);
+	}
+
+	// 对话 UI 核验入口：-TCDemoDialogue 自动与码头守卫开一段对话（仅用于截图/联调）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogue")))
+	{
+		FTimerHandle DemoDialogueTimer;
+		World->GetTimerManager().SetTimer(DemoDialogueTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCDialogueManagerSubsystem* DialogueManager = W ? W->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
+			if (!DialogueManager)
+			{
+				return;
+			}
+
+			const FTCEntityId Speaker = FTCEntityId::FromString(TEXT("NPC_DockGuard_01"));
+			const FTCEntityId Initiator = FTCEntityId::FromString(TEXT("Party_Investigator"));
+			DialogueManager->StartDialogueByPath(
+				TEXT("/Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard"),
+				FName(TEXT("D_VS_GateGuard")), Speaker, Initiator);
+
+			// 推进两句，露出三个选项卡片（截图核验用）
+			FTimerHandle ContinueTimer;
+			W->GetTimerManager().SetTimer(ContinueTimer, [WeakW = TWeakObjectPtr<UWorld>(W), Initiator]()
+			{
+				if (UWorld* W2 = WeakW.Get())
+				{
+					if (UTCDialogueManagerSubsystem* Manager = W2->GetSubsystem<UTCDialogueManagerSubsystem>())
+					{
+						Manager->ContinueDialogue(Initiator);
+
+						FTimerHandle SecondTimer;
+						W2->GetTimerManager().SetTimer(SecondTimer, [WeakW2 = TWeakObjectPtr<UWorld>(W2), Initiator]()
+						{
+							if (UWorld* W3 = WeakW2.Get())
+							{
+								if (UTCDialogueManagerSubsystem* Manager2 = W3->GetSubsystem<UTCDialogueManagerSubsystem>())
+								{
+									Manager2->ContinueDialogue(Initiator);
+								}
+							}
+						}, 0.6f, false);
+					}
+				}
+			}, 0.6f, false);
+		}, 2.0f, false);
+	}
 
 	// 视觉探针入口：-TCVisualProbes 逐机位截图后自动退出（需真实 RHI，禁止 -nullrhi）
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCVisualProbes")))

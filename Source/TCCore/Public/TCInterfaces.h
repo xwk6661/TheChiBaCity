@@ -179,3 +179,22 @@ public:
 	/** -1 表示 AI/中立 */
 	virtual int32 GetAssignedPlayerIndex() const = 0;
 };
+
+/**
+ * 战斗操作反馈出口（由 TCCombat 的回合机实现并注册到服务表）。
+ * L1（TCRPG 攻击结算）需要把"未命中/超出触及/被掩体挡住"等结果推给 HUD，
+ * 但 TCRPG 不允许反向依赖 TCCombat，故经本接口解耦。
+ */
+UINTERFACE(MinimalAPI)
+class UTCCombatFeedbackSink : public UInterface
+{
+	GENERATED_BODY()
+};
+
+class TCCORE_API ITCCombatFeedbackSink
+{
+	GENERATED_BODY()
+
+public:
+	virtual void PushCombatFeedback(const FText& Message, bool bIsError) = 0;
+};

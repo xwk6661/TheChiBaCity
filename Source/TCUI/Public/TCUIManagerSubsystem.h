@@ -142,6 +142,13 @@ public:
 
 	const TArray<FString>& GetRecentEventLogs() const { return RecentEventLogs; }
 
+	/** 屏幕中央浮动提示（战斗操作反馈/结算结果），到期由世界计时器自动清除 */
+	void PushToast(const FText& Text, const FLinearColor& Color, float DurationSeconds = 2.6f);
+
+	bool IsToastActive() const { return bToastActive; }
+	const FText& GetToastText() const { return ToastText; }
+	const FLinearColor& GetToastColor() const { return ToastColor; }
+
 	/** HUD 交互控制与视图状态 */
 	void NotifyHUDStateChanged() { RefreshHUD(); }
 	void ToggleInventoryDrawer();
@@ -178,6 +185,9 @@ public:
 private:
 	void RefreshHUD();
 
+	/** 绑定/重绑世界事件（战斗反馈、世界事件日志）：LocalPlayer 子系统初始化可能早于世界子系统 */
+	void BindWorldEvents();
+
 	void HandleWorldEvent(const FTCWorldEvent& Event);
 
 	TArray<ETCModalType> ModalStack;
@@ -195,6 +205,12 @@ private:
 	bool bInventoryDrawerOpen = false;
 	bool bCombatLogCollapsed = false;
 	bool bAttackTargetingMode = false;
+
+	// 浮动提示（0-Tick：靠世界计时器清除，不做 Tick 轮询）
+	bool bToastActive = false;
+	FText ToastText;
+	FLinearColor ToastColor = FLinearColor::White;
+	FTimerHandle ToastTimerHandle;
 
 	int32 LastCombatOutcome = -1;
 

@@ -1,5 +1,6 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 // 代码驱动的沿格移动（禁用 Root Motion）：逐格插值 + 借机攻击断点挂起/续走。
+// 铁律：每一段都必须"走到点"，路径结束必须精确落在格心并恢复 MOVE_Walking。
 
 #pragma once
 
@@ -28,9 +29,18 @@ public:
 	/** NavMesh -> Grid 的平滑归位（0.25~0.35s；无头模式可传 0 立即到位） */
 	void StartSnapTo(const FVector& TargetWorldPos, float DurationSeconds);
 
+	/** 立即结束归位并精确落到目标点（供移动/攻击抢先时调用） */
+	void FinishSnapImmediately();
+
 	void StopMovement();
 
 	bool IsMoving() const { return bIsMoving; }
+
+	/** 归位插值进行中 */
+	bool IsSnapping() const { return bSnapping; }
+
+	/** 正在走格或归位（外部判断"角色是否处于自动移动中"） */
+	bool IsBusy() const { return bIsMoving || bSnapping || bAwaitingReaction; }
 
 	/** 反应窗口结算完成后继续剩余路径 */
 	void ResumeAfterReactionWindow();
@@ -46,8 +56,25 @@ public:
 	UPROPERTY(EditAnywhere, Category = "TC|Combat")
 	float ReactionWindowSeconds = 0.35f;
 
+	/** 沿格移动速度（cm/s） */
+	UPROPERTY(EditAnywhere, Category = "TC|Combat")
+	float MoveSpeedCmPerSec = 320.f;
+
+	/** 转向角速度（度/秒），避免瞬移式甩头 */
+	UPROPERTY(EditAnywhere, Category = "TC|Combat")
+	float TurnRateDegPerSec = 540.f;
+
+	/** 判定"已抵达路点"的距离阈值（cm） */
+	UPROPERTY(EditAnywhere, Category = "TC|Combat")
+	float ArrivalEpsilonCm = 0.5f;
+
 private:
 	void AdvanceWaypoint();
+
+	void FinishPath(bool bCompleted);
+
+	/** 精确落位并恢复行走模式（消除浮点残差与重力抬升误差） */
+	void SettleAt(const FVector& ExactLocation);
 
 	UPROPERTY()
 	TArray<FVector> Waypoints;
@@ -60,7 +87,7 @@ private:
 
 	int32 WaypointIndex = 0;
 
-	float SpeedCmPerSec = 300.f;
+	float SpeedCmPerSec = 320.f;
 
 	bool bIsMoving = false;
 
@@ -69,6 +96,9 @@ private:
 	FTCCellCoord PendingReactionCell;
 
 	float ReactionTimer = 0.f;
+
+	/** 路径终点（精确格心 + 胶囊半高），FinishPath 时用于最终落位 */
+	FVector FinalDestination = FVector::ZeroVector;
 
 	// 归位插值
 	bool bSnapping = false;

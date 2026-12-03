@@ -323,11 +323,17 @@ void UTCDialogueManagerSubsystem::RebuildView()
 	ITCRuleQueryService* Rules = TCGetRuleQueryService(this);
 	const TArray<FSUDSScriptEdge>& Choices = Dialogue->GetChoices();
 
+	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 视图重建：选项 %d 个（台词「%s」）"),
+		Choices.Num(), *NewView.LineText.ToString().Left(24));
+
 	for (int32 Index = 0; Index < Choices.Num(); ++Index)
 	{
 		FTCDialogueChoiceVM ChoiceVM;
 		ChoiceVM.ChoiceIndex = Index;
 		ChoiceVM.DisplayText = Dialogue->GetChoiceText(Index);
+		ChoiceVM.bIsImplicitContinue = ChoiceVM.DisplayText.IsEmpty();
+		UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue]   选项 %d：「%s」%s"), Index, *ChoiceVM.DisplayText.ToString(),
+			ChoiceVM.bIsImplicitContinue ? TEXT("（隐式继续）") : TEXT(""));
 
 		const FName CheckId = ReadChoiceMetadata(Index, FName(TEXT("CheckId")));
 		if (!CheckId.IsNone() && CheckTable)

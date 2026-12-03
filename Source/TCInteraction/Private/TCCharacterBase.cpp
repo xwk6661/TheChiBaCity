@@ -315,6 +315,7 @@ void ATCCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATCCharacterBase, EntityId);
 	DOREPLIFETIME(ATCCharacterBase, FactionTag);
 	DOREPLIFETIME(ATCCharacterBase, AssignedPlayerIndex);
+	DOREPLIFETIME(ATCCharacterBase, bIsStealthMode);
 }
 
 UAbilitySystemComponent* ATCCharacterBase::GetAbilitySystemComponent() const
@@ -453,6 +454,117 @@ void ATCCharacterBase::PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeF
 	if (UAnimInstance* AnimInst = SkelMesh->GetAnimInstance())
 	{
 		AnimInst->PlaySlotAnimationAsDynamicMontage(Seq, FName(TEXT("DefaultSlot")), 0.1f, 0.15f, 1.f);
+	}
+}
+
+void ATCCharacterBase::SetStealthMode(bool bEnable)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (bIsStealthMode == bEnable || bIsStanceTransitioning)
+	{
+		return;
+	}
+
+	bIsStealthMode = bEnable;
+	bIsStanceTransitioning = true;
+
+	// 1. 胶囊蹲伏/起身（bCanCrouch 已在构造中开启，否则 Crouch() 会被引擎直接拒绝）
+	if (bEnable)
+	{
+		Crouch();
+	}
+	else
+	{
+		UnCrouch();
+	}
+
+	// 2. 切换移动动画蓝图：站立 ABP_Unarmed <-> 蹲伏 ABP_Crouch
+	UpdateLocomotionAnimInstance();
+
+	// 3. 播放过渡蒙太奇，过渡期间锁速，避免"蹲着滑行"
+	PlayStanceTransition(bEnable);
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Stance] %s %s（过渡 %.2fs）"),
+		*EntityId.ToString(), bEnable ? TEXT("进入潜行") : TEXT("退出潜行"), 0.52f);
+}
+
+void ATCCharacterBase::UpdateLocomotionAnimInstance()
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh)
+	{
+		return;
+	}
+
+	if (!DefaultLocomotionAnimClass && SkelMesh->GetAnimInstance())
+	{
+		DefaultLocomotionAnimClass = SkelMesh->GetAnimInstance()->GetClass();
+	}
+
+	if (bIsStealthMode)
+	{
+		if (!CrouchLocomotionAnimClass)
+		{
+			CrouchLocomotionAnimClass = LoadClass<UAnimInstance>(
+				nullptr, TEXT("/Game/Combat/Animations/Crouch/ABP_Crouch.ABP_Crouch_C"));
+		}
+
+		if (CrouchLocomotionAnimClass)
+		{
+			SkelMesh->SetAnimInstanceClass(CrouchLocomotionAnimClass);
+			return;
+		}
+
+		UE_LOG(LogTCInteraction, Warning, TEXT("[Stance] 未找到 ABP_Crouch，退回站立动画（蹲伏姿态不可见）"));
+	}
+
+	if (DefaultLocomotionAnimClass)
+	{
+		SkelMesh->SetAnimInstanceClass(DefaultLocomotionAnimClass);
+	}
+}
+
+void ATCCharacterBase::PlayStanceTransition(bool bToCrouch)
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	UAnimInstance* AnimInst = SkelMesh ? SkelMesh->GetAnimInstance() : nullptr;
+	if (!AnimInst)
+	{
+		bIsStanceTransitioning = false;
+		return;
+	}
+
+	// 蹲伏过渡 ~0.50s / 起身 ~0.52s（参考 CausalWorld 的速率与混合参数）
+	const TCHAR* SeqPath = bToCrouch
+		? TEXT("/Game/Combat/Animations/Crouch/MM_Standing_To_Crouch.MM_Standing_To_Crouch")
+		: TEXT("/Game/Combat/Animations/Crouch/MM_Crouch_To_Stand.MM_Crouch_To_Stand");
+
+	UAnimSequence* TransSeq = LoadObject<UAnimSequence>(nullptr, SeqPath);
+	if (!TransSeq)
+	{
+		bIsStanceTransitioning = false;
+		return;
+	}
+
+	const float PlayRate = bToCrouch ? 1.85f : 2.15f;
+	AnimInst->PlaySlotAnimationAsDynamicMontage(TransSeq, FName(TEXT("DefaultSlot")), 0.06f, 0.14f, PlayRate);
+
+	const float TransDuration = FMath::Clamp(TransSeq->GetPlayLength() / PlayRate, 0.25f, 0.75f);
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(StanceTransitionTimer);
+		World->GetTimerManager().SetTimer(StanceTransitionTimer, [this]()
+		{
+			bIsStanceTransitioning = false;
+		}, TransDuration, false);
+	}
+	else
+	{
+		bIsStanceTransitioning = false;
 	}
 }
 
@@ -610,9 +722,9 @@ bool ATCCharacterBase::Server_ExecuteAffordance(const FTCEntityId& InteractorId,
 		bool bAmbushSurprise = false;
 		if (UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
 		{
-			if (const ACharacter* Attacker = Cast<ACharacter>(Registry->FindCharacter(InteractorId)))
+			if (const ATCCharacterBase* Attacker = Cast<ATCCharacterBase>(Registry->FindCharacter(InteractorId)))
 			{
-				bAmbushSurprise = Attacker->bIsCrouched;
+				bAmbushSurprise = Attacker->IsStealthMode();
 			}
 		}
 		if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))

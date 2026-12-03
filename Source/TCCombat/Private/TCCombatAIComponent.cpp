@@ -25,7 +25,8 @@ void UTCCombatAIComponent::BeginAITurn(const FTCEntityId& EntityId)
 
 	if (UWorld* World = GetWorld())
 	{
-		World->GetTimerManager().SetTimer(TurnTimer, this, &UTCCombatAIComponent::ExecuteTurn, 0.15f, false);
+		// 0.45s > 吸格归位 0.3s：等所有人精确落到格心再行动，避免"边归位边移动"
+		World->GetTimerManager().SetTimer(TurnTimer, this, &UTCCombatAIComponent::ExecuteTurn, 0.45f, false);
 	}
 }
 

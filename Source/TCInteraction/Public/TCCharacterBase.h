@@ -15,6 +15,7 @@ class UTCAttributeSet;
 class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
+class UAnimInstance;
 
 UCLASS()
 class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant, public ITCInteractable
@@ -63,6 +64,19 @@ public:
 	/** 死亡分流：转为可搜刮尸体容器（由 TCWorld 账本记账） */
 	UFUNCTION(BlueprintCallable, Category = "TC|Character")
 	void HandleDeath();
+
+	/**
+	 * 潜行/蹲伏姿态切换（参考 CausalWorld：胶囊蹲伏 + 切换 ABP_Crouch + 过渡蒙太奇）。
+	 * 仅 Server 调用；姿态在过渡期间锁定移动速度，避免"边起身边漂移"。
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TC|Stealth")
+	void SetStealthMode(bool bEnable);
+
+	UFUNCTION(BlueprintPure, Category = "TC|Stealth")
+	bool IsStealthMode() const { return bIsStealthMode; }
+
+	UFUNCTION(BlueprintPure, Category = "TC|Stealth")
+	bool IsStanceTransitioning() const { return bIsStanceTransitioning; }
 
 	/** 编辑器/烘焙脚本入口：由稳定字符串写入 EntityId 与确定性 Guid */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "TC|Identity")
@@ -123,6 +137,30 @@ protected:
 
 	/** 播放攻击/受击/死亡动作（缺骨骼资产时安全跳过） */
 	void PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeFinalPose = false);
+
+	/** 按潜行状态切换移动动画蓝图（站立 ABP_Unarmed <-> 蹲伏 ABP_Crouch） */
+	void UpdateLocomotionAnimInstance();
+
+	/** 播放起身/下蹲过渡蒙太奇（0.5s 左右，过渡期锁速） */
+	void PlayStanceTransition(bool bToCrouch);
+
+	/** 潜行状态（Server 权威；复制给客户端用于 UI 与动画） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "TC|Stealth")
+	bool bIsStealthMode = false;
+
+	/** 起身/下蹲过渡中：期间锁定水平输入，杜绝"蹲着滑行" */
+	UPROPERTY(BlueprintReadOnly, Category = "TC|Stealth")
+	bool bIsStanceTransitioning = false;
+
+	/** 站立默认移动动画蓝图（BeginPlay 缓存，用于退出潜行时还原） */
+	UPROPERTY()
+	TSubclassOf<UAnimInstance> DefaultLocomotionAnimClass;
+
+	/** 蹲伏移动动画蓝图（首次进入潜行时懒加载） */
+	UPROPERTY()
+	TSubclassOf<UAnimInstance> CrouchLocomotionAnimClass;
+
+	FTimerHandle StanceTransitionTimer;
 
 	/** 注册进 Registry / SceneSetup（BeginPlay 自动执行） */
 	virtual void RegisterWithSubsystems();

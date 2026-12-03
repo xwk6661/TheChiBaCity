@@ -31,4 +31,5 @@ private:
 	TSharedPtr<SVerticalBox> VerbMenuContainer;
 	TSharedPtr<SVerticalBox> DialogueContainer;
 	TSharedPtr<SVerticalBox> EventLogContainer;
+	TSharedPtr<SVerticalBox> ToastContainer;
 };

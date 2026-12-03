@@ -107,9 +107,10 @@
 * **M2 单人闭环主干已打通**：
   * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner；修正台阶接至高台西沿、补给箱/油桶内移、静态小队角色接管不重刷占位缸）。
   * **数据与对话**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`import_dialogue.py` 已导入 `D_VS_GateGuard.sud`（含 `D_VS_GateGuardStrings`）并生成 `DT_Checks_VS`；`NPC_DockGuard_01` 挂载 `Talk` / `Pickpocket` / 尸体 `Loot` 动词，支持被动内心旁白、`Help`/`Guidance` 辅助、白检定锁态/线索解锁与红检定触发遭遇。
-  * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。
-  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动，配 0-Tick 无头安全 `STCHUDOverlayWidget`（顶部探索/战斗状态栏、右侧 DE 滚动对话面板、左下世界事件日志），`Party_Cleric` 自动扇形跟随；角色接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（`PlaceholderMesh` 仅作无骨骼兜底）。
-  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 159.8~190.8）。
+  * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。**进战吸格已精确落格心**（防穿墙扫掠忽略自身胶囊、改用未缩放胶囊半高、SmoothStep 归位 + 精确落位），沿格移动改为"每段走到点 + 平滑转向 + 终点吸附"，战斗操作有浮动提示（未命中/超出触及/移动力不足/非我方回合）。
+  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动；HUD 按 CausalWorld 视觉语言重写（黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill、顶部浮动提示），对话改为贴底 960×344 电影化控制台（标题横幅 / 4px 强调条台词框 / 掷骰横幅 / 选项卡片 / 协助按钮）；`Party_Cleric` 自动扇形跟随；角色接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`。
+  * **潜行姿态**：参考 CausalWorld 方案——`bCanCrouch` + 胶囊蹲伏 + 切 `ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（过渡期锁速），资产位于 `Content/Combat/Animations/Crouch/`。
+  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 159.8~190.8）；HUD/对话/战斗/潜行四张实机截图核验通过。
 * **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
@@ -194,7 +195,7 @@ TheChiBaCity/
 1. **骨骼动画待丰富**：角色已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` 与 `ABP_Unarmed`（含攻击/受击/死亡播放），暂缺武器/法术手部装备模型与专属施法动画。
 2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产与 `GameplayCue` 在 M3 补齐。
 3. **联机未验证**：代码路径已按 Listen Server 权威实现（单人 `NM_Standalone` 允许 P0 代控小队队友回合），未做 2 人 PIE 冒烟。
-4. **构建工具链副产物**：从 Git Bash 调用 `Scripts/build.bat` 时偶发在工程根生成 0 字节空文件 `B(F`（引擎 `Build.bat` 的 `-WaitMutex` 锁文件重定向残留，双击运行时不复现），不影响构建结果，已加入 `.gitignore`。
+4. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向，曾在工程根生成 0 字节垃圾文件；`Scripts/*.bat` 已统一为英文输出，中文说明保留在 `docs/` 与 `rem` 之外的文档里。
 
 ---
 
@@ -210,6 +211,7 @@ TheChiBaCity/
 | 2026-12-03 | 操作、镜头与 UI 深度重构：引入独立 CRPG 摄像机 `ATCCameraRigActor`（镜头与角色朝向完全解耦，`WASD` 平移、中键/`Q`/`R` 旋转、滚轮缩放、`F` 回中）；升级 NavMesh 投影点地寻路与目的地路径指示；增加守卫 `[攻击（进入战斗）]` 动词、右键开战、热键栏 `[攻击/开战]` 及战中超距自动接近攻击；按 BG3/DOS2 重排左侧竖排小队头像、顶部战时先攻队列、右上任务目标指引、底部快捷动作栏（含背包抽屉）与右下可折叠日志；编译、`7/7` 回归、SUDS、全工程蓝图编译及实机启动冒烟通过 | README |
 | 2026-12-03 | **修复实机阻断 P0**：关卡静态小队角色被引擎 `AutoPossessAI` 自动附身 `AIController`，导致 `ATCGameMode` 的"无控制器才接管"条件永不成立，玩家拿到 `EntityId` 为空的占位 Pawn，攻击/对话/遭遇全部失效（日志 11 次"找不到遭遇发起者 None"）。修复：`ATCPartyCharacter` 关闭 `AutoPossessAI`、补 `SpawnDefaultPawnAtTransform` 接管路径、空身份兜底回填 `Party_P<index>`；同时开启 `NavAgentProperties.bCanCrouch` 恢复 C 潜行。新增 `VS_PlayerPawnIdentityAndStealth` 套件（身份/注册表/操控归属/潜行/端到端进战）堵住回归盲区，**8/8 PASS** | README/01/03/04/05/06 |
 | 2026-12-03 | **修复对话接线断链 P1**：`D_VS_GateGuard` 资产已导入且单元回归 PASS，但 `bake_vs_dockyard.py` 未给 `NPC_DockGuard_01` 写 `DialogueScriptPath`，`Talk` 动词因空路径被 `GetAffordanceOptions` 过滤，实机永远点不出"交谈"。修复：烘焙脚本写入脚本路径并重烘焙（Actor 数/实体/格数不变，.umap 仅增 163B），`VS_LevelBakeAndGridCoverage` 增加"至少 1 个 NPC 具备可加载脚本 + Talk 动词"断言。同时校准 SceneCapture 固定曝光 `11.3 -> 10.8`、统一亮度判据为 `150~200`，并校正文档中方向光 `10 -> 4.5 lux`、PP `-1.3 -> -1.6` 的旧值 | README/04/05/06 |
+| 2026-12-03 | **UI 重构 + 蹲伏动画 + 战斗修复**：① HUD 按 CausalWorld 视觉语言重写（黑曜石/暖金/投影、标题横幅+徽章、卡片+强调条、检定 pill、浮动提示），对话改为贴底 960×344 电影化控制台；② 蹲伏接入 `ABP_Crouch` + 起身/下蹲过渡蒙太奇（资产自 CausalWorld 移植到 `Content/Combat/Animations/Crouch/`）；③ **吸格不落格心根因**：防穿墙扫掠未忽略自身胶囊 → 100% 退化为"足下临时格"，修复后 `fallback=0` 且回归新增"脚底距格心 ≤5cm"断言；④ 沿格移动重写（精确到点 + 平滑转向 + 终点吸附），攻击/移动被拒时给出中文浮动提示；⑤ 批处理脚本转纯 ASCII（cmd 按 OEM 码页解析中文会断行并误重定向） | README/03/05 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 

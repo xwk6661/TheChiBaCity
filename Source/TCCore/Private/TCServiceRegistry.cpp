@@ -89,3 +89,8 @@ ITCCombatTriggerService* TCGetCombatTriggerService(const UObject* WorldContextOb
 {
 	return Cast<ITCCombatTriggerService>(UTCServiceRegistry::FindServiceStatic(WorldContextObject, TCServiceKeys::CombatTrigger));
 }
+
+ITCCombatFeedbackSink* TCGetCombatFeedbackSink(const UObject* WorldContextObject)
+{
+	return Cast<ITCCombatFeedbackSink>(UTCServiceRegistry::FindServiceStatic(WorldContextObject, TCServiceKeys::CombatFeedback));
+}

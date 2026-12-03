@@ -5,10 +5,12 @@
 #include "TCPartyCharacter.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCTurnManagerSubsystem.h"
+#include "TCGridSubsystem.h"
 #include "TCLog.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "GameFramework/PlayerController.h"
 
 bool UTCPlayerPawnSuite::IsSyntheticPartyId(const FString& IdString)
@@ -133,6 +135,65 @@ bool UTCPlayerPawnSuite::RunSuite(UWorld* World, FString& OutDetails)
 			TurnManager->StartEncounter(FName(TEXT("Enc_VS_DockGate")), Party->GetEntityId(), false);
 			Check(TurnManager->IsInCombat(), TEXT("以玩家身份触发遭遇后未进入战斗（遭遇发起者解析失败）"));
 			Check(TurnManager->IsEntityInCombat(Party->GetEntityId()), TEXT("玩家未被纳入战斗参战者列表"));
+
+			// 吸格精度：每个参战者的脚底必须落在所属格中心（XY 误差 <= 5cm，Z 误差 <= 3cm）
+			// 历史问题：蹲伏半高换算 + 提前 2cm 进下一段会让角色偏离格心
+			if (TurnManager->IsInCombat())
+			{
+				if (UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>())
+				{
+					int32 OffCenterCount = 0;
+					FString WorstDetail;
+					float WorstOffset = 0.f;
+
+					for (const FTCInitiativeEntry& Entry : TurnManager->GetInitiativeOrder())
+					{
+						AActor* Unit = nullptr;
+						if (UTCCharacterRegistrySubsystem* Reg = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
+						{
+							Unit = Reg->FindCharacter(Entry.EntityId);
+						}
+						if (!Unit)
+						{
+							continue;
+						}
+
+						float HalfHeight = 96.f;
+						if (const ACharacter* UnitChar = Cast<ACharacter>(Unit))
+						{
+							HalfHeight = UnitChar->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+						}
+
+						const FVector Foot = Unit->GetActorLocation() - FVector(0.f, 0.f, HalfHeight);
+						const FTCCellCoord Cell = Grid->WorldToCell(Foot);
+						if (!Cell.IsValid())
+						{
+							++OffCenterCount;
+							WorstDetail = FString::Printf(TEXT("%s 不在网格内"), *Entry.EntityId.ToString());
+							continue;
+						}
+
+						const FVector CellCenter = Grid->CellToWorld(Cell);
+						const float XYOffset = FVector::Dist2D(Foot, CellCenter);
+						const float ZOffset = FMath::Abs(Foot.Z - CellCenter.Z);
+
+						if (XYOffset > WorstOffset)
+						{
+							WorstOffset = XYOffset;
+							WorstDetail = FString::Printf(TEXT("%s 偏离格心 %.1fcm（Z 差 %.1fcm）"),
+								*Entry.EntityId.ToString(), XYOffset, ZOffset);
+						}
+
+						if (XYOffset > 5.f || ZOffset > 3.f)
+						{
+							++OffCenterCount;
+						}
+					}
+
+					Check(OffCenterCount == 0,
+						FString::Printf(TEXT("吸格未落在格心：%d 人越界，最差 %s"), OffCenterCount, *WorstDetail));
+				}
+			}
 
 			if (TurnManager->IsInCombat())
 			{

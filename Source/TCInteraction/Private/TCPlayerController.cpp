@@ -480,7 +480,7 @@ void ATCPlayerController::HandleCrouch()
 		return;
 	}
 
-	Server_SetCrouch(!ControlledChar->bIsCrouched);
+	Server_SetCrouch(!ControlledChar->IsStealthMode());
 }
 
 void ATCPlayerController::HandleEndTurn()
@@ -818,14 +818,8 @@ void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
 		return;
 	}
 
-	if (bCrouch)
-	{
-		ControlledChar->Crouch();
-	}
-	else
-	{
-		ControlledChar->UnCrouch();
-	}
+	// 走姿态系统：胶囊蹲伏 + 切换 ABP_Crouch + 过渡蒙太奇（单纯 Crouch() 不会有蹲伏动画）
+	ControlledChar->SetStealthMode(bCrouch);
 	OnPlayerHUDDirty.Broadcast();
 }
 
@@ -1195,7 +1189,7 @@ void ATCPlayerController::TickStealthDetection()
 	}
 
 	ATCCharacterBase* ControlledChar = nullptr;
-	if (!ResolveControlledCharacter(ControlledChar) || !ControlledChar->bIsCrouched || !ControlledChar->IsCombatAlive())
+	if (!ResolveControlledCharacter(ControlledChar) || !ControlledChar->IsStealthMode() || !ControlledChar->IsCombatAlive())
 	{
 		return;
 	}

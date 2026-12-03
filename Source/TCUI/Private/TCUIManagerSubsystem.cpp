@@ -16,6 +16,7 @@
 #include "Engine/World.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -35,6 +36,11 @@ void UTCUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			TurnManager->OnCombatPhaseChanged.AddWeakLambda(this, [this](ETCCombatPhase, ETCCombatPhase) { RefreshHUD(); });
 			TurnManager->OnTurnStarted.AddWeakLambda(this, [this](FTCEntityId, int32) { RefreshHUD(); });
 			TurnManager->OnTurnEnded.AddWeakLambda(this, [this](FTCEntityId) { RefreshHUD(); });
+			// 战斗操作反馈（拒绝原因 / 命中 / 伤害）-> 屏幕浮动提示
+			TurnManager->OnCombatFeedback.AddWeakLambda(this, [this](FText Message, FLinearColor Color, bool)
+			{
+				PushToast(Message, Color);
+			});
 		}
 
 		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
@@ -44,6 +50,39 @@ void UTCUIManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 
 	UE_LOG(LogTCUI, Log, TEXT("[UI] 模态栈初始化（0-Tick，无头安全）"));
+}
+
+void UTCUIManagerSubsystem::BindWorldEvents()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// LocalPlayerSubsystem 的 Initialize 可能早于世界子系统创建，此处（HUD 挂载时）补绑一次，
+	// 否则战斗浮动提示与战况日志会永久收不到事件（历史 bug）。
+	if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+	{
+		TurnManager->OnCombatPhaseChanged.RemoveAll(this);
+		TurnManager->OnTurnStarted.RemoveAll(this);
+		TurnManager->OnTurnEnded.RemoveAll(this);
+		TurnManager->OnCombatFeedback.RemoveAll(this);
+
+		TurnManager->OnCombatPhaseChanged.AddWeakLambda(this, [this](ETCCombatPhase, ETCCombatPhase) { RefreshHUD(); });
+		TurnManager->OnTurnStarted.AddWeakLambda(this, [this](FTCEntityId, int32) { RefreshHUD(); });
+		TurnManager->OnTurnEnded.AddWeakLambda(this, [this](FTCEntityId) { RefreshHUD(); });
+		TurnManager->OnCombatFeedback.AddWeakLambda(this, [this](FText Message, FLinearColor Color, bool)
+		{
+			PushToast(Message, Color);
+		});
+	}
+
+	if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+	{
+		Ledger->OnWorldEventEmitted.RemoveAll(this);
+		Ledger->OnWorldEventEmitted.AddUObject(this, &UTCUIManagerSubsystem::HandleWorldEvent);
+	}
 }
 
 void UTCUIManagerSubsystem::Deinitialize()
@@ -56,6 +95,9 @@ void UTCUIManagerSubsystem::Deinitialize()
 
 void UTCUIManagerSubsystem::AttachViewportHUD()
 {
+	// 世界子系统此时已就绪：补绑战斗反馈/世界事件（Initialize 阶段可能拿不到）
+	BindWorldEvents();
+
 	if (HUDWidget.IsValid())
 	{
 		return;
@@ -95,6 +137,37 @@ void UTCUIManagerSubsystem::RefreshHUD()
 	}
 }
 
+void UTCUIManagerSubsystem::PushToast(const FText& Text, const FLinearColor& Color, float DurationSeconds)
+{
+	if (Text.IsEmpty())
+	{
+		return;
+	}
+
+	ToastText = Text;
+	ToastColor = Color;
+	bToastActive = true;
+	RefreshHUD();
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 0-Tick：到期由世界计时器清除并刷新一次，不做每帧轮询
+	World->GetTimerManager().ClearTimer(ToastTimerHandle);
+	TWeakObjectPtr<UTCUIManagerSubsystem> WeakThis(this);
+	World->GetTimerManager().SetTimer(ToastTimerHandle, [WeakThis]()
+	{
+		if (UTCUIManagerSubsystem* Self = WeakThis.Get())
+		{
+			Self->bToastActive = false;
+			Self->RefreshHUD();
+		}
+	}, FMath::Max(0.5f, DurationSeconds), false);
+}
+
 void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 {
 	if (Event.EventTag == TCTags::WorldEvent::CombatStarted)
@@ -108,7 +181,11 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	}
 
 	FString Entry;
-	if (Event.EventTag == TCTags::Cue::CombatHit)
+	if (Event.EventTag == TCTags::WorldEvent::CombatStarted)
+	{
+		Entry = FString::Printf(TEXT("[战斗开始] 参战 %d 人 · 掷先攻"), Event.PayloadInt);
+	}
+	else if (Event.EventTag == TCTags::Cue::CombatHit)
 	{
 		Entry = FString::Printf(TEXT("[命中] %s -> %s (%s) 造成 %d 点伤害"),
 			*Event.InstigatorId.ToString(), *Event.TargetId.ToString(), *Event.PayloadName.ToString(), Event.PayloadInt);
@@ -347,7 +424,9 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 				}
 				if (const ACharacter* Char = Cast<ACharacter>(Pawn))
 				{
-					View.bIsCrouched = Char->bIsCrouched;
+					// TCUI 不依赖 TCInteraction：用移动组件的蹲伏状态（蹲伏意图/实际蹲伏）即可
+					const UCharacterMovementComponent* MoveComp = Char->GetCharacterMovement();
+					View.bIsCrouched = MoveComp && MoveComp->IsCrouching();
 				}
 			}
 		}

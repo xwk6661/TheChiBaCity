@@ -455,11 +455,21 @@ bool UTCGridSubsystem::IsSnapSweepClear(const FTCSnapCandidate& Candidate, const
 	}
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TCSnapSweep), false);
+	// 关键：必须忽略角色自身胶囊。否则扫掠起点就在自己身上，每次都判定"撞墙"，
+	// 结果全部退化为"足下临时格"，角色永远吸不到格心（历史 bug）。
+	if (AActor* OwnerActor = Candidate.OwnerActor)
+	{
+		Params.AddIgnoredActor(OwnerActor);
+	}
+
 	FHitResult Hit;
 
-	const FVector Start = Candidate.WorldLocation;
-	const FVector End = TargetCenter + FVector(0.f, 0.f, 2.f);
-	const FCollisionShape Shape = FCollisionShape::MakeCapsule(Candidate.CapsuleRadius, Candidate.CapsuleHalfHeight);
+	// 略微抬高起点/终点并收缩胶囊：避免贴地扫掠时与地板/坡面产生"接触命中"误判
+	const FVector Start = Candidate.WorldLocation + FVector(0.f, 0.f, 2.f);
+	const FVector End = TargetCenter + FVector(0.f, 0.f, 4.f);
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+		FMath::Max(8.f, Candidate.CapsuleRadius - 4.f),
+		FMath::Max(16.f, Candidate.CapsuleHalfHeight - 6.f));
 
 	const bool bBlocked = World->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_WorldStatic, Shape, Params);
 	return !bBlocked;

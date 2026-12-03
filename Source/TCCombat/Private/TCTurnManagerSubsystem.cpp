@@ -50,16 +50,60 @@ bool UTCTurnManagerSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 void UTCTurnManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+
+	if (UTCServiceRegistry* Registry = GetWorld() ? GetWorld()->GetSubsystem<UTCServiceRegistry>() : nullptr)
+	{
+		Registry->RegisterService(TCServiceKeys::CombatFeedback, this);
+	}
+
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 初始化完成"));
 }
 
 void UTCTurnManagerSubsystem::Deinitialize()
 {
+	if (UTCServiceRegistry* Registry = GetWorld() ? GetWorld()->GetSubsystem<UTCServiceRegistry>() : nullptr)
+	{
+		Registry->UnregisterService(TCServiceKeys::CombatFeedback, this);
+	}
+
 	InitiativeOrder.Reset();
 	CombatantIds.Reset();
 	ActiveIndex = INDEX_NONE;
 	Phase = ETCCombatPhase::Exploration;
 	Super::Deinitialize();
+}
+
+void UTCTurnManagerSubsystem::PushCombatFeedback(const FText& Message, bool bIsError)
+{
+	EmitFeedback(Message, bIsError);
+}
+
+void UTCTurnManagerSubsystem::EmitFeedback(const FText& Message, bool bIsError)
+{
+	const FLinearColor Color = bIsError
+		? FLinearColor(0.95f, 0.42f, 0.32f, 1.f)
+		: FLinearColor(0.96f, 0.84f, 0.48f, 1.f);
+
+	OnCombatFeedback.Broadcast(Message, Color, bIsError);
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 反馈：%s"), *Message.ToString());
+}
+
+bool UTCTurnManagerSubsystem::CanPlayerAct(int32 PlayerIndex) const
+{
+	if (!InitiativeOrder.IsValidIndex(ActiveIndex))
+	{
+		return false;
+	}
+
+	const FTCInitiativeEntry& Entry = InitiativeOrder[ActiveIndex];
+	if (Entry.PlayerIndex == PlayerIndex)
+	{
+		return true;
+	}
+
+	// 单人 Standalone：允许 P0 代控全队（与服务端校验口径一致）
+	const UWorld* World = GetWorld();
+	return World && World->GetNetMode() == NM_Standalone && PlayerIndex == 0 && Entry.PlayerIndex >= 0;
 }
 
 void UTCTurnManagerSubsystem::SetPhase(ETCCombatPhase NewPhase)
@@ -106,6 +150,19 @@ bool UTCTurnManagerSubsystem::StartEncounter(FName EncounterId, const FTCEntityI
 	}
 
 	BeginTurnAtIndex(0);
+
+	if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+	{
+		FTCWorldEvent StartEvent;
+		StartEvent.EventTag = TCTags::WorldEvent::CombatStarted;
+		StartEvent.InstigatorId = InitiatorId;
+		StartEvent.PayloadName = EncounterId;
+		StartEvent.PayloadInt = InitiativeOrder.Num();
+		Ledger->EmitWorldEvent(StartEvent);
+	}
+
+	EmitFeedback(FText::Format(NSLOCTEXT("TC", "CombatStart", "遭遇战开始：{0} 名参战者，第 1 轮"),
+		FText::AsNumber(InitiativeOrder.Num())), false);
 
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 遭遇 %s 开始：%d 名参战者"), *EncounterId.ToString(), InitiativeOrder.Num());
 	return true;
@@ -199,14 +256,33 @@ void UTCTurnManagerSubsystem::GatherAndSnap(const FTCEntityId& InitiatorId, bool
 			continue;
 		}
 
+		// 进战前强制起身并恢复行走：蹲伏半高会让吸格 Z 少算 36cm，角色会陷进地面
+		if (ACharacter* Character = Cast<ACharacter>(Actor))
+		{
+			if (Character->bIsCrouched)
+			{
+				Character->UnCrouch();
+			}
+			if (UCharacterMovementComponent* MoveComp = Character->GetCharacterMovement())
+			{
+				if (MoveComp->MovementMode == MOVE_None)
+				{
+					MoveComp->SetMovementMode(MOVE_Walking);
+				}
+				MoveComp->StopMovementImmediately();
+			}
+		}
+
 		FTCSnapCandidate Candidate;
 		Candidate.EntityId = Combatant->GetEntityId();
 		Candidate.WorldLocation = Actor->GetActorLocation();
+		Candidate.OwnerActor = Actor;
 
 		if (const ACharacter* Character = Cast<ACharacter>(Actor))
 		{
 			const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
-			Candidate.CapsuleHalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 96.f;
+			// 用未缩放的胶囊半高：蹲伏中的胶囊是缩小的，按它算会把角色放进地板
+			Candidate.CapsuleHalfHeight = Capsule ? Capsule->GetUnscaledCapsuleHalfHeight() : 96.f;
 			Candidate.CapsuleRadius = Capsule ? Capsule->GetScaledCapsuleRadius() : 42.f;
 		}
 
@@ -246,7 +322,7 @@ void UTCTurnManagerSubsystem::GatherAndSnap(const FTCEntityId& InitiatorId, bool
 		float HalfHeight = 96.f;
 		if (const ACharacter* Character = Cast<ACharacter>(Actor))
 		{
-			HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			HalfHeight = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
 		}
 
 		const FVector TargetLocation = Pair.Value.TargetWorldPos + FVector(0.f, 0.f, HalfHeight);
@@ -536,7 +612,7 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	float HalfHeight = 96.f;
 	if (const ACharacter* Character = Cast<ACharacter>(Actor))
 	{
-		HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		HalfHeight = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
 	}
 
 	const FVector FootLocation = Actor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight);
@@ -555,6 +631,10 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	const FTCGridPathResult PathResult = Grid->FindPath(FromCell, Proposal.TargetCell, Budget, Filter);
 	if (!PathResult.bSuccess || PathResult.Path.Num() < 2)
 	{
+		const bool bOutOfBudget = (Budget <= 0);
+		EmitFeedback(bOutOfBudget
+			? NSLOCTEXT("TC", "NoMoveBudget", "移动力已用尽，结束回合后恢复")
+			: NSLOCTEXT("TC", "NoPath", "目标格超出移动范围或被阻挡"), true);
 		UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 移动提案被拒：%s -> %s 无合法路径（预算 %d）"),
 			*FromCell.ToString(), *Proposal.TargetCell.ToString(), Budget);
 		return false;
@@ -661,12 +741,14 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 
 	if (Attributes->GetActionPoints() < 1.f)
 	{
+		EmitFeedback(NSLOCTEXT("TC", "NoActionPoint", "行动点已用尽，结束回合后恢复"), true);
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 攻击被拒：%s 行动已耗尽"), *Entry.EntityId.ToString());
 		return false;
 	}
 
 	if (!Proposal.TargetEntityId.IsValid())
 	{
+		EmitFeedback(NSLOCTEXT("TC", "NoAttackTarget", "没有选中攻击目标"), true);
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 攻击被拒：未指定目标"));
 		return false;
 	}
@@ -793,6 +875,7 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 
 	if (!IsInCombat() || !InitiativeOrder.IsValidIndex(ActiveIndex))
 	{
+		EmitFeedback(NSLOCTEXT("TC", "NotInCombat", "当前不在战斗中"), true);
 		return false;
 	}
 
@@ -801,6 +884,8 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	// 归属校验：只有当前行动者且操控权匹配才可提交（单人模式允许 P0 代控己方）
 	if (!(Entry.EntityId == Proposal.ActorId))
 	{
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "NotActiveActor", "现在是 {0} 的回合"),
+			FText::FromName(Entry.EntityId.Id)), true);
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：%s 不是当前行动者 %s"),
 			*Proposal.ActorId.ToString(), *Entry.EntityId.ToString());
 		return false;
@@ -809,6 +894,7 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && CallerPlayerIndex == 0 && Entry.PlayerIndex >= 0);
 	if (Entry.PlayerIndex != CallerPlayerIndex && !bStandalonePartyControl)
 	{
+		EmitFeedback(NSLOCTEXT("TC", "NotYourTurn", "还没轮到你行动"), true);
 		UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 提案被拒：玩家 %d 无权操控 %s"),
 			CallerPlayerIndex, *Entry.EntityId.ToString());
 		return false;
@@ -930,14 +1016,14 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 	float HalfHeight = 96.f;
 	if (const ACharacter* Char = Cast<ACharacter>(ActiveActor))
 	{
-		HalfHeight = Char->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		HalfHeight = Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
 	}
 
 	const FTCCellCoord ActiveCell = Grid->WorldToCell(ActiveActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
 	if (ActiveCell.IsValid())
 	{
 		const FVector Center = Grid->CellToWorld(ActiveCell) + FVector(0.f, 0.f, 4.f);
-		DrawDebugBox(World, Center, FVector(68.f, 68.f, 3.f), FColor(0, 220, 255), true, -1.f, 0, 3.5f);
+		DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), FColor(0, 220, 255), true, -1.f, 0, 3.5f);
 	}
 
 	// 玩家回合时绘制可达格与敌方位置框
@@ -956,7 +1042,7 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 				continue;
 			}
 			const FVector Center = Grid->CellToWorld(Info.Cell) + FVector(0.f, 0.f, 2.f);
-			DrawDebugBox(World, Center, FVector(64.f, 64.f, 2.f), FColor(60, 210, 110), true, -1.f, 0, 1.5f);
+			DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f - 2.f, TCGridConstants::CellSizeCm * 0.5f - 2.f, 2.f), FColor(60, 210, 110), true, -1.f, 0, 1.5f);
 		}
 	}
 
@@ -975,7 +1061,7 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 				if (EnemyCell.IsValid())
 				{
 					const FVector Center = Grid->CellToWorld(EnemyCell) + FVector(0.f, 0.f, 5.f);
-					DrawDebugBox(World, Center, FVector(68.f, 68.f, 3.f), FColor(235, 65, 65), true, -1.f, 0, 3.0f);
+					DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), FColor(235, 65, 65), true, -1.f, 0, 3.0f);
 				}
 			}
 		}

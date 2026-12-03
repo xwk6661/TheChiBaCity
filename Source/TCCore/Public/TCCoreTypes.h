@@ -7,6 +7,8 @@
 #include "GameplayTagContainer.h"
 #include "TCCoreTypes.generated.h"
 
+class AActor;
+
 /** 检定优势模式（5e 优势/劣势/正常） */
 UENUM(BlueprintType)
 enum class ETCAdvantageMode : uint8
@@ -421,6 +423,10 @@ struct TCCORE_API FTCSnapCandidate
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	float CapsuleRadius = 42.f;
+
+	/** 候选所属 Actor：防穿墙扫掠必须忽略自身胶囊，否则 100% 撞到自己 -> 全部退化为兜底格 */
+	UPROPERTY()
+	TObjectPtr<AActor> OwnerActor = nullptr;
 };
 
 /** 同步给发起者与观战客户端的选项视图模型 */
@@ -455,6 +461,10 @@ struct TCCORE_API FTCDialogueChoiceVM
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	float SuccessChancePct = 0.f;
+
+	/** SUDS 隐式"继续"边（无文本）：UI 不应渲染成选项卡片，改用「继续」按钮推进 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bIsImplicitContinue = false;
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	TArray<FTCModifierBreakdown> Breakdown;

@@ -8,12 +8,26 @@
 #include "TCWorldLedgerSubsystem.h"
 #include "TCSaveSubsystem.h"
 #include "TCServiceRegistry.h"
+#include "TCInterfaces.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCDeterministicRandom.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
+
+namespace
+{
+	/** 把战斗结算结果推给 HUD（拒绝原因/命中/伤害），避免"点了没反应"。
+	 *  经 L0 的 ITCCombatFeedbackSink 解耦：TCRPG(L1) 不反向依赖 TCCombat(L2)。 */
+	void PushCombatFeedback(const UObject* WorldContext, const FText& Message, bool bIsError)
+	{
+		if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(WorldContext))
+		{
+			Sink->PushCombatFeedback(Message, bIsError);
+		}
+	}
+}
 
 UTCGameplayAbility_Attack::UTCGameplayAbility_Attack()
 {
@@ -88,6 +102,9 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 			const int32 Chebyshev = FMath::Max(FMath::Abs(SourceCell.X - TargetCell.X), FMath::Abs(SourceCell.Y - TargetCell.Y));
 			if (Chebyshev > EffectiveRange)
 			{
+				PushCombatFeedback(this, FText::Format(
+					NSLOCTEXT("TC", "OutOfReach", "目标超出触及范围（{0} 格 > {1} 格），先靠近再攻击"),
+					FText::AsNumber(Chebyshev), FText::AsNumber(EffectiveRange)), true);
 				UE_LOG(LogTCRPG, Log, TEXT("[Attack] 目标超出触及（%d 格 > %d），能力中止"), Chebyshev, EffectiveRange);
 				EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 				return;
@@ -97,6 +114,7 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		Vision = Grid->QueryVisionAndCover(SourceActor->GetActorLocation(), TargetActor->GetActorLocation());
 		if (!Vision.bHasLineOfSight || Vision.Cover == ETCCoverLevel::Total)
 		{
+			PushCombatFeedback(this, NSLOCTEXT("TC", "AttackBlocked", "视线被全掩体遮挡，换个位置再攻击"), true);
 			UE_LOG(LogTCRPG, Log, TEXT("[Attack] %s -> %s 被全掩体完全遮挡，攻击中止"),
 				*GetNameSafe(SourceActor), *TargetId.ToString());
 			EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
@@ -170,6 +188,10 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		UE_LOG(LogTCRPG, Log, TEXT("[Attack] %s -> %s 未命中（1d20(%d)+%d=%d < AC %d，掩体=%d）"),
 			*SourceASC->GetOwnerActor()->GetName(), *TargetId.ToString(),
 			HitDie, AttackBonus, HitTotal, TargetAC, static_cast<int32>(Vision.Cover));
+		PushCombatFeedback(this, FText::Format(
+			NSLOCTEXT("TC", "AttackMiss", "未命中：1d20({0}) + {1} = {2} ＜ AC {3}"),
+			FText::AsNumber(HitDie), FText::AsNumber(AttackBonus),
+			FText::AsNumber(HitTotal), FText::AsNumber(TargetAC)), false);
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 		return;
 	}
@@ -204,6 +226,11 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		bCrit ? TEXT("暴击命中") : TEXT("命中"),
 		HitDie, AttackBonus, HitTotal, TargetAC, HighGroundBonus,
 		Damage, *DamageDice.DamageTypeTag.ToString(), TargetAttributes->GetHealth());
+
+	PushCombatFeedback(this, FText::Format(
+		bCrit ? NSLOCTEXT("TC", "AttackCrit", "暴击！造成 {0} 点伤害")
+		      : NSLOCTEXT("TC", "AttackHit", "命中，造成 {0} 点伤害"),
+		FText::AsNumber(Damage)), false);
 
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }

@@ -26,8 +26,11 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnCombatPhaseChanged, ETCCombatPhase /*O
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnTurnStarted, FTCEntityId /*EntityId*/, int32 /*Round*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnTurnEnded, FTCEntityId /*EntityId*/);
 
+/** 战斗操作反馈（拒绝原因 / 结算提示），驱动 HUD 浮动提示 */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnCombatFeedback, FText /*Message*/, FLinearColor /*Color*/, bool /*bIsError*/);
+
 UCLASS()
-class TCCOMBAT_API UTCTurnManagerSubsystem : public UWorldSubsystem
+class TCCOMBAT_API UTCTurnManagerSubsystem : public UWorldSubsystem, public ITCCombatFeedbackSink
 {
 	GENERATED_BODY()
 
@@ -37,6 +40,9 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 
 	virtual void Deinitialize() override;
+
+	// ---- ITCCombatFeedbackSink ----
+	virtual void PushCombatFeedback(const FText& Message, bool bIsError) override;
 
 	/** 仅 Server：触发一场遭遇（吸格 -> 投先攻 -> 进入回合） */
 	bool StartEncounter(FName EncounterId, const FTCEntityId& InitiatorId, bool bIsAmbushSurprise);
@@ -65,9 +71,16 @@ public:
 
 	bool IsEntityInCombat(const FTCEntityId& EntityId) const;
 
+	/** 当前行动者是否可由该玩家操控（单人 Standalone 允许 P0 代控全队） */
+	bool CanPlayerAct(int32 PlayerIndex) const;
+
+	/** 广播一条战斗操作反馈（拒绝原因/结算提示） */
+	void EmitFeedback(const FText& Message, bool bIsError = false);
+
 	FTCOnCombatPhaseChanged OnCombatPhaseChanged;
 	FTCOnTurnStarted OnTurnStarted;
 	FTCOnTurnEnded OnTurnEnded;
+	FTCOnCombatFeedback OnCombatFeedback;
 
 private:
 	void SetPhase(ETCCombatPhase NewPhase);

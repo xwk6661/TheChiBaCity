@@ -11,6 +11,7 @@ class ITCGridQueryService;
 class ITCRuleQueryService;
 class ITCWorldLedgerService;
 class ITCCombatTriggerService;
+class ITCCombatFeedbackSink;
 
 namespace TCServiceKeys
 {
@@ -19,6 +20,7 @@ namespace TCServiceKeys
 	static const FName WorldLedger(TEXT("TC.WorldLedger"));
 	static const FName CombatTrigger(TEXT("TC.CombatTrigger"));
 	static const FName DialogueManager(TEXT("TC.DialogueManager"));
+	static const FName CombatFeedback(TEXT("TC.CombatFeedback"));
 }
 
 UCLASS()
@@ -49,3 +51,4 @@ TCCORE_API ITCGridQueryService* TCGetGridQueryService(const UObject* WorldContex
 TCCORE_API ITCRuleQueryService* TCGetRuleQueryService(const UObject* WorldContextObject);
 TCCORE_API ITCWorldLedgerService* TCGetWorldLedgerService(const UObject* WorldContextObject);
 TCCORE_API ITCCombatTriggerService* TCGetCombatTriggerService(const UObject* WorldContextObject);
+TCCORE_API ITCCombatFeedbackSink* TCGetCombatFeedbackSink(const UObject* WorldContextObject);
