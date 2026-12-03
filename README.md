@@ -1,6 +1,6 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成（2026-12-02 设备B实测）`——单人可玩、SUDS 对话检定闭环、6 机位视觉探针、几何巡检、7 套回归与 `CompileAllBlueprints` 均已通过；
+> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成（2026-12-03 设备B实测）`——单人可玩、SUDS 对话检定闭环、6 机位视觉探针、几何巡检、8 套回归与 `CompileAllBlueprints` 均已通过；
 > M2 剩余：GE `ExecCalc` 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩复核。
 > **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
@@ -108,8 +108,8 @@
   * **关卡**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner；修正台阶接至高台西沿、补给箱/油桶内移、静态小队角色接管不重刷占位缸）。
   * **数据与对话**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`import_dialogue.py` 已导入 `D_VS_GateGuard.sud`（含 `D_VS_GateGuardStrings`）并生成 `DT_Checks_VS`；`NPC_DockGuard_01` 挂载 `Talk` / `Pickpocket` / 尸体 `Loot` 动词，支持被动内心旁白、`Help`/`Guidance` 辅助、白检定锁态/线索解锁与红检定触发遭遇。
   * **战斗与 AI**：角色 `BeginPlay` 自动授予 `UTCGameplayAbility_Attack`（1d20 命中 vs 掩体 AC + 高地 +2 + 暴击双倍骰）；伤害触发专注 CON 豁免打断；`UTCCombatAIComponent` 支持近战/远程追击与攻击；借机攻击反应窗口已接通；伤害仍走 `UTCAttributeSet::ApplyDirectDamage` 过渡路径（`ExecCalc` 资产待 M3）。
-  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动，配 0-Tick 无头安全 `STCHUDOverlayWidget`（顶部探索/战斗状态栏、右侧 DE 滚动对话面板、左下世界事件日志），`Party_Cleric` 自动扇形跟随；角色用圆柱占位网格。
-  * **验收**：7 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 100.5~172.3）。
+  * **单人可玩与 HUD**：`Run_Playable_Demo.bat` 独立窗口启动，配 0-Tick 无头安全 `STCHUDOverlayWidget`（顶部探索/战斗状态栏、右侧 DE 滚动对话面板、左下世界事件日志），`Party_Cleric` 自动扇形跟随；角色接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（`PlaceholderMesh` 仅作无骨骼兜底）。
+  * **验收**：8 套无头回归全 PASS（`Status=PASS`，0 失败）；`SUDSTest` 46/46 PASS；`CompileAllBlueprints` 0 错误 0 警告；几何巡检 15 项 0 问题；6 机位 SceneCapture 探针出图并完成人工审图（亮度 100.5~172.3）。
 * **M2 待办**：`ExecCalc` GE 资产替换过渡直伤、独立 `-game` 5 分钟双路线实机手玩验真。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交，构建产物/本机配置/生成资产均在 `.gitignore` 内。
@@ -130,7 +130,7 @@ TheChiBaCity/
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
 │   ├── TCUI/                      # L3：本地模态栈 / 对话与战斗 HUD 视图模型（0-Tick）
-│   ├── TCAutomation/              # L3：无头回归 Runner + 4 套件 + 视觉探针 + TC.RunRegression
+│   ├── TCAutomation/              # L3：无头回归 Runner + 8 套件 + 视觉探针 + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
@@ -177,7 +177,7 @@ TheChiBaCity/
 |---|---|---|
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
 | 无头启动 | `Scripts\run_headless.bat` | 退出码 0，`Game class is 'TCGameMode'`，IMC 运行时装配成功 |
-| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**7/7** 套件通过（含对话锁态/防 S/L 回退/高地 LOS 借机专注） |
+| 无头回归 | `-game -nullrhi ... -TCRunRegression` | `Regression_Summary.json` → `Status=PASS`，**8/8** 套件通过（含对话锁态/防 S/L 回退/高地 LOS 借机专注/玩家 Pawn 身份与潜行） |
 | SUDS 插件用例 | `-ExecCmds="Automation RunTests SUDSTest; Quit"` | 退出码 0 |
 | 模块自检 | 日志 | 9 个子系统全部 `初始化完成`，`InitGlobalData 完成（GAS 就绪）` |
 | 关卡烘焙 | `Scripts\bake_level.bat bake_vs_dockyard.py` | 幂等重跑成功，产出 `L_VS_DockyardGate.umap`（StarterContent 石板地面/砖墙/海面/码头建筑与照明 + Manny/Quinn 角色） |
@@ -207,6 +207,7 @@ TheChiBaCity/
 | 2026-12-02 | 本次一致性校准：删除"规划态/待制作"旧表述、模块数统一为 11、修正容器/门 pivot 规则、移除不存在的 `BuildPaths` 口径、把 `GridLink`/`CameraFade` 标注为 M5 规划项、补"已知限制" | 全部 |
 | 2026-12-03 | 玩家体验与表现打磨：修复单人 P1 牧师回合卡死、网格 `IgnoredEntities` 反转与移动占格/AI 近距逼近、多动词交互弹窗、油桶 `2d6` 火焰引爆、`WASD` 打断寻路、相机缩放/旋转、HUD 战报/血条/背包、接入 Manny/Quinn + `ABP_Unarmed` 与 StarterContent 码头港场景；全部 7 套回归、SUDS、蓝图编译与 6 机位审图 PASS | README |
 | 2026-12-03 | 操作、镜头与 UI 深度重构：引入独立 CRPG 摄像机 `ATCCameraRigActor`（镜头与角色朝向完全解耦，`WASD` 平移、中键/`Q`/`R` 旋转、滚轮缩放、`F` 回中）；升级 NavMesh 投影点地寻路与目的地路径指示；增加守卫 `[攻击（进入战斗）]` 动词、右键开战、热键栏 `[攻击/开战]` 及战中超距自动接近攻击；按 BG3/DOS2 重排左侧竖排小队头像、顶部战时先攻队列、右上任务目标指引、底部快捷动作栏（含背包抽屉）与右下可折叠日志；编译、`7/7` 回归、SUDS、全工程蓝图编译及实机启动冒烟通过 | README |
+| 2026-12-03 | **修复实机阻断 P0**：关卡静态小队角色被引擎 `AutoPossessAI` 自动附身 `AIController`，导致 `ATCGameMode` 的"无控制器才接管"条件永不成立，玩家拿到 `EntityId` 为空的占位 Pawn，攻击/对话/遭遇全部失效（日志 11 次"找不到遭遇发起者 None"）。修复：`ATCPartyCharacter` 关闭 `AutoPossessAI`、补 `SpawnDefaultPawnAtTransform` 接管路径、空身份兜底回填 `Party_P<index>`；同时开启 `NavAgentProperties.bCanCrouch` 恢复 C 潜行。新增 `VS_PlayerPawnIdentityAndStealth` 套件（身份/注册表/操控归属/潜行/端到端进战）堵住回归盲区，**8/8 PASS** | README/01/03/04/05/06 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 

@@ -27,31 +27,80 @@ ATCGameMode::ATCGameMode()
 	bStartPlayersAsSpectators = false;
 }
 
-APawn* ATCGameMode::SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot)
+ATCPartyCharacter* ATCGameMode::FindTakeoverCandidate(int32 PlayerIndex) const
 {
-	// 静态入图优先：若关卡内已有对应 AssignedPlayerIndex 的小队角色，直接接管而不重复生成占位缸
 	UWorld* World = GetWorld();
-	int32 TargetPlayerIndex = 0;
-	if (const ATCPlayerController* PC = Cast<ATCPlayerController>(NewPlayer))
+	if (!World)
 	{
-		TargetPlayerIndex = PC->PlayerIndex;
+		return nullptr;
 	}
 
-	if (World)
+	ATCPartyCharacter* Best = nullptr;
+	int32 CandidateCount = 0;
+	for (TActorIterator<ATCPartyCharacter> It(World); It; ++It)
 	{
-		for (TActorIterator<ATCPartyCharacter> It(World); It; ++It)
+		ATCPartyCharacter* Existing = *It;
+		if (!IsValid(Existing))
 		{
-			ATCPartyCharacter* Existing = *It;
-			if (IsValid(Existing) && !Existing->GetController() && Existing->GetAssignedPlayerIndex() == TargetPlayerIndex)
-			{
-				UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 玩家 %d 接管静态小队角色 %s"),
-					TargetPlayerIndex, *Existing->GetEntityId().ToString());
-				return Existing;
-			}
+			continue;
+		}
+
+		++CandidateCount;
+		UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 候选小队角色 %s（entity=%s, index=%d, controller=%s）"),
+			*Existing->GetName(), *Existing->GetEntityId().ToString(),
+			Existing->GetAssignedPlayerIndex(), *GetNameSafe(Existing->GetController()));
+
+		// 只接管"未被人操控且 EntityId 有效"的静态角色，避免接管空身份的占位体
+		if (Existing->GetController() != nullptr || !Existing->GetEntityId().IsValid())
+		{
+			continue;
+		}
+
+		if (Existing->GetAssignedPlayerIndex() == PlayerIndex)
+		{
+			Best = Existing;
+			break;
 		}
 	}
 
+	UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 玩家 %d 接管查询：候选 %d 个，命中 %s"),
+		PlayerIndex, CandidateCount, Best ? *Best->GetEntityId().ToString() : TEXT("无"));
+	return Best;
+}
+
+APawn* ATCGameMode::SpawnDefaultPawnFor_Implementation(AController* NewPlayer, AActor* StartSpot)
+{
+	// 静态入图优先：若关卡内已有对应 AssignedPlayerIndex 的小队角色，直接接管而不重复生成占位缸
+	const ATCPlayerController* PC = Cast<ATCPlayerController>(NewPlayer);
+	const int32 TargetPlayerIndex = PC ? PC->PlayerIndex : 0;
+
+	if (ATCPartyCharacter* Existing = FindTakeoverCandidate(TargetPlayerIndex))
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 玩家 %d 接管静态小队角色 %s（SpawnDefaultPawnFor）"),
+			TargetPlayerIndex, *Existing->GetEntityId().ToString());
+		return Existing;
+	}
+
 	return Super::SpawnDefaultPawnFor_Implementation(NewPlayer, StartSpot);
+}
+
+APawn* ATCGameMode::SpawnDefaultPawnAtTransform_Implementation(AController* NewPlayer, const FTransform& SpawnTransform)
+{
+	// UE 5.6 的 RestartPlayer 在部分路径直接走 SpawnDefaultPawnAtTransform，必须同样做静态接管，
+	// 否则会生成 EntityId 为空的占位角色（历史 bug：实机攻击/对话全部失效）
+	const ATCPlayerController* PC = Cast<ATCPlayerController>(NewPlayer);
+	const int32 TargetPlayerIndex = PC ? PC->PlayerIndex : 0;
+
+	if (ATCPartyCharacter* Existing = FindTakeoverCandidate(TargetPlayerIndex))
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[GameMode] 玩家 %d 接管静态小队角色 %s（SpawnDefaultPawnAtTransform）"),
+			TargetPlayerIndex, *Existing->GetEntityId().ToString());
+		return Existing;
+	}
+
+	UE_LOG(LogTCInteraction, Warning, TEXT("[GameMode] 玩家 %d 未找到可接管的静态小队角色，回退为生成占位 Pawn（EntityId 将为空）"),
+		TargetPlayerIndex);
+	return Super::SpawnDefaultPawnAtTransform_Implementation(NewPlayer, SpawnTransform);
 }
 
 void ATCGameMode::SetupPartyFollow()

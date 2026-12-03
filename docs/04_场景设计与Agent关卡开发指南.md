@@ -72,7 +72,7 @@ World Outliner (L_<AreaName>.umap)
 6. **自动保存与导航口径**：
    * 脚本结尾调用 `unreal.LevelEditorSubsystem.save_current_level()` 保存 `.umap`。
    * **不在脚本里 `BuildPaths`**：项目 `NavMesh` 为 `Runtime Generation = Dynamic`，运行时按 `NavMeshBoundsVolume` 自动生成；
-     战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 200 格）。
+     战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 225 格）。
 7. **灯光与曝光基线（白盒）**：方向光必须 `Mobility = Movable`（不烘焙光照贴图），`Intensity = 10 lux`（UE 默认，超出会自动曝光钳制导致全白）；
    朝向用**逐字段赋值** `pitch=-50 / yaw=35 / roll=0`；配 `SkyAtmosphere` + `SkyLight(实时捕获)` + 无界 `PostProcessVolume(AutoExposureBias=-1.3)`；
    地面/掩体用 `WorldGridMaterial` 灰色网格便于判读。
@@ -89,7 +89,7 @@ World Outliner (L_<AreaName>.umap)
    * 全关卡 `EntityId` / `Guid` 无重复；
    * 全部地面无 `NoCollision` 漏洞；
    * **`Grid ↔ NavMesh` 一致性通过**：`TCGrid` 全部可通行格中心点均位于有效 `NavMesh` 内（误差 `< 25cm`），楼梯连接处上下层 `GridLink` 双向可达；
-   * 角色当前用 **圆柱占位网格**（`PlaceholderMesh`，无骨骼/动画），0 悬空/陷地；接入正式 `SK_Mannequin` 后替换该组件，禁止改动受保护骨架资产。
+   * 角色已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`（阵营分色由动态材质实例处理），`PlaceholderMesh` 仅在骨骼网格加载失败时兜底显示，0 悬空/陷地；禁止改动受保护骨架资产。
 2. **全量蓝图编译**：
    ```powershell
    & "$env:UE_ENGINE_ROOT\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectRoot>\TheChiBaCity.uproject" -run=CompileAllBlueprints -unattended -nullrhi -nosplash

@@ -47,6 +47,12 @@ ATCCharacterBase::ATCCharacterBase()
 		Movement->RotationRate = FRotator(0.f, 480.f, 0.f);
 		Movement->MaxWalkSpeed = 300.f;
 		Movement->BrakingDecelerationWalking = 2000.f;
+
+		// 潜行：NavAgent 未开 bCanCrouch 时 Crouch() 会被引擎直接拒绝（历史 bug：C 键完全无效）
+		Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
+		Movement->SetCrouchedHalfHeight(60.f);
+		Movement->MaxWalkSpeedCrouched = 150.f;
+		Movement->bCanWalkOffLedgesWhenCrouching = true;
 	}
 
 	AbilitySystemComponent = CreateDefaultSubobject<UTCAbilitySystemComponent>(TEXT("AbilitySystem"));

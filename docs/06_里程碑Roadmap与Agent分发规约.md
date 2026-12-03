@@ -28,12 +28,12 @@
 * **可验证验收标准（设备B 实测证据）**：
   - [x] `Scripts/build.bat` 全量编译退出码 `0`（`Result: Succeeded`，114 actions / 61s；增量 4~16s）。
   - [x] `-game -nullrhi -unattended -nosplash` 启动空白图退出码 `0`，日志 `Game class is 'TCGameMode'`、9 个子系统初始化完成。
-  - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（M0 当时 3/3 套件；现为 4 套）。
+  - [x] `TC.RunRegression` 输出 `Saved/TheChiBaCity/Regression_Summary.json` → `Status=PASS`（M0 当时 3/3 套件；现为 8 套）。
   - [x] 原生 `-ExecCmds="Automation RunTests SUDSTest; Quit"` 全部 PASS（46/46，0 失败）。
 
 ### M1：契约冻结、服务端 GAS 骨架与双态空间底座（对齐 Gate 1）— 🟡 骨架已落地，待补资产与联机冒烟
 * **并行任务分配**：
-  * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、6 大服务接口及 `FTCGameplayTags`。
+  * **架构锁定**：`TCCore` 冻结 [02](02_模块接口与数据契约.md) 全部结构、7 个跨模块接口（含 `ITCCombatant`）及 `FTCGameplayTags`。
   * **Agent-RPG**：`UTCAttributeSet`（复制+钳位）、`UTCAbilitySystemComponent`（`Mixed`/`Minimal` 分级）、`UTCDnDRuleLibrary`（确定性 `CityHash64` 掷骰与优势抵消）。
   * **Agent-Grid**：`ATCGridVolume`、`UTCGridSubsystem`（`150cm` 稀疏多层 + **`AllocateCombatSnapCells` 防穿墙吸格**）与高度 A*。
   * **Agent-World**：`UTCWorldLedgerSubsystem`、`UTCSaveSubsystem`（Delta Save + `.tmp/.bak` + Checksum + `TryGet*`）、`UTCSceneSetupSubsystem`（Find-Or-Spawn + 唯一 ID 断言）。
@@ -48,18 +48,18 @@
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
   * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、6 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
-  * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友） vs 2 名守卫（地面守卫 + 高台弩手）；当前用圆柱占位网格，正式 `SK_Mannequin` 接入后替换。
+  * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友） vs 2 名守卫（地面守卫 + 高台弩手）；已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`。
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
-  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
+  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
   - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
   - [x] **战斗链路**：原生 Infinite 状态 GE（Prone/Poisoned/半掩体/四分之三掩体）+ ServerOnly 攻击能力接入 `SubmitProposal`。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
   - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（59~158，无全黑/过曝）。
   - [x] **渲染基线修复**：方向光朝向/强度（10 lux）+ 后处理曝光（-1.3EV）+ 灰色网格材质；黑屏与过曝两个阻断问题已闭环。
-  - [x] **无头回归 PASS（当前 7 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`。
+  - [x] **无头回归 PASS（当前 8 套）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`（玩家 Pawn 接管/EntityId/注册表/潜行/端到端进战）。
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
   - [x] **6 张探针图人工核验**：已完成 6 机位审图（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
   - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（在已落地 HUD 与对话上完整走一遍实机交互体验）。
