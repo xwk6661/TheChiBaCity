@@ -78,23 +78,25 @@
 | SUDS 源 | `E:\llmUsage\UnrealEngine\UE-SUDS`（`SUDS-master/` 与上层 `Source/` 拆散）；另有 `E:\llmUsage\Unreal_mcp` / `EngineWire`（历史归档记录） |
 | 磁盘 | 记录值：`C:` 余 15.5GB、`D:` 112.3GB、`E:` 152.9GB |
 
-### 5.3 设备B（当前设备实测，2026-12-02）
+### 5.3 设备B（当前设备，2026-12-03 复测）
 
-| 项 | 实测结论 | 处理动作 |
+> 本节以 **2026-12-03 实测**为准；12-02 的旧值若已失效，在「备注」列显式标注，避免新旧两套环境事实并存。
+
+| 项 | 2026-12-03 实测 | 备注 / 处理动作 |
 |---|---|---|
-| 主机/系统 | `LAPTOP-OJV03A5F`；Windows 10 家庭中文版 19045 x64；12 逻辑核 / 15.6GB RAM | 两端编译均须 `-WaitMutex -NoHotReload`；并发 6 需结合 16GB 内存观察 |
-| 工程根 | `E:\E-Download\TheChiBaCity`（**2026-12-02 已落地**：`.uproject` + `Source/`（11 模块）+ `Config/` + `Plugins/SUDS` + `Scripts/` + `Content/`，已 `git init` 并提交） | 与A端通过版本控制同步，禁止直接复制A端本机配置 |
-| 引擎 | `F:\UnrealEngine\UE_5.6`，`Build.version` = 5.6.1 / CL `44394996` / `++UE5+Release-5.6`；**`D:\UnrealEngine` 不存在** | A端 `D:` 路径在B端无效；脚本只读 `UE_ENGINE_ROOT`，环境变量未设时按 A→B 顺序探测回退 |
-| `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | **已设置**：用户级 `UE_ENGINE_ROOT=F:\UnrealEngine\UE_5.6`；用户级 `UE_SDKS_ROOT=E:\UE_AutoSDK`（UBT 实测识别 `VS2022\14.44.35219` + WinSDK 10.0.26100.0） | 保留 AutoSDK 变量，**均不入仓库** |
-| 工具链 | `vswhere.exe` 存在但查询返回空；`C:/D:/F:` 常见路径下无 VS2022。`E:\UE_AutoSDK\HostWin64\Win64\{VS2022\14.44.35207, DIA SDK\VS2022}` 存在，`cl.exe` 可找到 | B端依赖 AutoSDK 供 UBT 使用；不沿用A端“VS2022 已注册”结论，M0 以 `Build.bat` 全量 0 错误为准 |
-| `BuildConfiguration.xml` | **已写入** `bAllowUBAExecutor=false`、`MaxParallelActions=6`、`MemoryPerActionBytes=0`（原空配置已备份为 `.bak_20261202`） | 实测 114 actions 并行 61s 完成，无 UBA 卡死 |
-| 磁盘 | `C:` 余 20.7GB、`D:` 45.5GB、`E:` 34.9GB、`F:` 218.5GB；物理盘为两块 NVMe SSD（盘符映射未逐一验证） | 工程与 `Intermediate/` 只放 `E:`/`F:`；`C:` 空间紧张，禁止放构建产物；B端可优先考虑 `F:` 做联接 |
-| SUDS 源 | **已组装** `Plugins/SUDS`（外部源 `https://github.com/sinbad/SUDS`，commit `8b36640df715cfb703746bb032140bad0766f2de`，2026-11-12）；`SUDS`/`SUDSEditor`/`SUDSTest` 三模块随工程编译通过 | 版本锚点登记于本节；A端按同一 URL + commit 取件，两端跑 `SUDSTest` 校验 |
-| MCP / 外部插件 | `E:\llmUsage\Unreal_mcp` 不存在；无 `EngineWire`。旧 CausalWorld(B) 的 `.uproject` 仍保留A端 `AdditionalPluginDirectories` 与 `EngineWire` 声明（路径已失效，属历史坑） | 新工程 `.uproject` 禁止写死A端插件目录；确需保留声明时在 Target.cs 条件禁用；本机 MCP/插件配置不入库 |
+| 主机/系统 | `LAPTOP-OJV03A5F`；Windows 10 家庭中文版 19045 x64；12 逻辑核 / 15.6GB RAM | 与 12-02 一致；编译仍须 `-WaitMutex -NoHotReload` |
+| 工程根 | `E:\llmUsage\TheChiBaCity` | 12-02 曾在 `E:\E-Download\TheChiBaCity`，现已迁移；与A端靠版本控制同步，禁止复制本机配置 |
+| 引擎 | `D:\UnrealEngine\UE_5.6`，`Build.version` = 5.6.1 / CL `44394996` / `++UE5+Release-5.6` | **12-02 记录的 `F:\UnrealEngine\UE_5.6` 已不存在**，本机布局回到与 §5.2 设备A一致；脚本按 `UE_ENGINE_ROOT` → `D:` → `F:` 探测 |
+| `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | 用户级 `UE_ENGINE_ROOT` **未设置**（脚本回退命中 `D:`）；`UE_SDKS_ROOT=E:\UE_AutoSDK` 也不存在 | 不强制设置；任何脚本不得写死盘符；**均不入仓库** |
+| 工具链 | VS2022 `D:\Program Files\Microsoft Visual Studio\2022`（MSVC `14.44.35207` + WinSDK `10.0.26100.0`），`vswhere` 可查 | 12-02 走的 AutoSDK 方案本机已不适用；UBT 报「非首选编译器版本」仅为告警，`Build.bat` 0 错误为准 |
+| `BuildConfiguration.xml` | `bAllowUBAExecutor=false`、`MaxParallelActions=8`、`MemoryPerActionBytes=0`、`bUseUnityBuild=true`、`bUseAdaptiveUnityBuild=true` | 12-02 的 `6` 已按 12 逻辑核上调；原文件备份为 `BuildConfiguration.xml.bak_20261203_2016`；实测增量编译 **5~8s** |
+| 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量 C 16G / D 112G / E 147G | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘 |
+| SUDS 源 | `Plugins/SUDS` @ `https://github.com/sinbad/SUDS` commit `8b36640df715cfb703746bb032140bad0766f2de`，3 模块编译通过 | 与 12-02 一致，版本锚点不变 |
+| MCP / 外部插件 | `E:\llmUsage\Unreal_mcp` 目录仍在但 `.uproject` **未引用**；无 `EngineWire`，未写死本机插件目录 | 与 12-02 一致；本机 MCP/插件配置不入库 |
 
 ### 5.4 隔离铁律
 
-1. **禁止写死盘符**：共享脚本与文档只用 `<ProjectRoot>` / `<UE_ENGINE_ROOT>` 占位；`D:`/`F:` 仅出现在各端环境表中，探测顺序为 `UE_ENGINE_ROOT` → `D:\UnrealEngine\UE_5.6`(A) → `F:\UnrealEngine\UE_5.6`(B)。
+1. **禁止写死盘符**：共享脚本与文档只用 `<ProjectRoot>` / `<UE_ENGINE_ROOT>` 占位；`D:`/`F:` 仅出现在各端环境表中，探测顺序为 `UE_ENGINE_ROOT` → `D:\UnrealEngine\UE_5.6` → `F:\UnrealEngine\UE_5.6`（历史回退，当前两端均命中 `D:`）。
 2. **环境变量本地化**：`UE_ENGINE_ROOT`、`UE_SDKS_ROOT`、`BuildConfiguration.xml`、AutoSDK、MCP/EngineWire 配置一律各端本地维护并忽略提交。
 3. **插件靠外部版本锚点同步**：SUDS 以外部仓库的**固定 URL + Commit/Tag** 为唯一版本源（选定后登记到本节）；两端各自获取并组装到 `Plugins/SUDS/`，用 `SUDSTest` 校验，不引用对方本机路径。
 4. **表述规范**：后续文档写“设备A/设备B”；单独出现“本机”时指读者当前所在设备，环境结论必须附实测日期与设备名。
@@ -105,7 +107,7 @@
 * **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` PASS。
 * **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行。
 * **M2 / M3 核心重构已交付**：
-  * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
+  * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 **200** 战斗格，2026-12-03 实测 / 4 出生点 / 6 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
   * **战斗规则与前后台重构**：
     * 补齐 GAS `UTCDamageExecution` (`ExecCalc`)、`UTCGE_Damage_Instant`、`UTCGE_Healing_Instant` 与 UE 5.6 `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Bless`/`Burning`/`Dodging`/`Disengaged`/`Prone`/`HighGround`），`UTCAttributeSet` 支持 `TempHealth` 优先吸收伤害与 `Dash` 移动上限翻倍；
     * 新增 `UTCCombatActionCatalog`（13 个动作与法术：`Attack`、`RangedAttack`、`PowerStrike`、`Shove`、`SacredFlame`、`CureWounds`、`HealingWord`、`Bless`、`FireBomb` 1 格 AoE、`UsePotion`、`Dash`、`Disengage`、`Dodge`）及 `UTCItemCatalog`（14 件物品与装备系统：武器/护甲/盾牌/饰品自动重算 AC 与武器骰），并实现全 5e 优势/劣势抵消、高地 `+2`、半/3/4/全掩体、祝福 `+1d4` 与燃烧 `1d4` 回合初结算；
@@ -115,6 +117,12 @@
     * 场景角色接入屏幕空间 `UWidgetComponent` 头顶动态血条与状态铭牌（`-nullrhi`/`-TCVisualProbes` 下自动跳过）。
   * **潜行姿态**：`bCanCrouch` + 胶囊蹲伏 + `ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇。
   * **验收**：**9** 套无头回归全 PASS（`Status=PASS`，`SuiteCount=9`，`FailureCount=0`）；`CompileAllBlueprints` 0 错误 0 警告；6 机位 SceneCapture 探针退出码 0；战斗 HUD / 背包 / 角色属性 1600×900 实机截图核验通过。
+* **2026-12-03 实机 P0 修复（战斗视线 / 可行走烘焙）**：实机复现「点击敌人无反应」「移动范围只有一条走廊」两个阻断问题，根因与处置：
+  * **攻击恒判全掩体**：`UTCTacticalVisionService::QueryVisionAndCover` 的采样射线从「脚底+90/150cm」射向目标胸/头，端点落在目标胶囊内部；角色胶囊对 `ECC_TC_CombatLOS`（`GameTraceChannel1`，默认 Block）是阻挡体，6/6 采样全遮挡 → 任何攻击都返回 `TotalCover`，反馈固定为「视线被全掩体阻挡」。修复：`ATCCharacterBase` 构造中对胶囊 `SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore)`（5e 语义下角色不作为掩体）。修复后同一场景反馈恢复正常：「超出触及/射程（3 格 > 1 格）」。
+  * **移动范围退化成 1 格宽走廊**：`UTCGridSubsystem::IsCellBlockedByObstacle` 用 `ECC_WorldStatic` **通道**做重叠查询，而 `Pawn` 胶囊对该通道为 Block；网格烘焙发生在 `BeginPlay`（小队正站在棋盘上），于是每个角色 120×120×180 的探测盒把自身与相邻格永久烘成不可行走。修复：改为 `OverlapMultiByObjectType`（仅 `WorldStatic` + `WorldDynamic`），Pawn 自然排除。实测同一格位可达格 **18 → 36**，被误判的邻格与对角邻格全部恢复，`RefreshDynamicObstacles` 的「可通行性变化」由 3 降为 0。
+  * 新增 `-TCTurnDiag` 命令行开关（`UTCTurnManagerSubsystem`）：玩家回合开始时打印所在格、预算、可达格数、8 向邻格 `walkable/occupant/代价` 与不可走格的**阻挡 Actor 名单**；移动提案被拒时额外打印目标格诊断与无预算上限寻路结果。默认静默，仅在带参时输出。
+  * 补齐生成资产：`Content/Data/DT_Skills.uasset` / `DT_Backgrounds.uasset` 原缺失（仅 CSV），日志持续报 `Failed to find object` 且角色表 18 技能为空；已跑 `import_data_tables.py` 生成（产物按 §5.6 不入库）。
+  * **验收**：`Scripts/build.bat` 退出码 0；无头回归 `Status=PASS` / `SuiteCount=9` / `FailureCount=0`；`-TCDemoCombat` 实跑确认守方与玩家攻击不再被全掩体拦截、可走范围恢复正常。
 * **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验（含装备/卸装/消耗品/拾取/存读档/取消专注 Server RPC）、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
@@ -198,7 +206,8 @@ TheChiBaCity/
 > **联调/截图入口（仅带参生效，不影响正常启动）**：
 > `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
 > `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句；`-TCDemoCombat` 自动触发 `Enc_VS_DockGate` 并演示悬停预测卡片；
-> `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态。
+> `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态；
+> `-TCTurnDiag` 打印玩家回合的网格诊断（所在格 / 预算 / 可达格数 / 8 向邻格 `walkable·occupant·代价` / 不可走格的阻挡 Actor），默认关闭。
 > 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
 
 ### 6.1 已通过的门禁证据
@@ -210,14 +219,17 @@ TheChiBaCity/
 | 蓝图编译 | `-run=CompileAllBlueprints -unattended -nullrhi` | `0 errors, 0 warnings, 0 failed to load` |
 | 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / 贴底对话控制台 / 背包装备 `[I]` / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 |
 | 战斗与 UI 实机核验 | `-TCHudShot -TCDemoCombat` / `-TCDemoInventory` / `-TCDemoCharSheet` | 悬停预测卡（命中%/豁免 DC/掩体提示）、动作经济栏（`结束回合 [Space]` 无遮挡）、3 栏纸娃娃背包装备、18 项技能与内心声线角色表 1600×900 截图核验通过 |
+| 战斗视线与可走范围修复 | `-TCDemoCombat` 实跑 + 回归 | 攻击不再误判「全掩体」（反馈改为正常射程提示）；同一格位可达格 `18 → 36`，`RefreshDynamicObstacles` 变化数 `3 → 0`；回归 9/9 PASS |
 | 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/` |
-| 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（225 格 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
+| 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（当时 225 格；2026-12-03 重烘焙实测 **200** 格，以运行日志 `[Grid] 烘焙单元 N 个` 为准 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
 
 ### 6.2 已知限制（当前版本）
 
 1. **骨骼动画待丰富**：已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed` 与 `ABP_Crouch`；暂缺武器/法术手部装备模型与专属施法/投掷蒙太奇。
 2. **联机未验证**：代码路径已按 Listen Server 权威与 `AssignedPlayerIndex` 归属校验实现（单人 `NM_Standalone` 允许 P0 代控小队队友），未做 2 人 PIE 冒烟。
 3. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向；`Scripts/*.bat` 已统一为纯 ASCII 英文输出。
+4. **先攻条数值与小队卡不一致（🟡 待修）**：同一角色在顶部先攻条与左侧小队卡上可能显示不同的 HP/AC（如 `19/19 AC12` 与 `20/20 AC16`），属 UI 取数时机/缓存问题，不影响战斗结算。
+5. **本机 UBT 会把编译错误报成 `Exited with error code 5`（🟡 环境问题）**：`Compile/Link [x64] xxx: Exited with error code 5` 未必是权限问题，真实报错（如 `error C2027`）被吞掉。排查方式：手动执行 `cl.exe @"<Module>/<File>.cpp.obj.rsp"`（工作目录 `%UE_ENGINE_ROOT%\Engine\Source`）即可看到真实错误；重启可清除该状态。
 
 ---
 
@@ -235,11 +247,11 @@ TheChiBaCity/
 | 2026-12-03 | **修复对话接线断链 P1**：`D_VS_GateGuard` 资产已导入且单元回归 PASS，但 `bake_vs_dockyard.py` 未给 `NPC_DockGuard_01` 写 `DialogueScriptPath`，`Talk` 动词因空路径被 `GetAffordanceOptions` 过滤，实机永远点不出"交谈"。修复：烘焙脚本写入脚本路径并重烘焙（Actor 数/实体/格数不变，.umap 仅增 163B），`VS_LevelBakeAndGridCoverage` 增加"至少 1 个 NPC 具备可加载脚本 + Talk 动词"断言。同时校准 SceneCapture 固定曝光 `11.3 -> 10.8`、统一亮度判据为 `150~200`，并校正文档中方向光 `10 -> 4.5 lux`、PP `-1.3 -> -1.6` 的旧值 | README/04/05/06 |
 | 2026-12-03 | **UI 重构 + 蹲伏动画 + 战斗修复**：① HUD 按 CausalWorld 视觉语言重写（黑曜石/暖金/投影、标题横幅+徽章、卡片+强调条、检定 pill、浮动提示），对话改为贴底 960×344 电影化控制台；② 蹲伏接入 `ABP_Crouch` + 起身/下蹲过渡蒙太奇（资产自 CausalWorld 移植到 `Content/Combat/Animations/Crouch/`）；③ **吸格不落格心根因**：防穿墙扫掠未忽略自身胶囊 → 100% 退化为"足下临时格"，修复后 `fallback=0` 且回归新增"脚底距格心 ≤5cm"断言；④ 沿格移动重写（精确到点 + 平滑转向 + 终点吸附），攻击/移动被拒时给出中文浮动提示；⑤ 批处理脚本转纯 ASCII（cmd 按 OEM 码页解析中文会断行并误重定向） | README/03/05 |
 
+| 2026-12-03 | **实机 P0 修复（战斗视线 / 可走范围）+ 环境与构建**：① `QueryVisionAndCover` 采样射线命中目标自身胶囊导致攻击恒判「全掩体」，改为角色胶囊忽略 `ECC_TC_CombatLOS`；② `IsCellBlockedByObstacle` 用 `ECC_WorldStatic` 通道查询，把 `BeginPlay` 时刻站在场上的小队角色烘成障碍，可走范围退化为 1 格宽走廊，改为按对象类型（`WorldStatic`/`WorldDynamic`）查询；③ 新增 `-TCTurnDiag` 网格诊断开关；④ 补齐 `DT_Skills`/`DT_Backgrounds` 生成资产；⑤ 环境实测纠错：`E:` 为机械盘（原「两块 NVMe」结论作废）、工程迁至 `E:\llmUsage\TheChiBaCity`、引擎回到 `D:` 布局、`Intermediate` Junction 至 `D:`、UBT 并发 `2→8` / `MemoryPerActionBytes=0` | 全部 |
 | 2026-12-03 | **全量一致性校准 + 仓库整理**：同步 HUD 重构 / 蹲伏姿态 / 战斗反馈 / 吸格修复的当前实现；`TCCore` 接口数 7→8（新增 `ITCCombatFeedbackSink`）并在 `02` 补齐契约；`03` 补「流程 C 操作拒绝与反馈」与吸格扫掠红线；`04/05/06` 同步资产入库与门禁项；README 新增 §5.6 版本控制与 Git LFS 规约、§6.0 联调截图入口、§6.1 三条视觉证据行；`.gitignore` 按 UE 标准重写、`.gitattributes` 启用 Git LFS | 全部 |
 | 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
-
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。
 3. 文档提到的类/命令必须能在 `Source/` 或 `Scripts/` 里 grep 到；查不到的一律标 `⏳ 规划项`。

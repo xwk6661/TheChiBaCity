@@ -21,6 +21,7 @@
 #include "TCLog.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
@@ -591,6 +592,63 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 
 	RefreshCombatGridVisuals();
 
+	// 诊断（仅在 -TCTurnDiag 命令行开关下启用）：打印"当前所在格 + 可达规模 + 8 向邻格可用性 + 阻挡来源"，
+	// 用于区分"移动范围被地形烘焙判死"与"占格/预算逻辑"两类问题（HUD 只显示绿格，无法自证）。
+	if (Entry.PlayerIndex >= 0 && Registry && FParse::Param(FCommandLine::Get(), TEXT("TCTurnDiag")))
+	{
+		if (UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>())
+		{
+			if (const AActor* Actor = Registry->FindCharacter(Entry.EntityId))
+			{
+				const FTCCellCoord SelfCell = Grid->WorldToCell(GetActorFootWorldPos(Actor));
+				const UTCAttributeSet* Attrs = Registry->FindAttributeSet(Entry.EntityId);
+				const int32 Budget = Attrs ? FMath::RoundToInt(Attrs->GetMovementBudgetUnits()) : 0;
+				FTCGridPathFilter Filter;
+				Filter.IgnoredEntities.Add(Entry.EntityId);
+				const TArray<FTCReachableCellInfo> Reachable = Grid->QueryReachableCells(SelfCell, Budget, Filter);
+
+				UE_LOG(LogTCCombat, Log, TEXT("[TurnDiag] %s 位于 %s，预算 %d，可达 %d 格（含自身）"),
+					*Entry.EntityId.ToString(), *SelfCell.ToString(), Budget, Reachable.Num());
+
+				TArray<FTCGridNeighbor> Neighbors;
+				Grid->GetNeighbors(SelfCell, Neighbors);
+				for (const FTCGridNeighbor& Neighbor : Neighbors)
+				{
+					const FTCGridCellData* Cell = Grid->GetCell(Neighbor.Coord);
+					UE_LOG(LogTCCombat, Log, TEXT("[TurnDiag]   邻格 %s walkable=%d occupant=%s 代价=%d"),
+						*Neighbor.Coord.ToString(),
+						(Cell && Cell->bWalkable) ? 1 : 0,
+						(Cell && Cell->OccupantId.IsValid()) ? *Cell->OccupantId.ToString() : TEXT("无"),
+						Neighbor.CostUnits + Neighbor.ClimbBonus);
+
+					// 不可走且无占格 → 说明是烘焙期 IsCellBlockedByObstacle 判死的，这里反查到底是哪个 Actor
+					if (Cell && !Cell->bWalkable)
+					{
+						TArray<FOverlapResult> Overlaps;
+						FCollisionQueryParams ProbeParams(SCENE_QUERY_STAT(TCDiagCellBlock), false);
+						const FCollisionShape ProbeShape = FCollisionShape::MakeBox(FVector(
+							TCGridConstants::CellSizeCm * 0.4f,
+							TCGridConstants::CellSizeCm * 0.4f,
+							90.f));
+						World->OverlapMultiByChannel(Overlaps, Cell->Center + FVector(0.f, 0.f, 95.f),
+							FQuat::Identity, ECC_WorldStatic, ProbeShape, ProbeParams);
+
+						TArray<FString> ActorNames;
+						for (const FOverlapResult& Overlap : Overlaps)
+						{
+							if (const AActor* Blocker = Overlap.GetActor())
+							{
+								ActorNames.AddUnique(GetNameSafe(Blocker));
+							}
+						}
+						UE_LOG(LogTCCombat, Log, TEXT("[TurnDiag]     阻挡来源(%d)：%s"),
+							Overlaps.Num(), *FString::Join(ActorNames, TEXT(", ")));
+					}
+				}
+			}
+		}
+	}
+
 	// AI 回合：交给 AI 组件自行结束回合
 	if (Entry.PlayerIndex < 0 && Registry)
 	{
@@ -708,6 +766,31 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 			: NSLOCTEXT("TC", "NoPath", "目标格超出移动范围或被阻挡"), true);
 		UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 移动提案被拒：%s -> %s 无合法路径（预算 %d）"),
 			*FromCell.ToString(), *Proposal.TargetCell.ToString(), Budget);
+
+		// 诊断：区分"格不存在 / 不可行走 / 被实体占格 / 预算不足 / 真的绕不过去"，
+		// 否则前端只能看到笼统的"被阻挡"，无法定位是地形烘焙还是占格逻辑的问题。
+		if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
+		{
+			if (const FTCGridCellData* TargetData = GridSubsystem->GetCell(Proposal.TargetCell))
+			{
+				UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 目标格诊断：walkable=%d difficult=%d occupant=%s floorZ=%.1f"),
+					TargetData->bWalkable ? 1 : 0, TargetData->bDifficultTerrain ? 1 : 0,
+					*TargetData->OccupantId.ToString(), TargetData->FloorZ);
+			}
+			else
+			{
+				UE_LOG(LogTCCombat, Warning, TEXT("[TurnManager] 目标格诊断：网格中不存在该单元（坐标越界或未烘焙）"));
+			}
+
+			FTCGridPathFilter ProbeFilter = Filter;
+			const TArray<FTCReachableCellInfo> Reachable = Grid->QueryReachableCells(FromCell, Budget, ProbeFilter);
+			UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 可达诊断：从 %s 起 Budget=%d 共 %d 格可达（含起点）"),
+				*FromCell.ToString(), Budget, Reachable.Num());
+
+			const FTCGridPathResult ProbePath = Grid->FindPath(FromCell, Proposal.TargetCell, 0, ProbeFilter);
+			UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 无预算上限寻路：%s（路径段数 %d，代价 %d）"),
+				ProbePath.bSuccess ? TEXT("通") : TEXT("不通"), ProbePath.Path.Num(), ProbePath.TotalCostUnits);
+		}
 		return false;
 	}
 

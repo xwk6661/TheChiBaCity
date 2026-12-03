@@ -51,7 +51,7 @@ World Outliner (L_<AreaName>.umap)
 └── 05_Probe_Cameras           # 固定验收机位 ACameraActor (命名 Probe_01_* ~ Probe_06_*)
 ```
 
-### 3.2 Agent 编写 `bake_<map>.py` 必须遵守的 6 条硬规范
+### 3.2 Agent 编写 `bake_<map>.py` 必须遵守的 8 条硬规范
 1. **命令行严禁带 `-nullrhi`**：
    ```powershell
    & "$env:UE_ENGINE_ROOT\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectRoot>\TheChiBaCity.uproject" -ExecutePythonScript="<ProjectRoot>\Scripts\Levels\bake_vs_dockyard.py" -unattended -nosplash
@@ -72,10 +72,13 @@ World Outliner (L_<AreaName>.umap)
 6. **自动保存与导航口径**：
    * 脚本结尾调用 `unreal.LevelEditorSubsystem.save_current_level()` 保存 `.umap`。
    * **不在脚本里 `BuildPaths`**：项目 `NavMesh` 为 `Runtime Generation = Dynamic`，运行时按 `NavMeshBoundsVolume` 自动生成；
-     战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 225 格）。
+     战斗网格由 `ATCGridVolume::BeginPlay` 现场向下射线烘焙（实测 `L_VS_DockyardGate` 得 **200** 格，2026-12-03；格数随几何变化，以运行日志 `[Grid] 烘焙单元 N 个` 为准）。
 7. **灯光与曝光基线（白盒，`bake_vs_dockyard.py` 为唯一口径）**：方向光必须 `Mobility = Movable`（不烘焙光照贴图），`Intensity = 4.5 lux`（超出会自动曝光钳制导致全白）；
    朝向用**逐字段赋值** `pitch=-50 / yaw=35 / roll=0`；配 `SkyAtmosphere` + `SkyLight(0.65, 实时捕获)` + `ExponentialHeightFog` + 无界 `PostProcessVolume(AutoExposureBias=-1.6)`；
    地面/掩体用 `WorldGridMaterial` 灰色网格便于判读。
+8. **角色站位不得污染网格可通行性**：`UTCGridSubsystem` 在 `BeginPlay` 现场烘焙格子并逐格判定 `bWalkable`，此刻小队角色正站在关卡里。
+   该判定只认 **`WorldStatic` / `WorldDynamic`** 对象类型（`OverlapMultiByObjectType`），**禁止**用 `ECC_WorldStatic` 通道做重叠测试 —— 否则每个角色的胶囊会被当成障碍，把自身与相邻格永久判死。
+   关卡摆放时同理：不要把 `PlayerStart` / 静态角色压在掩体半格内，否则该格会被正确判为不可走。
 
 ---
 

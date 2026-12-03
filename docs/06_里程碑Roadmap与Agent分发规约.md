@@ -22,7 +22,7 @@
 > 双端差异与隔离规则见 [README.md §五](../README.md#五双设备环境与隔离规约2026-12-02)。下列任务中，环境配置由各端按设备私有值执行，插件以外部固定版本为锚点（注：后续已完成 `git init` 并启用 Git LFS）。
 
 * **核心任务**：
-  1. 两端各自配置本地 `UE_ENGINE_ROOT`（A: `D:\UnrealEngine\UE_5.6`；B: `F:\UnrealEngine\UE_5.6`），调优 `BuildConfiguration.xml`（`bAllowUBAExecutor=false`、`MemoryPerActionBytes=0`、`MaxParallelActions=6`）；B端另确认 `UE_SDKS_ROOT=E:\UE_AutoSDK` 可被 UBT 识别。
+  1. 两端各自配置本地 `UE_ENGINE_ROOT`（A: `D:\UnrealEngine\UE_5.6`；B: `D:\UnrealEngine\UE_5.6`，见 [README §5.3](../README.md#53-设备b当前设备2026-12-03-复测)），调优 `BuildConfiguration.xml`（`bAllowUBAExecutor=false`、`MemoryPerActionBytes=0`、`MaxParallelActions` 按物理核数，本机 12 核取 8）；`Intermediate` 用目录联接放到 NVMe（本机 `E:` 为机械盘）；B端另确认工具链（现由本机 VS2022 `D:\Program Files\Microsoft Visual Studio\2022` 提供）可被 UBT 识别。
   2. 两端按登记的 URL + Commit/Tag 从外部源（GitHub 等）获取同一版本 SUDS，各自组装至 `Plugins/SUDS/`（B端无 `E:\llmUsage`，禁止引用A端路径）；`.uproject` 启用 `GameplayAbilities`、`EnhancedInput`、`SUDS`。
   3. 搭建 `Scripts/*.bat`（CRLF + `chcp 65001`，只读 `UE_ENGINE_ROOT` 并支持 A→B 探测）与 `TCCore` 空壳 + `UTCAssetManager`（`InitGlobalData()`）。
 * **可验证验收标准（设备B 实测证据）**：
@@ -52,7 +52,7 @@
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
-  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 225 战斗格 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
+  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格，2026-12-03 实测 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
   - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
   - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 13 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
@@ -60,6 +60,8 @@
   - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话改为贴底 960×344 电影化控制台；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验（探索/对话/战斗/潜行四张）。
   - [x] **潜行姿态动画**：`ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（资产移植自 CausalWorld），过渡期锁速。
   - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
+  - [x] **战斗视线误判闭环（2026-12-03）**：采样射线命中目标自身胶囊导致攻击恒判「全掩体」→ 角色胶囊忽略 `ECC_TC_CombatLOS`；实跑确认反馈恢复为正常射程提示。
+  - [x] **可走范围退化闭环（2026-12-03）**：`IsCellBlockedByObstacle` 改用对象类型查询，避免把 `BeginPlay` 时刻站在场上的角色烘成障碍；同一格位可达格 18 → 36，并提供 `-TCTurnDiag` 自证通道。
   - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（150~200，无全黑/过曝）。
   - [x] **渲染基线修复**：方向光朝向/强度（4.5 lux）+ 后处理曝光（-1.6EV）+ SkyAtmosphere/SkyLight(0.65)；黑屏与过曝两个阻断问题已闭环。
   - [x] **无头回归 PASS（套件数以 README §6.1 为准）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`、`VS_CombatActionsEquipmentAndUI`。

@@ -46,6 +46,11 @@ ATCCharacterBase::ATCCharacterBase()
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel2, ECR_Block);
 
+	// 战斗 LOS 通道（GameTraceChannel1）必须忽略角色胶囊：射线采样点落在目标胸腔/头部（即胶囊内部），
+	// 若胶囊阻挡该通道，则任何一次攻击都会被判成"全掩体阻挡"（P0：双方均无法攻击）。
+	// 5e 语义下掩体只来自几何体（墙/箱/台沿），角色本身不作为掩体。
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Ignore);
+
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationRoll = false;

@@ -7,6 +7,7 @@
 #include "TCServiceRegistry.h"
 #include "TCLog.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "CollisionQueryParams.h"
 
 namespace
@@ -111,11 +112,23 @@ bool UTCGridSubsystem::IsCellBlockedByObstacle(const FVector& FloorCenter) const
 		return false;
 	}
 
+	// 只允许"几何体/道具"充当障碍：按碰撞对象类型查询，Pawn（角色胶囊）自然被排除。
+	// 历史 Bug：此处曾用 ECC_WorldStatic 通道做 OverlapBlockingTest，而 Pawn 胶囊对该通道
+	// 是 Block，烘焙发生在 BeginPlay（小队正站在场上），于是每个角色的 120×120×180 包围盒
+	// 会把自身与相邻格一并永久判成不可行走 —— 表现为"移动范围只剩一条 1 格宽走廊"，
+	// 且事后回查该格 Overlap 为空（角色早已被吸格移走），极难定位。
+	FCollisionObjectQueryParams ObjectParams;
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+	ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TCGridCellObstacle), false);
 	const FCollisionShape Shape = FCollisionShape::MakeBox(FVector(CellSizeCm * 0.4f, CellSizeCm * 0.4f, 90.f));
 	const FVector BoxCenter = FloorCenter + FVector(0.f, 0.f, 95.f);
 
-	return World->OverlapBlockingTestByChannel(BoxCenter, FQuat::Identity, ECC_WorldStatic, Shape, Params);
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(Overlaps, BoxCenter, FQuat::Identity, ObjectParams, Shape, Params);
+
+	return Overlaps.Num() > 0;
 }
 
 void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm)
