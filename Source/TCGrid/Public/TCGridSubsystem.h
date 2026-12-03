@@ -39,6 +39,12 @@ public:
 
 	int32 GetCellCount() const { return Cells.Num(); }
 
+	/**
+	 * 最近一次关卡烘焙产出的单元数（仅统计 BuildCellsInBounds 的产物，不含测试用例 AddCell 注入的格子）。
+	 * 回归断言用这个数，避免与"共享 World 里其它套件临时加的格子"混算。
+	 */
+	int32 GetBakedCellCount() const { return BakedCellCount; }
+
 	float GetCellSize() const { return CellSizeCm; }
 
 	const FTCGridCellData* GetCell(const FTCCellCoord& Coord) const;
@@ -110,4 +116,7 @@ private:
 	TObjectPtr<UTCTacticalVisionService> VisionService;
 
 	float CellSizeCm = TCGridConstants::CellSizeCm;
+
+	/** 烘焙产物计数（ClearAllCells 归零，BuildCellsInBounds 累加） */
+	int32 BakedCellCount = 0;
 };

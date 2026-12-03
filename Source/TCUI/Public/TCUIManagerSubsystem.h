@@ -102,6 +102,8 @@ struct TCUI_API FTCInventoryEntryVM
 	UPROPERTY(BlueprintReadOnly) int32 ValueGP = 0;
 	UPROPERTY(BlueprintReadOnly) FString StatsSummary;
 	UPROPERTY(BlueprintReadOnly) bool bConsumable = false;
+	/** 该物品当前穿在当前查看角色的对应槽位上 */
+	UPROPERTY(BlueprintReadOnly) bool bEquipped = false;
 };
 
 /** 背包与装备界面完整 ViewModel */
@@ -120,6 +122,8 @@ struct TCUI_API FTCInventoryPanelView
 	UPROPERTY(BlueprintReadOnly) int32 GoldGP = 0;
 	UPROPERTY(BlueprintReadOnly) float CurrentWeightLb = 0.f;
 	UPROPERTY(BlueprintReadOnly) float MaxWeightLb = 150.f;
+	/** 背包内物品种类总数（不受分类筛选影响，用于底部统计） */
+	UPROPERTY(BlueprintReadOnly) int32 TotalItemCount = 0;
 
 	UPROPERTY(BlueprintReadOnly) FName EquippedMainHand;
 	UPROPERTY(BlueprintReadOnly) FName EquippedOffHand;
@@ -332,6 +336,8 @@ public:
 	FTCOnUIDialogueChoiceSelected OnDialogueChoiceSelected;
 	FTCOnUIDialogueContinued OnDialogueContinued;
 	FTCOnUIDialogueAssistToggled OnDialogueAssistToggled;
+	/** 玩家主动离开当前对话（Esc / 顶部按钮）→ 控制器发 Server_EndDialogue */
+	FSimpleMulticastDelegate OnDialogueExitRequested;
 	FTCOnUIEndTurnRequested OnEndTurnRequested;
 	FTCOnUIVerbSelected OnVerbSelected;
 	FTCOnUIPartyMemberSelected OnPartyMemberSelected;

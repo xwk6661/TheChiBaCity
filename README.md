@@ -1,6 +1,6 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成 / M3 核心战斗与 UI 骨架已落地（2026-12-03 设备B实测）`——单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 13 动作法术、模块化全套 Slate UI（背包/18技能角色表/日志/拾取/暂停存读档/头顶铭牌）、9 套无头回归、`CompileAllBlueprints` 与 6 机位视觉探针均已通过；
+> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成 / M3 核心战斗与 UI 骨架已落地（2026-12-03 设备B实测）`——单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 13 动作法术、模块化全套 Slate UI（背包/18技能角色表/日志/拾取/暂停存读档/头顶铭牌）、9 套无头回归、`CompileAllBlueprints` 与 6 机位视觉探针均已通过；**2026-12-03 夜间增补：战斗表现层占位特效（抛掷→落点爆炸 / 命中火花 / 治疗光团）、对话控制台（历史滚动 + 检定拆解 + 离开入口）、背包（装备标记 + 负重条 + 替换对比）**。
 > M2 剩余：独立 `-game` 5 分钟双路线实机手玩复核。
 > **联机（ListenServer + Client PIE 冒烟）按当前优先级暂缓**，服务端权威代码路径已就位。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `F:\UnrealEngine\UE_5.6`，详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
@@ -89,7 +89,7 @@
 | 引擎 | `D:\UnrealEngine\UE_5.6`，`Build.version` = 5.6.1 / CL `44394996` / `++UE5+Release-5.6` | **12-02 记录的 `F:\UnrealEngine\UE_5.6` 已不存在**，本机布局回到与 §5.2 设备A一致；脚本按 `UE_ENGINE_ROOT` → `D:` → `F:` 探测 |
 | `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | 用户级 `UE_ENGINE_ROOT` **未设置**（脚本回退命中 `D:`）；`UE_SDKS_ROOT=E:\UE_AutoSDK` 也不存在 | 不强制设置；任何脚本不得写死盘符；**均不入仓库** |
 | 工具链 | VS2022 `D:\Program Files\Microsoft Visual Studio\2022`（MSVC `14.44.35207` + WinSDK `10.0.26100.0`），`vswhere` 可查 | 12-02 走的 AutoSDK 方案本机已不适用；UBT 报「非首选编译器版本」仅为告警，`Build.bat` 0 错误为准 |
-| `BuildConfiguration.xml` | `bAllowUBAExecutor=false`、`MaxParallelActions=8`、`MemoryPerActionBytes=0`、`bUseUnityBuild=true`、`bUseAdaptiveUnityBuild=true` | 12-02 的 `6` 已按 12 逻辑核上调；原文件备份为 `BuildConfiguration.xml.bak_20261203_2016`；实测增量编译 **5~8s** |
+| `BuildConfiguration.xml` | `bAllowUBAExecutor=false`、`MaxParallelActions=4`、`MemoryPerActionBytes=0`、`bUseUnityBuild=true`、`bUseAdaptiveUnityBuild=true` | 12-02 的 `6` / 12-03 白天的 `8` 均偏低或偏高：本机 12 核但仅 16GB，`8` 路并行会触发子进程创建失败并伪装成 `code 5`，**现取 `4`**；原文件备份为 `BuildConfiguration.xml.bak_parallel`；实测增量编译 6~12s |
 | 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量 C 16G / D 112G / E 147G | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘 |
 | SUDS 源 | `Plugins/SUDS` @ `https://github.com/sinbad/SUDS` commit `8b36640df715cfb703746bb032140bad0766f2de`，3 模块编译通过 | 与 12-02 一致，版本锚点不变 |
 | MCP / 外部插件 | `E:\llmUsage\Unreal_mcp` 目录仍在但 `.uproject` **未引用**；无 `EngineWire`，未写死本机插件目录 | 与 12-02 一致；本机 MCP/插件配置不入库 |
@@ -123,7 +123,14 @@
   * 新增 `-TCTurnDiag` 命令行开关（`UTCTurnManagerSubsystem`）：玩家回合开始时打印所在格、预算、可达格数、8 向邻格 `walkable/occupant/代价` 与不可走格的**阻挡 Actor 名单**；移动提案被拒时额外打印目标格诊断与无预算上限寻路结果。默认静默，仅在带参时输出。
   * 补齐生成资产：`Content/Data/DT_Skills.uasset` / `DT_Backgrounds.uasset` 原缺失（仅 CSV），日志持续报 `Failed to find object` 且角色表 18 技能为空；已跑 `import_data_tables.py` 生成（产物按 §5.6 不入库）。
   * **验收**：`Scripts/build.bat` 退出码 0；无头回归 `Status=PASS` / `SuiteCount=9` / `FailureCount=0`；`-TCDemoCombat` 实跑确认守方与玩家攻击不再被全掩体拦截、可走范围恢复正常。
-* **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验（含装备/卸装/消耗品/拾取/存读档/取消专注 Server RPC）、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
+* **联机**：`ListenServer + 1 Client` PIE 冒烟**暂缓**（当前优先级为单人可玩）；RPC 归属校验（含装备/卸装/消耗品/拾取/存读档/取消专注/离开对话 Server RPC）、`FTCDialogueClientView` 下发、GAS `Mixed/Minimal` 分级代码已就位。
+* **2026-12-03 夜间增补（表现层与交互）**：
+  * **战斗表现层占位特效**：新增 `ATCCombatEffectActor`（`TCCombat`）+ `TCCombatVFX` 入口，用基础球体 + 点光源表达「抛掷 → 落点爆炸 / 命中火花 / 治疗光团」；`FireBomb` 现在真的把一瓶东西沿抛物线扔到目标格再炸开（伤害仍在服务端即时结算，动画只负责读得懂）；命中/未命中/治疗经 `Cue::CombatHit/CombatMiss/CombatHeal` 世界事件驱动，保持 `TCRPG`（L1）不反向依赖 `TCCombat`（L2）；`bReplicates=true` + 参数 OnRep，Listen Server 客户端本地重放同一段动画。`-nullrhi` / `-TCVisualProbes` / 专用服务端自动跳过。
+  * **对话控制台**：加宽到 1080、回显最近 3 句历史（被动旁白用声线色）、当前台词 15px 强调、检定横幅改为「d20 骰面 + 加值 + 辅助骰 + 优/劣势 + DC + 结果 + 构成拆解」、选项最多 6 条且锁态原因内联、新增「离开 [Esc]」（`Server_EndDialogue` RPC）。
+  * **背包**：列表加「已装备」标记与悬浮说明、负重改为进度条（>75% 黄 / 超重红并提示）、详情显示槽位与「将替换：XXX」对比、已装备物品可直接卸下、底部补交互提示与件数统计。
+  * **确定性修复**：战斗骰子种子不再混入 `World->GetTimeSeconds()`，改由 `R<轮>:S<序号>:<Ability>` 上下文派生（`TurnActionSequence` 每回合归零），符合 `docs/03 §5` 反 S/L 口径。
+  * **门禁口径修复**：`VS_LevelBakeAndGridCoverage` 改读 `GetBakedCellCount()`，回归摘要由「225 格」纠正为 **200 格**（与 `[Grid] 烘焙单元 200 个` 一致），不再被共享 World 里测试格污染。
+  * **验收**：`Scripts/build.bat` 退出码 0；无头回归 `Status=PASS` / `SuiteCount=9` / `FailureCount=0`；`-TCDemoDialogue` / `-TCDemoInventory` / `-TCDemoCombat` / `-TCDemoFireBomb` 四组 1600×900 截图核验通过（对话含检定拆解、背包三栏、烈火瓶飞行帧与爆炸帧）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
@@ -132,11 +139,11 @@
 |---|---|
 | 主干 | 单主干 `master`；每个**可验证状态**一次提交，前缀 `feat:` / `fix:` / `docs:` / `chore:` / `assets:` |
 | 忽略 | `.gitignore` 按 UE 标准：`Binaries/` `Build/` `DerivedDataCache/` `Intermediate/` `Saved/` `.vs/` `.vscode/` `.idea/` `*.sln` `*.suo` 等；另排除本机配置（`BuildConfiguration.xml`）、生成资产（`Content/Data/*.uasset`）、本地证据（`Regression_Summary.json` / `Probe_*.png` / `*.log`） |
-| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**已迁移 415 个资产**，主对象库 `667MB → 3.3MB`（LFS 存实体 746MB） |
+| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**已迁移 451 个资产**（含 12-03 夜间重新规范化的 36 张 SUDS 文档图），主对象库 `667MB → 3.3MB`（LFS 存实体 746MB） |
 | 必须入库 | 关卡依赖资产（`Content/Characters/Mannequins`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`）；否则仅凭代码检出无法复现关卡 |
 | 禁止入库 | 引擎与插件二进制、`Intermediate/`、`Saved/`、`*.log`、`BuildConfiguration.xml`、`UE_ENGINE_ROOT`/`UE_SDKS_ROOT` 等本机环境变量 |
 | 新克隆 | 必须 `git lfs install && git lfs pull`（或 `git lfs checkout`）把指针还原为实体；漏做会得到 131 字节的指针文件，关卡加载即报错 |
-| 复核命令 | `git lfs ls-files | wc -l` = **415**；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件"；工作区资产为真实体积（如 `.umap` 244KB）而非 131 字节 |
+| 复核命令 | `git lfs ls-files | wc -l` = **451**；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件"；工作区资产为真实体积（如 `.umap` 244KB）而非 131 字节 |
 
 ---
 
@@ -150,7 +157,7 @@ TheChiBaCity/
 │   ├── TCWorld/                   # L1：世界账本 / 任务 / 增量原子存档 / 场景装配
 │   ├── TCRPG/                     # L1：AttributeSet / ASC / 5e 规则库 / 规则查询 / 角色注册
 │   ├── TCGrid/                    # L1：150cm 多层网格 / 防穿墙吸格 / 高度 A* / LOS 掩体
-│   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI
+│   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI / 占位特效(TCCombatEffectActor)
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
 │   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/背包装备/18技能角色表/日志/拾取/暂停存读档）
@@ -207,6 +214,7 @@ TheChiBaCity/
 > `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
 > `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句；`-TCDemoCombat` 自动触发 `Enc_VS_DockGate` 并演示悬停预测卡片；
 > `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态；
+> `-TCDemoFireBomb` 直接播一次「抛掷 → 落点爆炸」并分别抓 `FireBombFlight.png`（2.55s，飞行帧）与 `FireBombCheck.png`（3.05s，爆炸帧）；
 > `-TCTurnDiag` 打印玩家回合的网格诊断（所在格 / 预算 / 可达格数 / 8 向邻格 `walkable·occupant·代价` / 不可走格的阻挡 Actor），默认关闭。
 > 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
 
@@ -220,6 +228,8 @@ TheChiBaCity/
 | 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / 贴底对话控制台 / 背包装备 `[I]` / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 |
 | 战斗与 UI 实机核验 | `-TCHudShot -TCDemoCombat` / `-TCDemoInventory` / `-TCDemoCharSheet` | 悬停预测卡（命中%/豁免 DC/掩体提示）、动作经济栏（`结束回合 [Space]` 无遮挡）、3 栏纸娃娃背包装备、18 项技能与内心声线角色表 1600×900 截图核验通过 |
 | 战斗视线与可走范围修复 | `-TCDemoCombat` 实跑 + 回归 | 攻击不再误判「全掩体」（反馈改为正常射程提示）；同一格位可达格 `18 → 36`，`RefreshDynamicObstacles` 变化数 `3 → 0`；回归 9/9 PASS |
+| 战斗表现层（占位特效） | `-TCDemoFireBomb` | `FireBombFlight.png` 可见飞行中的橙色抛射物；`FireBombCheck.png` 可见落点地面附近「亮核 + 橙壳」爆炸并照亮地面；`-nullrhi` 回归不受影响（9/9 PASS） |
+| 对话/背包交互截图 | `-TCDemoDialogue -TCHudShot` / `-TCDemoInventory -TCHudShot` | 对话：历史 3 句 + 当前台词 + 「d20(11) 加值 +4 DC12 =15 成功」拆解横幅 + 3 选项（含红检定/成功率）+ 离开按钮；背包：三栏（装备槽/负重条/列表/详情对比）+「将替换：精钢长剑」+ 已装备卸下 |
 | 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/` |
 | 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（当时 225 格；2026-12-03 重烘焙实测 **200** 格，以运行日志 `[Grid] 烘焙单元 N 个` 为准 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
 
@@ -227,9 +237,11 @@ TheChiBaCity/
 
 1. **骨骼动画待丰富**：已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed` 与 `ABP_Crouch`；暂缺武器/法术手部装备模型与专属施法/投掷蒙太奇。
 2. **联机未验证**：代码路径已按 Listen Server 权威与 `AssignedPlayerIndex` 归属校验实现（单人 `NM_Standalone` 允许 P0 代控小队队友），未做 2 人 PIE 冒烟。
-3. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向；`Scripts/*.bat` 已统一为纯 ASCII 英文输出。
-4. **先攻条数值与小队卡不一致（🟡 待修）**：同一角色在顶部先攻条与左侧小队卡上可能显示不同的 HP/AC（如 `19/19 AC12` 与 `20/20 AC16`），属 UI 取数时机/缓存问题，不影响战斗结算。
-5. **本机 UBT 会把编译错误报成 `Exited with error code 5`（🟡 环境问题）**：`Compile/Link [x64] xxx: Exited with error code 5` 未必是权限问题，真实报错（如 `error C2027`）被吞掉。排查方式：手动执行 `cl.exe @"<Module>/<File>.cpp.obj.rsp"`（工作目录 `%UE_ENGINE_ROOT%\Engine\Source`）即可看到真实错误；重启可清除该状态。
+3. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向；`Scripts/*.bat` 已统一为纯 ASCII 英文输出；根目录交互入口 `Run_*.bat` 保留中文提示时固定 `chcp 65001` + UTF-8，两者**不得在同一文件混用代码页**。
+4. **先攻条与小队卡数值已同源（2026-12-03 复核关闭）**：两处均读同一个 `FTCCombatUnitHUDInfo`（`TCHUDOverlayWidget.cpp` 中 `Unit.Health` / `Unit.ArmorClass`），且 `RefreshFromSubsystem` 一次性重建全部容器，不存在两套缓存；`-TCDemoCombat` 截图实测先攻条与小队卡均为 `22/22 AC14`、`20/20 AC16`，原 🟡 待修项关闭。
+5. **本机 UBT 会把编译/链接失败报成 `Exited with error code 5`（已定位根因）**：真实原因不是权限，也不是代码错误，而是 **并发执行器在 8 路并行下启动子进程失败**（12 核 / 16GB 内存机器上 8 个重型 `cl.exe` 同时起会导致子进程创建失败），UBT 把该失败统一折叠成 code 5 并吞掉真实输出。判别与处置：
+   * 先用 `cl.exe @"<Module>/<File>.cpp.obj.rsp"`（工作目录 `%UE_ENGINE_ROOT%\Engine\Source`）手动复现；手动能过即说明是执行器问题，不是代码问题；
+   * 把 `%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml` 的 `MaxParallelActions` 从 `8` 降到 **`4`**（本机现值，原文件备份 `.bak_parallel`），重跑即 0 错误；
 
 ---
 
@@ -249,6 +261,7 @@ TheChiBaCity/
 
 | 2026-12-03 | **实机 P0 修复（战斗视线 / 可走范围）+ 环境与构建**：① `QueryVisionAndCover` 采样射线命中目标自身胶囊导致攻击恒判「全掩体」，改为角色胶囊忽略 `ECC_TC_CombatLOS`；② `IsCellBlockedByObstacle` 用 `ECC_WorldStatic` 通道查询，把 `BeginPlay` 时刻站在场上的小队角色烘成障碍，可走范围退化为 1 格宽走廊，改为按对象类型（`WorldStatic`/`WorldDynamic`）查询；③ 新增 `-TCTurnDiag` 网格诊断开关；④ 补齐 `DT_Skills`/`DT_Backgrounds` 生成资产；⑤ 环境实测纠错：`E:` 为机械盘（原「两块 NVMe」结论作废）、工程迁至 `E:\llmUsage\TheChiBaCity`、引擎回到 `D:` 布局、`Intermediate` Junction 至 `D:`、UBT 并发 `2→8` / `MemoryPerActionBytes=0` | 全部 |
 | 2026-12-03 | **全量一致性校准 + 仓库整理**：同步 HUD 重构 / 蹲伏姿态 / 战斗反馈 / 吸格修复的当前实现；`TCCore` 接口数 7→8（新增 `ITCCombatFeedbackSink`）并在 `02` 补齐契约；`03` 补「流程 C 操作拒绝与反馈」与吸格扫掠红线；`04/05/06` 同步资产入库与门禁项；README 新增 §5.6 版本控制与 Git LFS 规约、§6.0 联调截图入口、§6.1 三条视觉证据行；`.gitignore` 按 UE 标准重写、`.gitattributes` 启用 Git LFS | 全部 |
+| 2026-12-03 | **表现层与交互增补**：① 新增 `TCCombatEffectActor`/`TCCombatVFX`（抛掷→落点爆炸、命中火花、治疗光团、`bReplicates` 本地重放），`FireBomb` 走真实抛掷表现；② 对话控制台加宽 + 历史滚动 + 检定拆解横幅 + 全部选项 + `Server_EndDialogue` 离开入口；③ 背包加已装备标记 / 负重条 / 替换对比 / 页脚提示；④ 战斗骰子改为回合内动作序号派生（去掉墙钟时间）；⑤ 回归格数口径改为 `GetBakedCellCount()`（225→200 纠正）；⑥ `FTCRollResult` 增加 `AppliedAdvMode`；⑦ 修复 `docs/05` Gate0 过期环境条目与 `chcp` 口径，`BuildConfiguration` 并发 `8→4` | README/02/03/05 |
 | 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
 
 ### 7.1 文档一致性自检（每次改动后执行）

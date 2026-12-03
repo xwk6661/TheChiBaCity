@@ -163,18 +163,43 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 	AddEquipSlot(ETCEquipSlot::Armor, View.EquippedArmor);
 	AddEquipSlot(ETCEquipSlot::Accessory, View.EquippedAccessory);
 
+	const float WeightRatio = (View.MaxWeightLb > 0.f) ? (View.CurrentWeightLb / View.MaxWeightLb) : 0.f;
+	const bool bOverloaded = (WeightRatio > 1.f);
+	const FLinearColor WeightColor = bOverloaded
+		? TCUIStyle::Palette::Danger
+		: (WeightRatio > 0.75f ? TCUIStyle::Palette::Warning : TCUIStyle::Palette::BonusTeal);
+
 	LeftColumn->AddSlot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
 	[
-		SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
 		[
-			TCUIStyle::MakePill(FString::Printf(TEXT("金币 %d GP"), View.GoldGP),
-				FLinearColor(0.28f, 0.20f, 0.06f, 0.95f), TCUIStyle::Palette::GoldTitle)
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				TCUIStyle::MakePill(FString::Printf(TEXT("金币 %d GP"), View.GoldGP),
+					FLinearColor(0.28f, 0.20f, 0.06f, 0.95f), TCUIStyle::Palette::GoldTitle)
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(FString::Printf(TEXT("负重 %.1f / %.0f lb（%.0f%%）"),
+					View.CurrentWeightLb, View.MaxWeightLb, WeightRatio * 100.f)))
+				.ColorAndOpacity(FSlateColor(bOverloaded ? TCUIStyle::Palette::Danger : TCUIStyle::Palette::TextMuted))
+			]
 		]
-		+ SHorizontalBox::Slot().AutoWidth()
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 0.f))
 		[
-			TCUIStyle::MakePill(FString::Printf(TEXT("负重 %.1f/%.0f lb"), View.CurrentWeightLb, View.MaxWeightLb),
-				TCUIStyle::Palette::PanelCard, TCUIStyle::Palette::TextMuted)
+			TCUIStyle::MakeHPBar(View.CurrentWeightLb, View.MaxWeightLb, WeightColor, 236.f, 5.f)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(bOverloaded
+				? TEXT("已超重：移动与部分检定将受罚，建议丢弃或存入容器")
+				: TEXT("力量 × 15 lb 为负重上限")))
+			.ColorAndOpacity(FSlateColor(bOverloaded ? TCUIStyle::Palette::Danger : TCUIStyle::Palette::TextDim))
+			.AutoWrapText(true)
 		]
 	];
 
@@ -221,27 +246,39 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 			const bool bSelected = View.bHasSelectedItem && (View.SelectedItem.ItemId == Item.ItemId);
 			TArray<TSharedRef<SWidget>> Pills;
 			Pills.Add(TCUIStyle::MakePill(Item.StatsSummary, TCUIStyle::Palette::PanelInset, TCUIStyle::Palette::TextMuted));
+			if (Item.bEquipped)
+			{
+				Pills.Add(TCUIStyle::MakePill(TEXT("已装备"),
+					FLinearColor(0.16f, 0.34f, 0.20f, 0.95f), TCUIStyle::Palette::Success));
+			}
 			Pills.Add(TCUIStyle::MakePill(FString::Printf(TEXT("x%d"), Item.Count),
 				FLinearColor(0.14f, 0.18f, 0.26f, 0.95f), TCUIStyle::Palette::GoldTitle));
 
 			ItemScroll->AddSlot()
 				.Padding(FMargin(0.f, 0.f, 0.f, 5.f))
 				[
-					TCUIStyle::MakeActionCard(
-						Item.IconBadge,
-						Item.DisplayName,
-						Pills,
-						Item.ValueGP > 0 ? FString::Printf(TEXT("%d GP"), Item.ValueGP) : FString(),
-						bSelected ? TCUIStyle::Palette::GoldTitle : TCUIStyle::Palette::MutedBorder,
-						true,
-						[WeakMgr, ItemId = Item.ItemId]() -> FReply
-						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+					SNew(SBox)
+					.ToolTipText(FText::FromString(FString::Printf(TEXT("%s\n%s\n%s · %.1f lb · %d GP"),
+						*Item.DisplayName, *Item.Description,
+						*TCUIStyle::FormatItemCategoryName(Item.Category), Item.WeightLb, Item.ValueGP)))
+					[
+						TCUIStyle::MakeActionCard(
+							Item.IconBadge,
+							Item.DisplayName,
+							Pills,
+							Item.ValueGP > 0 ? FString::Printf(TEXT("%d GP"), Item.ValueGP) : FString(),
+							bSelected ? TCUIStyle::Palette::GoldTitle
+								: (Item.bEquipped ? TCUIStyle::Palette::Success : TCUIStyle::Palette::MutedBorder),
+							true,
+							[WeakMgr, ItemId = Item.ItemId]() -> FReply
 							{
-								M->SetSelectedInventoryItem(ItemId);
-							}
-							return FReply::Handled();
-						})
+								if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+								{
+									M->SetSelectedInventoryItem(ItemId);
+								}
+								return FReply::Handled();
+							})
+					]
 				];
 		}
 	}
@@ -256,6 +293,19 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 		{
 			return Entry.ItemId == Sel.ItemId;
 		});
+
+		// 当前槽位占用：让"装上会顶掉什么"在点击前就可见，而不是装完才发现武器被换走
+		FName OccupiedItemId = NAME_None;
+		switch (Sel.EquipSlot)
+		{
+		case ETCEquipSlot::MainHand: OccupiedItemId = View.EquippedMainHand; break;
+		case ETCEquipSlot::OffHand: OccupiedItemId = View.EquippedOffHand; break;
+		case ETCEquipSlot::Armor: OccupiedItemId = View.EquippedArmor; break;
+		case ETCEquipSlot::Accessory: OccupiedItemId = View.EquippedAccessory; break;
+		default: break;
+		}
+		const bool bThisEquipped = (Sel.bEquipped || (OccupiedItemId == Sel.ItemId && !Sel.ItemId.IsNone()));
+		const bool bReplacesOther = bCanEquip && !OccupiedItemId.IsNone() && OccupiedItemId != Sel.ItemId;
 
 		InspectorBox->AddSlot().AutoHeight()
 		[
@@ -285,6 +335,38 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 			.ColorAndOpacity(FSlateColor(TCUIStyle::Palette::TextDim))
 		];
 
+		// 装备关系：槽位 / 当前占用 / 将替换谁
+		if (bCanEquip)
+		{
+			TSharedRef<SHorizontalBox> SlotRow = SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+				[
+					TCUIStyle::MakePill(TCUIStyle::FormatEquipSlotName(Sel.EquipSlot),
+						TCUIStyle::Palette::PanelCard, TCUIStyle::Palette::TextMuted)
+				];
+
+			if (bThisEquipped)
+			{
+				SlotRow->AddSlot().AutoWidth()
+				[
+					TCUIStyle::MakePill(TEXT("当前已装备"),
+						FLinearColor(0.16f, 0.34f, 0.20f, 0.95f), TCUIStyle::Palette::Success)
+				];
+			}
+			else if (bReplacesOther)
+			{
+				const FTCItemDef* OccupiedDef = UTCItemCatalog::FindItem(OccupiedItemId);
+				const FString OccupiedName = OccupiedDef ? OccupiedDef->DisplayName : OccupiedItemId.ToString();
+				SlotRow->AddSlot().AutoWidth()
+				[
+					TCUIStyle::MakePill(FString::Printf(TEXT("将替换：%s"), *OccupiedName),
+						FLinearColor(0.34f, 0.24f, 0.06f, 0.95f), TCUIStyle::Palette::Warning)
+				];
+			}
+
+			InspectorBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))[ SlotRow ];
+		}
+
 		InspectorBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
 		[
 			SNew(SBorder)
@@ -299,18 +381,38 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 			]
 		];
 
-		if (bCanEquip && bInBag)
+		if (bCanEquip && bInBag && !bThisEquipped)
 		{
 			InspectorBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 			[
 				TCUIStyle::MakeButton(
-					FString::Printf(TEXT("装备至 %s"), *TCUIStyle::FormatEquipSlotName(Sel.EquipSlot)),
+					bReplacesOther
+						? FString::Printf(TEXT("替换并装备至 %s"), *TCUIStyle::FormatEquipSlotName(Sel.EquipSlot))
+						: FString::Printf(TEXT("装备至 %s"), *TCUIStyle::FormatEquipSlotName(Sel.EquipSlot)),
 					FLinearColor(0.18f, 0.42f, 0.28f, 1.f), FLinearColor::White,
 					[WeakMgr, CharId = View.ActiveCharacterId, Slot = Sel.EquipSlot, ItemId = Sel.ItemId]() -> FReply
 					{
 						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
 						{
 							M->OnEquipItemRequested.Broadcast(CharId, Slot, ItemId);
+						}
+						return FReply::Handled();
+					})
+			];
+		}
+
+		if (bThisEquipped)
+		{
+			InspectorBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+			[
+				TCUIStyle::MakeButton(
+					FString::Printf(TEXT("卸下 %s"), *TCUIStyle::FormatEquipSlotName(Sel.EquipSlot)),
+					FLinearColor(0.30f, 0.22f, 0.10f, 0.95f), TCUIStyle::Palette::GoldTitle,
+					[WeakMgr, CharId = View.ActiveCharacterId, Slot = Sel.EquipSlot]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+						{
+							M->OnUnequipSlotRequested.Broadcast(CharId, Slot);
 						}
 						return FReply::Handled();
 					})
@@ -392,13 +494,34 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 					]
 				]
 			]
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(TCUIStyle::Palette::PanelHeader)
+			.Padding(FMargin(14.f, 5.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(TEXT("左键选中物品 · 右侧装备/使用/丢弃 · 顶部标签筛选 · [I] / [Esc] 关闭")))
+					.ColorAndOpacity(FSlateColor(TCUIStyle::Palette::TextDim))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					TCUIStyle::MakePill(FString::Printf(TEXT("共 %d 件"), View.TotalItemCount),
+						TCUIStyle::Palette::PanelInset, TCUIStyle::Palette::TextMuted)
+				]
+			]
 		];
 
 	ChildSlot
 	[
 		SNew(SBox)
-		.WidthOverride(980.f)
-		.HeightOverride(560.f)
+		.WidthOverride(1040.f)
+		.HeightOverride(620.f)
 		[
 			TCUIStyle::MakePanel(RootPanel, TCUIStyle::Palette::GoldBorder, FMargin(0.f))
 		]

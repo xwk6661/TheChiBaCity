@@ -306,6 +306,10 @@ struct TCCORE_API FTCRollResult
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 ChosenDie = 0;
 
+	/** 本次检定实际生效的优势模式（UI 据此显示"2d20 取高/取低"，Normal 时不展示第二骰） */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	ETCAdvantageMode AppliedAdvMode = ETCAdvantageMode::Normal;
+
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 BonusDieTotal = 0;
 

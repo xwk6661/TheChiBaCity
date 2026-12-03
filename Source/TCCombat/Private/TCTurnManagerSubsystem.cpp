@@ -1,6 +1,7 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCTurnManagerSubsystem.h"
+#include "TCCombatEffectActor.h"
 #include "TCCombatMovementComponent.h"
 #include "TCCombatAIComponent.h"
 #include "TCAbilitySystemComponent.h"
@@ -73,6 +74,12 @@ void UTCTurnManagerSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		Registry->RegisterService(TCServiceKeys::CombatFeedback, this);
 	}
 
+	// 命中/治疗等世界事件 → 表现层占位特效（TCRPG 不允许依赖 TCCombat，故走事件总线解耦）
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		Ledger->OnWorldEventEmitted.AddUObject(this, &UTCTurnManagerSubsystem::HandleWorldEventFeedback);
+	}
+
 	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 初始化完成"));
 }
 
@@ -81,6 +88,11 @@ void UTCTurnManagerSubsystem::Deinitialize()
 	if (UTCServiceRegistry* Registry = GetWorld() ? GetWorld()->GetSubsystem<UTCServiceRegistry>() : nullptr)
 	{
 		Registry->UnregisterService(TCServiceKeys::CombatFeedback, this);
+	}
+
+	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	{
+		Ledger->OnWorldEventEmitted.RemoveAll(this);
 	}
 
 	InitiativeOrder.Reset();
@@ -518,6 +530,9 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	ActiveIndex = Index;
 	FTCInitiativeEntry& Entry = InitiativeOrder[Index];
 
+	// 新行动者：动作序号归零，保证每回合首动作的骰面可复现
+	TurnActionSequence = 0;
+
 	UWorld* World = GetWorld();
 	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
 
@@ -718,6 +733,55 @@ bool UTCTurnManagerSubsystem::RequestEndTurn(int32 CallerPlayerIndex)
 
 	AdvanceTurn();
 	return true;
+}
+
+FName UTCTurnManagerSubsystem::MakeTurnActionContext(FName AbilityId)
+{
+	++TurnActionSequence;
+	return FName(*FString::Printf(TEXT("R%d:S%d:%s"), RoundNumber, TurnActionSequence, *AbilityId.ToString()));
+}
+
+void UTCTurnManagerSubsystem::HandleWorldEventFeedback(const FTCWorldEvent& Event)
+{
+	// 表现层是纯客户端产物：无头/探针/服务端专用世界直接跳过，避免无谓 Actor 生成
+	if (!TCCombatVFX::IsEnabled(this))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	const AActor* TargetActor = Registry ? Registry->FindCharacter(Event.TargetId) : nullptr;
+	const FVector EffectLocation = TargetActor
+		? TargetActor->GetActorLocation()
+		: FVector::ZeroVector;
+
+	if (Event.EventTag == TCTags::Cue::CombatHit)
+	{
+		if (TargetActor)
+		{
+			// 命中：暖金色火花（烈火爆心另由投掷物爆炸表现，避免同点重复过亮）
+			if (Event.PayloadName != FName(TEXT("AlchemistFire_1d6")))
+			{
+				TCCombatVFX::PlaySpark(this, EffectLocation, FLinearColor(1.f, 0.78f, 0.30f));
+			}
+		}
+	}
+	else if (Event.EventTag == TCTags::Cue::CombatMiss)
+	{
+		if (TargetActor)
+		{
+			// 未命中：灰蓝小爆点，明确区别于命中
+			TCCombatVFX::PlayBurst(this, EffectLocation, 70.f, FLinearColor(0.58f, 0.68f, 0.86f), 0.22f);
+		}
+	}
+	else if (Event.EventTag == TCTags::Cue::CombatHeal)
+	{
+		if (TargetActor)
+		{
+			TCCombatVFX::PlayBurst(this, EffectLocation, 150.f, FLinearColor(0.34f, 0.95f, 0.56f), 0.55f);
+		}
+	}
 }
 
 bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry)
@@ -945,6 +1009,8 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 	// 服务端权威：把目标与技能 ID 塞进 ASC，由 ServerOnly 能力走 ExecCalc 结算
 	ASC->SetPendingCombatTarget(Proposal.TargetEntityId);
 	ASC->SetPendingCombatAbilityId(Proposal.AbilityId);
+	// 确定性上下文：本回合第 N 次动作 + 技能名，替代时间派生（docs/03 §5）
+	ASC->SetPendingActionContext(MakeTurnActionContext(Proposal.AbilityId));
 	const bool bActivated = ASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
 	ASC->ClearPendingCombatTarget();
 
@@ -1059,10 +1125,11 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 			SaveSeed = SaveSub->GetSaveSeed();
 		}
 	}
+	// 确定性口径：种子只吃「存档种子 + 回合 + 本回合动作序号 + 技能」，不再混入 TimeSeconds，
+	// 否则同档同回合重复读档会得到不同骰面，反 S/L 承诺失效（docs/03 §5）。
+	const FName ActionContext = MakeTurnActionContext(Proposal.AbilityId);
 	const int64 ActionSeed = FTCDeterministicRandom::MakeSeed(
-		SaveSeed,
-		Entry.EntityId.DeterministicGuid,
-		FName(*FString::Printf(TEXT("%s:%.2f"), *Proposal.AbilityId.ToString(), World->GetTimeSeconds())));
+		SaveSeed, Entry.EntityId.DeterministicGuid, ActionContext);
 
 	// 2) 自我辅助动作：Dash / Disengage / Dodge / UsePotion
 	if (Proposal.AbilityId == FName(TEXT("Dash")))
@@ -1171,6 +1238,8 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 		const TArray<FTCCellCoord> BlastCells = Grid->QueryAoECells(SourceCell, CenterCell, ETCAoEShape::Sphere, ActionDef->AoERadiusCells);
 		const FVector CenterWorld = Grid->CellToWorld(CenterCell);
 		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 55.f), CenterWorld + FVector(0.f, 0.f, 20.f), FColor(255, 115, 35));
+		// 表现层：真正"扔出去一瓶东西"，落点再炸开（伤害仍在服务端即时结算，动画只负责读得懂）
+		TCCombatVFX::PlayFireBombThrow(this, SourceActor->GetActorLocation(), CenterWorld);
 
 		FTCDiceExpr FireDice;
 		FireDice.Count = 1;
@@ -1605,7 +1674,17 @@ bool UTCTurnManagerSubsystem::UseConsumableItem(const FTCEntityId& ActorId, FNam
 
 	if (ItemDef->HealDice.Sides > 0)
 	{
-		const int64 Seed = FTCDeterministicRandom::MakeSeed(FMath::RoundToInt(World->GetTimeSeconds() * 100.f), ActorId.DeterministicGuid, ItemId);
+		int64 ExplorationSeed = 0;
+		if (const UGameInstance* GI = World->GetGameInstance())
+		{
+			if (const UTCSaveSubsystem* SaveSub = GI->GetSubsystem<UTCSaveSubsystem>())
+			{
+				ExplorationSeed = SaveSub->GetSaveSeed();
+			}
+		}
+		const int64 Seed = FTCDeterministicRandom::MakeSeed(
+			ExplorationSeed, ActorId.DeterministicGuid,
+			FName(*FString::Printf(TEXT("Use:%s:S%d"), *ItemId.ToString(), ++ExplorationActionSequence)));
 		const int32 Heal = FMath::Max(1, UTCDnDRuleLibrary::RollDiceExpr(ItemDef->HealDice, Seed));
 		UTCCombatActionCatalog::ApplyGasHealing(ASC, ASC, static_cast<float>(Heal));
 		EmitFeedback(FText::Format(NSLOCTEXT("TC", "ExplorePotion", "{0} 使用 {1}，恢复 {2} 点生命"),
@@ -1666,6 +1745,7 @@ void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Ce
 		{
 			OtherASC->SetPendingCombatTarget(MoverId);
 			OtherASC->SetPendingCombatAbilityId(FName(TEXT("Attack")));
+			OtherASC->SetPendingActionContext(MakeTurnActionContext(FName(TEXT("OpportunityAttack"))));
 			OtherASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
 			OtherASC->ClearPendingCombatTarget();
 			OtherAttrs->SetReactionPoints(0.f);

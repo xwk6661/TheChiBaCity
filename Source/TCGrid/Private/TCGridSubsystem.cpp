@@ -96,6 +96,7 @@ void UTCGridSubsystem::ClearAllCells()
 	ColumnIndex.Reset();
 	ReservedCells.Reset();
 	GridLinks.Reset();
+	BakedCellCount = 0;
 }
 
 void UTCGridSubsystem::IndexCell(const FTCCellCoord& Coord, const FTCGridCellData& Data)
@@ -216,6 +217,8 @@ void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm
 
 	UE_LOG(LogTCGrid, Log, TEXT("[Grid] 烘焙单元 %d 个（累计 %d），边界 %s"),
 		Created, Cells.Num(), *Bounds.ToString());
+
+	BakedCellCount += Created;
 }
 
 const FTCGridCellData* UTCGridSubsystem::GetCell(const FTCCellCoord& Coord) const

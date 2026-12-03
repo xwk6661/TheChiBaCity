@@ -37,7 +37,10 @@ bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 		}
 	};
 
-	const int32 CellCount = Grid->GetCellCount();
+	// 只统计关卡烘焙产物：同 World 里前面的吸格/寻路套件会 AddCell 注入测试格，
+	// 直接取 Cells.Num() 会把测试格算进关卡规模（历史现象：摘要报 225，运行日志实际烘 200）。
+	const int32 BakedCellCount = Grid->GetBakedCellCount();
+	const int32 CellCount = BakedCellCount > 0 ? BakedCellCount : Grid->GetCellCount();
 	Check(CellCount > 0, TEXT("关卡未烘焙出任何战斗网格单元（检查 ATCGridVolume 覆盖与地面碰撞）"));
 
 	const int32 EntityCount = SceneSetup->GetRegisteredCount();

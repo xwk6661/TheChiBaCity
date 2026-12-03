@@ -322,9 +322,22 @@ void UTCUIManagerSubsystem::HandleChoiceHotkey(int32 Index)
 	}
 
 	const FTCDialogueClientView View = GetDialogueView();
-	if (View.bIsActive && View.Choices.IsValidIndex(Index) && !View.Choices[Index].bIsLocked)
+	if (View.bIsActive)
 	{
-		OnDialogueChoiceSelected.Broadcast(View.Choices[Index].ChoiceIndex);
+		// 可见选项序（跳过 SUDS 的隐式"继续"边）：热键 1..N 与卡片上印的序号严格一致
+		TArray<const FTCDialogueChoiceVM*> VisibleChoices;
+		for (const FTCDialogueChoiceVM& Choice : View.Choices)
+		{
+			if (!Choice.bIsImplicitContinue)
+			{
+				VisibleChoices.Add(&Choice);
+			}
+		}
+
+		if (VisibleChoices.IsValidIndex(Index) && !VisibleChoices[Index]->bIsLocked)
+		{
+			OnDialogueChoiceSelected.Broadcast(VisibleChoices[Index]->ChoiceIndex);
+		}
 	}
 }
 
@@ -370,6 +383,8 @@ void UTCUIManagerSubsystem::HandleEscapePressed()
 	const ETCModalType Top = GetTopModal();
 	if (Top == ETCModalType::Dialogue)
 	{
+		// 对话中按 Esc = 主动离开对话（不是打开暂停菜单，也不能静默无响应）
+		OnDialogueExitRequested.Broadcast();
 		return;
 	}
 
@@ -878,8 +893,13 @@ FTCInventoryPanelView UTCUIManagerSubsystem::BuildInventoryView() const
 				{
 					continue;
 				}
-				const FTCInventoryEntryVM Entry = MakeItemVM(Pair.Key, Pair.Value);
+				FTCInventoryEntryVM Entry = MakeItemVM(Pair.Key, Pair.Value);
 				View.CurrentWeightLb += Entry.WeightLb * static_cast<float>(Pair.Value);
+				++View.TotalItemCount;
+				Entry.bEquipped = (Pair.Key == View.EquippedMainHand
+					|| Pair.Key == View.EquippedOffHand
+					|| Pair.Key == View.EquippedArmor
+					|| Pair.Key == View.EquippedAccessory);
 
 				// 分类过滤：0=全部, 1=武器与防具, 2=消耗品, 3=任务与工具
 				bool bMatch = (InventoryCategoryFilter == 0);
@@ -933,6 +953,7 @@ FTCInventoryPanelView UTCUIManagerSubsystem::BuildInventoryView() const
 				|| SelectedInventoryItemId == View.EquippedAccessory)
 			{
 				View.SelectedItem = MakeItemVM(SelectedInventoryItemId, 1);
+				View.SelectedItem.bEquipped = true;
 				View.bHasSelectedItem = true;
 			}
 		}

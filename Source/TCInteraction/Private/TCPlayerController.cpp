@@ -889,7 +889,8 @@ void ATCPlayerController::HandleHotkeyIndex(int32 Index)
 	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
 	if (DialogueManager && DialogueManager->IsDialogueActive())
 	{
-		if (Index < 4)
+		// 对话最多展示 6 条选项，热键同口径放开到 1-6
+		if (Index < 6)
 		{
 			OnChoiceHotkeyPressed.Broadcast(Index);
 		}
@@ -1020,9 +1021,27 @@ void ATCPlayerController::Server_ContinueDialogue_Implementation()
 	}
 }
 
-void ATCPlayerController::Server_ToggleDialogueAssist_Implementation(FName AssistId)
+void ATCPlayerController::Server_EndDialogue_Implementation()
 {
+	// 只有当前决策者（或其操控者）可以主动结束对话，避免观战队友误踢
 	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
+	{
+		if (!DialogueManager->IsDialogueActive())
+		{
+			return;
+		}
+		DialogueManager->EndDialogue();
+	}
+}
+
+void ATCPlayerController::Server_ToggleDialogueAssist_Implementation(FName AssistId)
+{	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar))
 	{
 		return;

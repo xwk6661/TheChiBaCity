@@ -136,12 +136,27 @@ private:
 
 	void HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId);
 
+	/**
+	 * 为当前动作生成确定性上下文 `R<轮>:S<序号>:<AbilityId>` 并推进序号。
+	 * 掷骰种子一律由它派生（而非墙钟），保证同存档同回合同序号动作骰面一致（docs/03 §5）。
+	 */
+	FName MakeTurnActionContext(FName AbilityId);
+
+	/** 表现层：把命中/未命中/治疗等世界事件转成占位特效（纯客户端表现，不影响结算） */
+	void HandleWorldEventFeedback(const FTCWorldEvent& Event);
+
 	UPROPERTY()
 	TArray<FTCInitiativeEntry> InitiativeOrder;
 
 	int32 ActiveIndex = INDEX_NONE;
 
 	int32 RoundNumber = 0;
+
+	/** 本回合内的动作序号（每次 BeginTurn 归零），参与确定性种子派生 */
+	int32 TurnActionSequence = 0;
+
+	/** 战外消耗品使用序号：同样避免用墙钟派生骰面 */
+	int32 ExplorationActionSequence = 0;
 
 	ETCCombatPhase Phase = ETCCombatPhase::Exploration;
 

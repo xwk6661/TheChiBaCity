@@ -88,6 +88,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_ContinueDialogue();
 
+	/** 主动离开当前对话（Esc / 对话控制台"离开"按钮） */
+	UFUNCTION(Server, Reliable)
+	void Server_EndDialogue();
+
 	UFUNCTION(Server, Reliable)
 	void Server_ToggleDialogueAssist(FName AssistId);
 

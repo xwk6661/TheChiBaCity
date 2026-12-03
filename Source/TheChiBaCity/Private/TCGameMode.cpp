@@ -5,6 +5,7 @@
 #include "TCPlayerController.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCTurnManagerSubsystem.h"
+#include "TCCombatEffectActor.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCDialogueManagerSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
@@ -193,6 +194,15 @@ void ATCGameMode::BeginPlay()
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
 							PC->Server_ContinueDialogue();
+						}
+					});
+
+					UIManager->OnDialogueExitRequested.RemoveAll(this);
+					UIManager->OnDialogueExitRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_EndDialogue();
 						}
 					});
 
@@ -585,6 +595,51 @@ void ATCGameMode::BeginPlay()
 		}, 2.0f, false);
 	}
 
+	// 烈火瓶表现核验入口：-TCDemoFireBomb 播一次"抛掷→落点爆炸"并抓图
+	// 与战斗内 FireBomb 共用 TCCombatVFX::PlayFireBombThrow，保证截图与实机同一条表现路径
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoFireBomb")))
+	{
+		FTimerHandle ThrowTimer;
+		World->GetTimerManager().SetTimer(ThrowTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+
+			UTCCharacterRegistrySubsystem* Registry = W->GetSubsystem<UTCCharacterRegistrySubsystem>();
+			ATCCharacterBase* Caster = Registry
+				? Cast<ATCCharacterBase>(Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Investigator"))))
+				: nullptr;
+			const ATCCharacterBase* Mark = Registry
+				? Cast<ATCCharacterBase>(Registry->FindCharacter(FTCEntityId::FromString(TEXT("NPC_DockGuard_01"))))
+				: nullptr;
+			if (Caster)
+			{
+				const FVector From = Caster->GetActorLocation();
+				// 落点压到地面附近：烈火瓶是在脚下炸开，不是在胸口悬着
+				const FVector To = Mark
+					? (Mark->GetActorLocation() - FVector(0.f, 0.f, 80.f))
+					: (From + Caster->GetActorForwardVector() * 420.f);
+				TCCombatVFX::PlayFireBombThrow(W, From, To);
+			}
+		}, 2.4f, false);
+
+		FTimerHandle FireBombShotTimer;
+		World->GetTimerManager().SetTimer(FireBombShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("FireBombCheck"), true, false);
+		}, 3.05f, false);
+
+		// 飞行中一帧：证明确实有"抛出去的物体"，而不只是落点爆炸
+		FTimerHandle FireBombFlightTimer;
+		World->GetTimerManager().SetTimer(FireBombFlightTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("FireBombFlight"), true, false);
+		}, 2.55f, false);
+	}
+
 	// 背包/角色属性 HUD 核验入口：-TCDemoInventory / -TCDemoCharSheet
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInventory")) || FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet")))
 	{
@@ -647,6 +702,29 @@ void ATCGameMode::BeginPlay()
 								if (UTCDialogueManagerSubsystem* Manager2 = W3->GetSubsystem<UTCDialogueManagerSubsystem>())
 								{
 									Manager2->ContinueDialogue(Initiator);
+
+									// 再进一步：直接投一次白色游说检定，让"检定拆解横幅"出现在截图里
+									FTimerHandle RollTimer;
+									W3->GetTimerManager().SetTimer(RollTimer, [WeakW3 = TWeakObjectPtr<UWorld>(W3), Initiator]()
+									{
+										UWorld* W4 = WeakW3.Get();
+										UTCDialogueManagerSubsystem* Manager3 = W4 ? W4->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
+										if (!Manager3 || !Manager3->IsDialogueActive())
+										{
+											return;
+										}
+
+										const FTCDialogueClientView& View = Manager3->GetClientView();
+										for (int32 ChoiceIdx = 0; ChoiceIdx < View.Choices.Num(); ++ChoiceIdx)
+										{
+											const FTCDialogueChoiceVM& Choice = View.Choices[ChoiceIdx];
+											if (!Choice.bIsImplicitContinue && Choice.bIsSkillCheck && !Choice.bIsLocked)
+											{
+												Manager3->SelectChoice(Choice.ChoiceIndex, Initiator);
+												break;
+											}
+										}
+									}, 0.55f, false);
 								}
 							}
 						}, 0.6f, false);

@@ -86,6 +86,8 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 
 	const FTCEntityId TargetId = SourceASC->GetPendingCombatTarget();
 	const FName RequestedAbilityId = SourceASC->GetPendingCombatAbilityId();
+	// 回合机下发的确定性上下文必须在 Clear 之前取出（Clear 会一并清空）
+	const FName TurnActionContext = SourceASC->GetPendingActionContext();
 	SourceASC->ClearPendingCombatTarget();
 
 	if (!TargetId.IsValid())
@@ -166,8 +168,12 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		}
 	}
 
-	const FName AttackContext(*FString::Printf(TEXT("Attack:%s:%s:%s:%.2f"),
-		*EffectiveAbilityId.ToString(), *GetNameSafe(SourceActor), *TargetId.ToString(), World->GetTimeSeconds()));
+	// 确定性口径（docs/03 §5）：优先用回合机下发的 `R<轮>:S<序号>:<Ability>` 上下文；
+	// 仅当能力不经过回合机（战外调试/测试）时才回退到时间派生，避免同回合同目标连续攻击取到同一骰面。
+	const FName AttackContext = TurnActionContext.IsNone()
+		? FName(*FString::Printf(TEXT("Attack:%s:%s:%s:%.2f"),
+			*EffectiveAbilityId.ToString(), *GetNameSafe(SourceActor), *TargetId.ToString(), World->GetTimeSeconds()))
+		: FName(*FString::Printf(TEXT("%s:%s"), *TurnActionContext.ToString(), *EffectiveAbilityId.ToString()));
 	const int64 AttackSeed = FTCDeterministicRandom::DeriveSubSeed(
 		FTCDeterministicRandom::MakeSeed(SaveSeed, TargetId.DeterministicGuid, AttackContext),
 		FName(TEXT("HitRoll")));

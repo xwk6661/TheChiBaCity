@@ -51,6 +51,7 @@ Plugins/*/Saved/
 BuildConfiguration.xml
 *.local.ini
 .agents/
+.workbuddy/
 .workbuddy-ai/
 .claude/
 .codebuddy/

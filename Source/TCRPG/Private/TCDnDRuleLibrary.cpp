@@ -115,6 +115,7 @@ FTCRollResult UTCDnDRuleLibrary::RollCheck(const FTCRollRequest& Request, int32 
 
 	Result.RawDie1 = Die1;
 	Result.RawDie2 = Die2;
+	Result.AppliedAdvMode = Request.BaseAdvMode;
 
 	switch (Request.BaseAdvMode)
 	{

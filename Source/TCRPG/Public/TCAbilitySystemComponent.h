@@ -71,14 +71,28 @@ public:
 
 	FTCEntityId GetPendingCombatTarget() const { return PendingCombatTarget; }
 
-	void ClearPendingCombatTarget() { PendingCombatTarget = FTCEntityId(); PendingCombatAbilityId = NAME_None; }
+	void ClearPendingCombatTarget()
+	{
+		PendingCombatTarget = FTCEntityId();
+		PendingCombatAbilityId = NAME_None;
+		PendingActionContext = NAME_None;
+	}
 
 	void SetPendingCombatAbilityId(FName AbilityId) { PendingCombatAbilityId = AbilityId; }
 	FName GetPendingCombatAbilityId() const { return PendingCombatAbilityId; }
 
+	/**
+	 * 回合机在激活能力前下发的确定性动作上下文（形如 `R3:S2:Attack`）。
+	 * 能力结算优先用它派生骰子种子，替代墙钟时间，从而保证「同存档 + 同回合 + 同动作序号」
+	 * 的掷骰结果可复现（docs/03 §5 反 S/L 口径）；为空时才回退到时间派生（仅调试/战外路径）。
+	 */
+	void SetPendingActionContext(FName InContext) { PendingActionContext = InContext; }
+	FName GetPendingActionContext() const { return PendingActionContext; }
+
 private:
 	FTCEntityId PendingCombatTarget;
 	FName PendingCombatAbilityId;
+	FName PendingActionContext;
 
 	UPROPERTY()
 	TArray<FTCRegisteredTurnEffect> TurnEffects;
