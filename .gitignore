@@ -1,41 +1,82 @@
-# ===== Unreal Engine 标准忽略 =====
+# ============================================================================
+# TheChiBaCity — UE 5.6 标准忽略（见 README §5.6 / docs/05 版本控制红线）
+# 原则：引擎与插件产物、本机配置、可再生成的资产一律不入库；
+#      关卡依赖资产（Content/Characters、StarterContent、Crouch、Maps）必须入库并走 LFS。
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# 1. 构建产物（引擎与 UBT 生成，检出后重新编译即可）
+# ---------------------------------------------------------------------------
 Binaries/
+Build/
 DerivedDataCache/
 Intermediate/
 Saved/
-Build/
+Platforms/*/Binaries/
+Platforms/*/Build/
+Platforms/*/Intermediate/
+
+# 插件构建产物（SUDS 源码入库，产物不入库）
+Plugins/*/Binaries/
+Plugins/*/Build/
+Plugins/*/Intermediate/
+Plugins/*/DerivedDataCache/
+Plugins/*/Saved/
+
+# ---------------------------------------------------------------------------
+# 2. 引擎/IDE 生成的工程与缓存文件
+# ---------------------------------------------------------------------------
+*.sln
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.VC.VC.opendb
+*.pdb
+*.mdb
+*.opendb
+*.user
+*.userprefs
+*.sln.DotSettings.user
 .vs/
 .vscode/
 .idea/
-*.sln
-*.suo
-*.opensdf
-*.sdf
-*.VC.db
-*.VC.opendb
+.ignore/
 
-# ===== Agent / 本地工具 =====
+# ---------------------------------------------------------------------------
+# 3. 本机配置与本地工具（双设备隔离铁律，见 README §5.4）
+#    共享的是引擎版本/插件版本/工程规则，不共享本机路径与环境变量
+# ---------------------------------------------------------------------------
+BuildConfiguration.xml
+*.local.ini
 .agents/
 .workbuddy-ai/
 .claude/
 .codebuddy/
-*.log
 
-# ===== 双设备私有配置（见 README §5.4 隔离铁律）=====
-BuildConfiguration.xml
-*.local.ini
-Plugins/SUDS/Intermediate/
-Plugins/SUDS/Binaries/
-Plugins/SUDS/DerivedDataCache/
-
-# ===== 构建产物与本地证据 =====
-Build_*.log
-Regression_Summary.json
-Probe_*.png
-
-# DataTable 由 CSV 生成（CSV 为唯一权威源，产物不入库）
+# ---------------------------------------------------------------------------
+# 4. 可再生成的资产（源文件才是唯一权威）
+#    · Content/Data/*.uasset ← import_data_tables.py 由 CSV 生成
+#    · Content/Dialogue/*.uasset 例外：已入库，便于直接试玩（.sud 仍为源）
+# ---------------------------------------------------------------------------
 Content/Data/*.uasset
 
-# Python 缓存
+# ---------------------------------------------------------------------------
+# 5. 本地证据与临时产物（回归摘要/探针图/日志每次跑都会变）
+# ---------------------------------------------------------------------------
+Regression_Summary.json
+Probe_*.png
+Build_*.log
+*.log
+
+# ---------------------------------------------------------------------------
+# 6. Python / 编辑器杂项
+# ---------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
+.venv/
+*.orig
+*.tmp
+.DS_Store
+Thumbs.db

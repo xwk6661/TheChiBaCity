@@ -1,22 +1,56 @@
-# 批处理/命令脚本统一 CRLF，避免双击一闪而过（见 docs/05 症状速查）
+# ============================================================================
+# TheChiBaCity — Git 属性与 Git LFS 规约（见 README §5.6 / docs/05 版本控制红线）
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# 1. Git LFS：UE 二进制资产一律走 LFS，主对象库只存指针
+#    新克隆后必须 `git lfs install && git lfs pull`，否则资产为 0 字节指针
+# ---------------------------------------------------------------------------
+*.uasset filter=lfs diff=lfs merge=lfs -text
+*.umap   filter=lfs diff=lfs merge=lfs -text
+*.upk    filter=lfs diff=lfs merge=lfs -text
+*.udk    filter=lfs diff=lfs merge=lfs -text
+
+# 贴图 / 音频 / 模型 / 视频（后续美术资源同样入 LFS）
+*.png  filter=lfs diff=lfs merge=lfs -text
+*.jpg  filter=lfs diff=lfs merge=lfs -text
+*.jpeg filter=lfs diff=lfs merge=lfs -text
+*.tga  filter=lfs diff=lfs merge=lfs -text
+*.bmp  filter=lfs diff=lfs merge=lfs -text
+*.exr  filter=lfs diff=lfs merge=lfs -text
+*.hdr  filter=lfs diff=lfs merge=lfs -text
+*.dds  filter=lfs diff=lfs merge=lfs -text
+*.psd  filter=lfs diff=lfs merge=lfs -text
+*.wav  filter=lfs diff=lfs merge=lfs -text
+*.mp3  filter=lfs diff=lfs merge=lfs -text
+*.ogg  filter=lfs diff=lfs merge=lfs -text
+*.fbx  filter=lfs diff=lfs merge=lfs -text
+*.obj  filter=lfs diff=lfs merge=lfs -text
+*.abc  filter=lfs diff=lfs merge=lfs -text
+*.blend filter=lfs diff=lfs merge=lfs -text
+*.mp4  filter=lfs diff=lfs merge=lfs -text
+*.mov  filter=lfs diff=lfs merge=lfs -text
+
+# ---------------------------------------------------------------------------
+# 2. 批处理/命令脚本统一 CRLF（避免双击一闪而过，见 docs/05 症状速查）
+#    注意：.bat 内容必须是纯 ASCII —— cmd 按 OEM 码页解析 UTF-8 中文会断行并误判重定向
+# ---------------------------------------------------------------------------
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
-# 文档与源码统一 LF
-*.md text eol=lf
-*.h text eol=lf
-*.cpp text eol=lf
-*.cs text eol=lf
-*.ini text eol=lf
-*.json text eol=lf
-*.py text eol=lf
-*.sud text eol=lf
-# 二进制资产
-*.uasset binary
-*.umap binary
-*.upk binary
-*.uasset filter=lfs diff=lfs merge=lfs -text
-*.umap filter=lfs diff=lfs merge=lfs -text
-*.upk filter=lfs diff=lfs merge=lfs -text
-*.udk filter=lfs diff=lfs merge=lfs -text
+# ---------------------------------------------------------------------------
+# 3. 文档、源码与配置统一 LF（避免跨设备 diff 噪声）
+# ---------------------------------------------------------------------------
+*.md       text eol=lf
+*.h        text eol=lf
+*.cpp      text eol=lf
+*.cs       text eol=lf
+*.ini      text eol=lf
+*.json     text eol=lf
+*.py       text eol=lf
+*.sud      text eol=lf
+*.uproject text eol=lf
+*.uplugin  text eol=lf
+*.gitignore    text eol=lf
+*.gitattributes text eol=lf
