@@ -39,3 +39,7 @@ Content/Data/*.uasset
 # Python 缓存
 __pycache__/
 *.py[cod]
+
+# 构建工具链副产物：从 Git Bash 调用 Scripts/build.bat 时偶发在工程根生成 0 字节空文件
+# （引擎 Build.bat 的 -WaitMutex 锁文件重定向残留，不影响构建结果，见 README §6.2）
+B(F

@@ -194,6 +194,7 @@ TheChiBaCity/
 1. **骨骼动画待丰富**：角色已接入 UE5 内置 `SKM_Manny_Simple` / `SKM_Quinn_Simple` 与 `ABP_Unarmed`（含攻击/受击/死亡播放），暂缺武器/法术手部装备模型与专属施法动画。
 2. **伤害走过渡路径**：`ApplyDirectDamage` 直接改 `UTCAttributeSet`，`UGameplayEffectExecutionCalculation` 资产与 `GameplayCue` 在 M3 补齐。
 3. **联机未验证**：代码路径已按 Listen Server 权威实现（单人 `NM_Standalone` 允许 P0 代控小队队友回合），未做 2 人 PIE 冒烟。
+4. **构建工具链副产物**：从 Git Bash 调用 `Scripts/build.bat` 时偶发在工程根生成 0 字节空文件 `B(F`（引擎 `Build.bat` 的 `-WaitMutex` 锁文件重定向残留，双击运行时不复现），不影响构建结果，已加入 `.gitignore`。
 
 ---
 
