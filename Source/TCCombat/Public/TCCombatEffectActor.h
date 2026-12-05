@@ -1,5 +1,6 @@
 // Copyright TheChiBaCity. All Rights Reserved.
-// 战斗表现层占位特效：抛射物 / 落点爆炸 / 命中火花（无美术资产时用基础球体 + 点光源表达）。
+// 战斗表现层：抛射物（烈火瓶/弩矢）与短时光闪。
+// 爆炸/命中/治疗一律走真实粒子（Steam 自带 Cascade 资产），不再用"球体缩放"表达。
 // 纯客户端表现，不参与任何结算；-nullrhi / -TCVisualProbes / 无头回归下全部跳过。
 
 #pragma once
@@ -11,18 +12,17 @@
 class UStaticMeshComponent;
 class UPointLightComponent;
 class UMaterialInstanceDynamic;
+class UParticleSystemComponent;
 
 /** 特效形态 */
 UENUM()
 enum class ETCCombatEffectMode : uint8
 {
 	None,
-	/** 抛物线抛掷：到达终点后自动转 Burst 爆炸 */
+	/** 抛物线抛掷：到达终点后交给爆炸粒子并自毁 */
 	Projectile,
-	/** 就地膨胀并衰减的球体（爆炸 / 治疗光团） */
-	Burst,
-	/** 命中火花：小尺寸、短促 */
-	Spark
+	/** 纯光闪：无几何体，只有一盏快速衰减的点光（命中/暴击的照明反馈） */
+	Flash
 };
 
 /** 复制到客户端的特效参数（客户端据此在本地重放同一段动画） */
@@ -52,15 +52,12 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	/** 抛掷：从 From 沿抛物线飞向 To，落地后自动爆炸（半径 ExplosionRadiusCm） */
+	/** 抛掷：从 From 沿抛物线飞向 To，落地后爆炸（半径 ExplosionRadiusCm） */
 	void StartProjectile(const FVector& From, const FVector& To, float DurationSeconds,
-		const FLinearColor& Color, float ExplosionRadiusCm);
+		const FLinearColor& Color, float ExplosionRadiusCm, bool bAttachTrail = true);
 
-	/** 就地爆发：球体由小放大并淡出（bUseLight=false 时只出几何体，用于叠加"热核"避免重复打光） */
-	void StartBurst(const FVector& Location, float RadiusCm, const FLinearColor& Color, float DurationSeconds, bool bUseLight = true);
-
-	/** 命中火花：短促小尺寸爆发 */
-	void StartSpark(const FVector& Location, const FLinearColor& Color);
+	/** 光闪：在 Location 打一盏 Duration 内线性衰减的点光（无网格体） */
+	void StartFlash(const FVector& Location, const FLinearColor& Color, float Intensity, float DurationSeconds);
 
 private:
 	UFUNCTION()
@@ -69,13 +66,19 @@ private:
 	/** 依据 Params 重置动画状态（服务端初始化与客户端 OnRep 共用） */
 	void ApplyParams();
 
-	void FinishAndDestroy();
+	/** 抛射物落地：切粒子爆炸，进入光衰减尾段 */
+	void Detonate();
 
 	UPROPERTY(VisibleAnywhere, Category = "TC|FX")
 	TObjectPtr<USceneComponent> SceneRoot;
 
+	/** 抛射物"瓶体"：很小的一颗球，只用来表达"有个东西在飞"，不再承担爆炸 */
 	UPROPERTY(VisibleAnywhere, Category = "TC|FX")
 	TObjectPtr<UStaticMeshComponent> BodyMesh;
+
+	/** 飞行拖尾（P_Fire），仅烈火瓶挂载 */
+	UPROPERTY(VisibleAnywhere, Category = "TC|FX")
+	TObjectPtr<UParticleSystemComponent> TrailFX;
 
 	UPROPERTY(VisibleAnywhere, Category = "TC|FX")
 	TObjectPtr<UPointLightComponent> GlowLight;
@@ -90,6 +93,15 @@ private:
 
 	/** 抛掷弧线的最大抬升（cm），按水平距离自适应 */
 	float ArcHeightCm = 160.f;
+
+	/** 落地后剩余的光衰减时长 */
+	float FlashRemaining = 0.f;
+
+	float FlashDuration = 0.f;
+
+	float FlashPeakIntensity = 0.f;
+
+	bool bDetonated = false;
 };
 
 /** 表现层统一入口：内部做无头/探针/服务端专用守卫，调用方无需重复判断 */
@@ -97,6 +109,25 @@ namespace TCCombatVFX
 {
 	TCCOMBAT_API bool IsEnabled(const UObject* WorldContext);
 
+	/** 近战/远程命中：金属火花 + 短光闪；暴击额外叠一发小型爆点 */
+	TCCOMBAT_API void PlayMeleeImpact(const UObject* WorldContext, const FVector& HitPoint, bool bCritical);
+
+	/** 未命中：地面扬尘（读作"擦过去了"），不产生任何光 */
+	TCCOMBAT_API void PlayMiss(const UObject* WorldContext, const FVector& NearPoint);
+
+	/** 治疗：蒸汽光团（绿光 + P_Steam_Lit） */
+	TCCOMBAT_API void PlayHeal(const UObject* WorldContext, const FVector& Center);
+
+	/** 爆炸：按半径换算粒子缩放，叠火焰与烟 */
+	TCCOMBAT_API void PlayExplosion(const UObject* WorldContext, const FVector& Center, float RadiusCm);
+
+	/** 炼金烈火瓶：抛射球 + 火焰拖尾 + 落点爆炸（0.35s） */
+	TCCOMBAT_API void PlayFireBombThrow(const UObject* WorldContext, const FVector& From, const FVector& To);
+
+	/** 远程弩矢：短促直线飞行（0.12s）后命中火花 */
+	TCCOMBAT_API void PlayRangedBolt(const UObject* WorldContext, const FVector& From, const FVector& To, bool bCritical);
+
+	// ---- 兼容旧入口（内部已改为粒子上实现，语义不变） ----
 	TCCOMBAT_API void PlayProjectile(const UObject* WorldContext, const FVector& From, const FVector& To,
 		float DurationSeconds, const FLinearColor& Color, float ExplosionRadiusCm);
 
@@ -104,7 +135,4 @@ namespace TCCombatVFX
 		float RadiusCm, const FLinearColor& Color, float DurationSeconds);
 
 	TCCOMBAT_API void PlaySpark(const UObject* WorldContext, const FVector& Location, const FLinearColor& Color);
-
-	/** 炼金烈火瓶：统一口径的抛掷（0.35s 抛物线 + 235cm 落点爆炸），战斗与演示探针共用 */
-	TCCOMBAT_API void PlayFireBombThrow(const UObject* WorldContext, const FVector& From, const FVector& To);
 }

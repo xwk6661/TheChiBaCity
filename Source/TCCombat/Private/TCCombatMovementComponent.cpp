@@ -2,6 +2,12 @@
 
 #include "TCCombatMovementComponent.h"
 #include "TCLog.h"
+#include "TCGridSubsystem.h"
+#include "TCTurnManagerSubsystem.h"
+#include "TCCharacterRegistrySubsystem.h"
+#include "TCInterfaces.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -162,8 +168,16 @@ void UTCCombatMovementComponent::ResumeAfterReactionWindow()
 	}
 
 	bAwaitingReaction = false;
+
+	// 注意：这里**不能**再调 AdvanceWaypoint()——它内部会 ++WaypointIndex，
+	// 续走时会跳过一个格子（旧实现在多格移动里表现为"卡一下然后瞬移"）。
+	if (WaypointIndex >= Waypoints.Num())
+	{
+		FinishPath(true);
+		return;
+	}
+
 	bIsMoving = true;
-	AdvanceWaypoint();
 }
 
 void UTCCombatMovementComponent::FinishPath(bool bCompleted)
@@ -180,27 +194,30 @@ void UTCCombatMovementComponent::FinishPath(bool bCompleted)
 void UTCCombatMovementComponent::AdvanceWaypoint()
 {
 	++WaypointIndex;
-	if (WaypointIndex >= Waypoints.Num())
-	{
-		FinishPath(true);
-		return;
-	}
 
+	// 先判"刚进入的格"是否为脱离威胁格（含移动的最后一步）。
+	// 旧实现把这一步放在 `WaypointIndex >= Waypoints.Num()` 之后，导致只走一格的移动
+	// 直接 FinishPath、永远不触发借机攻击（表现为"当着敌人的面跑开也没事"）。
 	if (OpportunityCells.Num() > 0 && PathCells.IsValidIndex(WaypointIndex))
 	{
-		const FTCCellCoord NextCell = PathCells[WaypointIndex];
-		if (OpportunityCells.Contains(NextCell))
+		const FTCCellCoord EnteredCell = PathCells[WaypointIndex];
+		if (OpportunityCells.Contains(EnteredCell))
 		{
 			// 离开威胁格：挂起移动，等待反应窗口结算
 			bIsMoving = false;
 			bAwaitingReaction = true;
-			PendingReactionCell = NextCell;
+			PendingReactionCell = EnteredCell;
 			ReactionTimer = ReactionWindowSeconds;
-			OnReactionWindow.Broadcast(true, NextCell);
-			UE_LOG(LogTCCombat, Verbose, TEXT("[CombatMove] %s 在 %s 触发借机攻击断点"),
-				*GetNameSafe(GetOwner()), *NextCell.ToString());
+			OnReactionWindow.Broadcast(true, EnteredCell);
+			UE_LOG(LogTCCombat, Log, TEXT("[CombatMove] %s 在 %s 触发借机攻击断点"),
+				*GetNameSafe(GetOwner()), *EnteredCell.ToString());
 			return;
 		}
+	}
+
+	if (WaypointIndex >= Waypoints.Num())
+	{
+		FinishPath(true);
 	}
 }
 
@@ -242,6 +259,9 @@ void UTCCombatMovementComponent::TickComponent(float DeltaTime, ELevelTick TickT
 				ResumeAfterReactionWindow();
 			}
 		}
+
+		// 待机锚定：动画/碰撞抬升等造成的偏移在这里被缓慢抹平，避免越走越偏
+		CorrectIdleDrift(DeltaTime);
 		return;
 	}
 
@@ -293,4 +313,53 @@ void UTCCombatMovementComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		SettleAt(Target);
 		AdvanceWaypoint();
 	}
+}
+
+void UTCCombatMovementComponent::CorrectIdleDrift(float DeltaTime)
+{
+	UWorld* World = GetWorld();
+	ACharacter* OwnerChar = Cast<ACharacter>(GetOwner());
+	if (!World || !OwnerChar || IsBusy())
+	{
+		return;
+	}
+
+	const UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>();
+	const UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>();
+	if (!TurnManager || !TurnManager->IsInCombat() || !Grid)
+	{
+		return;
+	}
+
+	// 只有"活着且已注册"的战斗者才参与锚定（尸体与场景道具不动）
+	const ITCCombatant* Combatant = Cast<ITCCombatant>(OwnerChar);
+	if (!Combatant || !Combatant->IsCombatAlive() || !Combatant->GetEntityId().IsValid())
+	{
+		return;
+	}
+
+	const float HalfHeight = OwnerChar->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	const FTCCellCoord Cell = Grid->WorldToCell(OwnerChar->GetActorLocation() - FVector(0.f, 0.f, HalfHeight));
+	if (!Cell.IsValid() || !Grid->GetCell(Cell))
+	{
+		return;
+	}
+	const FVector CellCenter = Grid->CellToWorld(Cell) + FVector(0.f, 0.f, HalfHeight);
+	const float Drift = FVector::Dist2D(OwnerChar->GetActorLocation(), CellCenter);
+	if (Drift <= AnchorToleranceCm)
+	{
+		return;
+	}
+
+	if (Drift > AnchorSnapCm)
+	{
+		OwnerChar->SetActorLocation(CellCenter, false, nullptr, ETeleportType::TeleportPhysics);
+		UE_LOG(LogTCCombat, Warning, TEXT("[GridAnchor] %s 偏离格心 %.1fcm，已精确复位到 %s"),
+			*Combatant->GetEntityId().ToString(), Drift, *Cell.ToString());
+		return;
+	}
+
+	OwnerChar->SetActorLocation(
+		FMath::VInterpTo(OwnerChar->GetActorLocation(), CellCenter, DeltaTime, 6.f),
+		false, nullptr, ETeleportType::None);
 }

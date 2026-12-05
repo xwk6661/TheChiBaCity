@@ -14,8 +14,12 @@
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
+#include "TCCombatEffectActor.h"
+#include "TCFloatingCombatText.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimEnums.h"
+#include "GameplayEffectTypes.h"
 #include "Camera/CameraComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -30,6 +34,7 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "TimerManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -147,17 +152,43 @@ void ATCCharacterBase::BeginPlay()
 	Super::BeginPlay();
 
 	ApplyCharacterVisuals();
+	DisableAnimRootMotion();
 
 	if (AbilitySystemComponent)
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+
+		// 倒地表现：由 State.Prone 标签变化驱动（GE 挂载/移除都会触发，敌我走同一条路）
+		ProneTagDelegateHandle = AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Prone, EGameplayTagEventType::NewOrRemoved)
+			.AddUObject(this, &ATCCharacterBase::HandleProneTagChanged);
+
+		// 头顶血条必须跟着"任何来源"的生命变化刷新：旧实现只挂了受击回调，
+		// 治疗/临时生命/复活的数值改了但铭牌不动（客户端也有同样问题）。
+		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(UTCAttributeSet::GetHealthAttribute())
+			.AddUObject(this, &ATCCharacterBase::HandleHealthAttributeChanged);
+		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(UTCAttributeSet::GetTempHealthAttribute())
+			.AddUObject(this, &ATCCharacterBase::HandleHealthAttributeChanged);
+		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(UTCAttributeSet::GetMaxHealthAttribute())
+			.AddUObject(this, &ATCCharacterBase::HandleHealthAttributeChanged);
 		TWeakObjectPtr<ATCCharacterBase> WeakAnimOwner(this);
 		AbilitySystemComponent->AbilityActivatedCallbacks.AddWeakLambda(this, [WeakAnimOwner](UGameplayAbility* ActivatedAbility)
 		{
 			ATCCharacterBase* Self = WeakAnimOwner.Get();
 			if (Self && Cast<UTCGameplayAbility_Attack>(ActivatedAbility))
 			{
-				Self->PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"), false);
+				// 轮换 4 条徒手动作用来拉开"这一击"和"上一击"的差异；
+				// 待持械蒙太奇到位后按武器词条替换，调用点不用改。
+				static const TCHAR* AttackAnims[] =
+				{
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
+					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack")
+				};
+				const int32 Index = Self->AttackAnimCycle % UE_ARRAY_COUNT(AttackAnims);
+				Self->AttackAnimCycle = (Self->AttackAnimCycle + 1) % UE_ARRAY_COUNT(AttackAnims);
+				Self->PlayCombatAnimAsset(AttackAnims[Index], false);
 			}
 		});
 	}
@@ -174,7 +205,7 @@ void ATCCharacterBase::BeginPlay()
 	if (AttributeSet)
 	{
 		TWeakObjectPtr<ATCCharacterBase> WeakThis(this);
-		AttributeSet->OnDamaged.AddLambda([WeakThis](float /*Damage*/, const FGameplayEffectContextHandle& /*Context*/)
+		AttributeSet->OnDamaged.AddLambda([WeakThis](float Damage, const FGameplayEffectContextHandle& /*Context*/)
 		{
 			ATCCharacterBase* Self = WeakThis.Get();
 			if (!Self)
@@ -183,16 +214,41 @@ void ATCCharacterBase::BeginPlay()
 			}
 			if (Self->AttributeSet && Self->AttributeSet->GetHealth() <= 0.f)
 			{
+				// 阵亡立刻处理：死亡动画与转尸体不能被延迟
 				if (Self->HasAuthority())
 				{
 					Self->HandleDeath();
 				}
+				Self->RefreshOverheadPlate();
+				return;
 			}
-			else
+
+			// 存活：受击动画与血条都推到"命中帧"再更新，
+			// 否则会出现"血条先掉、火花后到"的因果倒置（挥击动画此刻才刚起手）。
+			TWeakObjectPtr<ATCCharacterBase> WeakSelf(Self);
+			const float DamageAmount = Damage;
+			if (UWorld* World = Self->GetWorld())
 			{
-				Self->PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01"), false);
+				FTimerHandle HitReactTimer;
+				World->GetTimerManager().SetTimer(HitReactTimer, [WeakSelf, DamageAmount]()
+				{
+					ATCCharacterBase* Target = WeakSelf.Get();
+					if (!Target)
+					{
+						return;
+					}
+
+					// 按伤害占最大生命的比例选受击强度：轻/中/重
+					const float MaxHealth = Target->AttributeSet ? FMath::Max(1.f, Target->AttributeSet->GetMaxHealth()) : 1.f;
+					const float Ratio = DamageAmount / MaxHealth;
+					const TCHAR* HitAnim =
+						Ratio >= 0.30f ? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Hvy_01.MM_HitReact_Front_Hvy_01")
+						: (Ratio >= 0.15f ? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01")
+							: TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Lgt_01.MM_HitReact_Front_Lgt_01"));
+					Target->PlayCombatAnimAsset(HitAnim, false);
+					Target->RefreshOverheadPlate();
+				}, 0.14f, false);
 			}
-			Self->RefreshOverheadPlate();
 		});
 	}
 
@@ -239,6 +295,13 @@ void ATCCharacterBase::BeginPlay()
 
 void ATCCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (AbilitySystemComponent && ProneTagDelegateHandle.IsValid())
+	{
+		AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Prone, EGameplayTagEventType::NewOrRemoved).Remove(ProneTagDelegateHandle);
+		ProneTagDelegateHandle.Reset();
+	}
+
 	if (UWorld* World = GetWorld())
 	{
 		if (UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
@@ -496,6 +559,74 @@ void ATCCharacterBase::ApplyCharacterVisuals()
 	}
 }
 
+void ATCCharacterBase::DisableAnimRootMotion()
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh)
+	{
+		return;
+	}
+
+	if (UAnimInstance* AnimInst = SkelMesh->GetAnimInstance())
+	{
+		AnimInst->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
+}
+
+void ATCCharacterBase::HandleHealthAttributeChanged(const FOnAttributeChangeData& Data)
+{
+	RefreshOverheadPlate();
+}
+
+void ATCCharacterBase::HandleProneTagChanged(FGameplayTag Tag, int32 NewCount)
+{
+	ApplyKnockedDownPose(NewCount > 0);
+}
+
+void ATCCharacterBase::ApplyKnockedDownPose(bool bKnockedDown)
+{
+	if (bKnockedDown == bKnockedDownVisual)
+	{
+		return;
+	}
+
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh)
+	{
+		return;
+	}
+
+	if (bKnockedDown)
+	{
+		StandingMeshRelRotation = SkelMesh->GetRelativeRotation();
+		StandingMeshRelLocation = SkelMesh->GetRelativeLocation();
+
+		// 白盒倒地姿态：绕骨盆前倾 ~80° 并把网格抬到地面以上，避免半身插进地板。
+		// 正式倒地蒙太奇到位后，这里替换为 PlayCombatAnimAsset(MM_Prone_*) 即可。
+		SkelMesh->SetRelativeRotation(StandingMeshRelRotation + FRotator(-80.f, 0.f, 0.f));
+		SkelMesh->SetRelativeLocation(StandingMeshRelLocation + FVector(0.f, 0.f, 46.f));
+
+		if (TCCombatVFX::IsEnabled(this))
+		{
+			TCCombatVFX::PlayMiss(this, GetActorLocation() + FVector(0.f, 0.f, 8.f));
+			ATCFloatingCombatText::Spawn(this, GetActorLocation() + FVector(0.f, 0.f, 105.f),
+				NSLOCTEXT("TC", "FloatProne", "倒地！"),
+				FLinearColor(1.f, 0.72f, 0.22f, 1.f), 30, 1.1f);
+		}
+	}
+	else
+	{
+		SkelMesh->SetRelativeRotation(StandingMeshRelRotation);
+		SkelMesh->SetRelativeLocation(StandingMeshRelLocation);
+	}
+
+	bKnockedDownVisual = bKnockedDown;
+	RefreshOverheadPlate();
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Pose] %s %s"),
+		*EntityId.ToString(), bKnockedDown ? TEXT("倒地") : TEXT("起身"));
+}
+
 void ATCCharacterBase::PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeFinalPose)
 {
 	USkeletalMeshComponent* SkelMesh = GetMesh();
@@ -509,6 +640,9 @@ void ATCCharacterBase::PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeF
 	{
 		return;
 	}
+
+	// 位移只允许由代码驱动：动画若带根运动，会把胶囊推离格心并与关卡网格错位
+	DisableAnimRootMotion();
 
 	if (bFreezeFinalPose)
 	{
@@ -582,6 +716,7 @@ void ATCCharacterBase::UpdateLocomotionAnimInstance()
 		if (CrouchLocomotionAnimClass)
 		{
 			SkelMesh->SetAnimInstanceClass(CrouchLocomotionAnimClass);
+			DisableAnimRootMotion();
 			return;
 		}
 
@@ -592,6 +727,7 @@ void ATCCharacterBase::UpdateLocomotionAnimInstance()
 	{
 		SkelMesh->SetAnimInstanceClass(DefaultLocomotionAnimClass);
 	}
+	DisableAnimRootMotion();
 }
 
 void ATCCharacterBase::PlayStanceTransition(bool bToCrouch)
@@ -617,6 +753,7 @@ void ATCCharacterBase::PlayStanceTransition(bool bToCrouch)
 	}
 
 	const float PlayRate = bToCrouch ? 1.85f : 2.15f;
+	AnimInst->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
 	AnimInst->PlaySlotAnimationAsDynamicMontage(TransSeq, FName(TEXT("DefaultSlot")), 0.06f, 0.14f, PlayRate);
 
 	const float TransDuration = FMath::Clamp(TransSeq->GetPlayLength() / PlayRate, 0.25f, 0.75f);
@@ -706,29 +843,37 @@ void ATCCharacterBase::InitStarterEquipmentAndInventory()
 		return;
 	}
 
-	// 仅在尚未装配过装备时写入初始配置（保护读档结果）
+	// 仅在尚未装配过装备时写入初始配置（保护读档结果）；配置来自敌我共用的角色种子表
 	const FTCEquipmentLoadout Existing = Ledger->GetEquipmentLoadout(EntityId);
-	if (Existing.Slots.Num() == 0)
+	const FTCCharacterSeed* Seed = UTCItemCatalog::FindCharacterSeed(EntityId);
+	if (Existing.Slots.Num() == 0 && Seed)
 	{
-		if (EntityId.Id == FName(TEXT("Party_Investigator")))
+		for (const TPair<ETCEquipSlot, FName>& Pair : Seed->Equipment)
 		{
-			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::MainHand, FName(TEXT("Weapon_Longsword")));
-			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::Armor, FName(TEXT("Armor_Leather")));
-			// 仅在首次初始化小队背包时补发初始物资（避免读档或测试污染）
-			if (Ledger->GetContainer(FName(TEXT("Player_Inventory"))) == nullptr)
+			if (Pair.Key != ETCEquipSlot::None && !Pair.Value.IsNone())
 			{
-				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Weapon_LightCrossbow")), 1);
-				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Potion_Healing")), 2);
-				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Bomb_AlchemistFire")), 1);
-				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Tool_ThievesTools")), 1);
-				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")), 25);
+				Ledger->SetEquippedItem(EntityId, Pair.Key, Pair.Value);
 			}
 		}
-		else if (EntityId.Id == FName(TEXT("Party_Cleric")))
+
+		// 只有小队持有共享背包；敌人的物资留在自己的容器里（阵亡后从尸体搜刮）
+		if (Seed->bUsesPartyInventory && Ledger->GetContainer(FName(TEXT("Player_Inventory"))) == nullptr)
 		{
-			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::MainHand, FName(TEXT("Weapon_Mace")));
-			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::Armor, FName(TEXT("Armor_ScaleMail")));
-			Ledger->SetEquippedItem(EntityId, ETCEquipSlot::OffHand, FName(TEXT("Shield_Buckler")));
+			for (const TPair<FName, int32>& Item : Seed->StartingItems)
+			{
+				Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), Item.Key, Item.Value);
+			}
+		}
+		else if (!Seed->bUsesPartyInventory && Seed->StartingItems.Num() > 0)
+		{
+			const FName OwnContainer(*FString::Printf(TEXT("Container_%s"), *EntityId.Id.ToString()));
+			if (Ledger->GetContainer(OwnContainer) == nullptr)
+			{
+				for (const TPair<FName, int32>& Item : Seed->StartingItems)
+				{
+					Ledger->AddItemToContainer(OwnContainer, Item.Key, Item.Value);
+				}
+			}
 		}
 	}
 

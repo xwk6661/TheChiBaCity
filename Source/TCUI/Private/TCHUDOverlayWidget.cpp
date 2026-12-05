@@ -8,6 +8,7 @@
 #include "TCQuestJournalPanel.h"
 #include "TCLootPanel.h"
 #include "TCPauseMenuPanel.h"
+#include "TCUnitInspectPanel.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SOverlay.h"
@@ -91,7 +92,27 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(VerbMenuContainer, SVerticalBox)
 		]
 
-		// 8. 全屏居中的功能模态面板（背包/角色属性/日志/搜刮/系统菜单）
+		// 8. 模态遮罩：整屏吃掉鼠标事件，防止点击穿透到被面板遮住的地块
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Fill)
+		.VAlign(VAlign_Fill)
+		[
+			SNew(SBorder)
+			.BorderBackgroundColor(Palette::Scrim)
+			.Visibility_Lambda([this]()
+			{
+				const UTCUIManagerSubsystem* Manager = UIManagerPtr.Get();
+				return (Manager && Manager->GetTopModal() != ETCModalType::None)
+					? EVisibility::Visible : EVisibility::Collapsed;
+			})
+			.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&)
+			{
+				// 消费点击：既不会落到下层 HUD，也不会被世界输入接走
+				return FReply::Handled();
+			})
+		]
+
+		// 9. 全屏居中的功能模态面板（背包/角色属性/日志/搜刮/系统菜单/单位观察）
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Fill)
 		.VAlign(VAlign_Fill)
@@ -893,6 +914,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				break;
 			case ETCModalType::Pause:
 				ActiveModalWidget = SNew(STCPauseMenuPanel).UIManager(Manager);
+				break;
+			case ETCModalType::UnitInspect:
+				ActiveModalWidget = SNew(STCUnitInspectPanel).UIManager(Manager);
 				break;
 			default:
 				break;

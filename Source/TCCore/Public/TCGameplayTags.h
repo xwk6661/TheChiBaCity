@@ -162,6 +162,12 @@ namespace TCTags
 		TCCORE_API extern FNativeGameplayTag ItemMoved;
 		TCCORE_API extern FNativeGameplayTag QuestAdvanced;
 		TCCORE_API extern FNativeGameplayTag DoorUnlocked;
+
+		/** 战斗动作声明：PayloadName = AbilityId，PayloadInt = 消耗后的剩余行动点（便于战况日志） */
+		TCCORE_API extern FNativeGameplayTag CombatAction;
+
+		/** 状态挂载/解除：PayloadName = 状态 Id，PayloadInt = 1 挂载 / 0 解除 */
+		TCCORE_API extern FNativeGameplayTag StatusChanged;
 	}
 
 	namespace Cue

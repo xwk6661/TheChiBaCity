@@ -93,7 +93,7 @@ const TArray<FTCItemDef>& UTCItemCatalog::GetAllItems()
 			TEXT("轻甲：基础 AC 12 + 完整敏捷调整值，不影响潜行检定。"),
 			13.0f, 45, ETCEquipSlot::Armor, 12, -1, 0));
 
-		Items.Add(MakeArmor(FName(TEXT("Armor_ScaleMail")), TEXT("牧师鳞甲"), TEXT("甲"),
+		Items.Add(MakeArmor(FName(TEXT("Armor_ScaleMail")), TEXT("鳞甲"), TEXT("甲"),
 			TEXT("中甲：基础 AC 13 + 敏捷调整值（上限 +2），兼顾防护与机动。"),
 			30.0f, 50, ETCEquipSlot::Armor, 13, 2, 0));
 
@@ -158,48 +158,123 @@ FString UTCItemCatalog::GetItemDisplayName(FName ItemId)
 	return ItemId.ToString();
 }
 
+const TArray<FTCCharacterSeed>& UTCItemCatalog::GetAllCharacterSeeds()
+{
+	static const TArray<FTCCharacterSeed> Seeds = []()
+	{
+		TArray<FTCCharacterSeed> Out;
+
+		auto AddSeed = [&Out](FName Id, const TCHAR* Name, const TCHAR* Class, const TCHAR* Background,
+			const TCHAR* Summary, const TCHAR* Badge, TArray<TPair<ETCEquipSlot, FName>> Equip)
+		{
+			FTCCharacterSeed Seed;
+			Seed.Id = Id;
+			Seed.DisplayName = Name;
+			Seed.ClassName = Class;
+			Seed.BackgroundName = Background;
+			Seed.Summary = Summary;
+			Seed.BadgeChar = Badge;
+			for (const TPair<ETCEquipSlot, FName>& Pair : Equip)
+			{
+				Seed.Equipment.Add(Pair.Key, Pair.Value);
+			}
+			Out.Add(MoveTemp(Seed));
+			return Out.Num() - 1;
+		};
+
+		const int32 Investigator = AddSeed(FName(TEXT("Party_Investigator")),
+			TEXT("调查员"), TEXT("战士 · 战地侦探"), TEXT("退伍士兵"),
+			TEXT("擅长近战剑术、现场勘查与社会交涉的多面手，兼具强悍正面对抗与远程轻弩压制。"),
+			TEXT("查"),
+			{
+				{ ETCEquipSlot::MainHand, FName(TEXT("Weapon_Longsword")) },
+				{ ETCEquipSlot::Armor, FName(TEXT("Armor_Leather")) }
+			});
+		Out[Investigator].bUsesPartyInventory = true;
+		Out[Investigator].StartingItems = {
+			{ FName(TEXT("Weapon_LightCrossbow")), 1 },
+			{ FName(TEXT("Potion_Healing")), 2 },
+			{ FName(TEXT("Bomb_AlchemistFire")), 1 },
+			{ FName(TEXT("Tool_ThievesTools")), 1 },
+			{ FName(TEXT("Item_Gold")), 25 }
+		};
+
+		AddSeed(FName(TEXT("Party_Cleric")),
+			TEXT("牧师"), TEXT("牧师 · 光明域"), TEXT("神殿侍僧"),
+			TEXT("队伍的辅助与恢复核心，掌握神导术、祝福术、治愈真言与光耀圣火。"),
+			TEXT("牧"),
+			{
+				{ ETCEquipSlot::MainHand, FName(TEXT("Weapon_Mace")) },
+				{ ETCEquipSlot::Armor, FName(TEXT("Armor_ScaleMail")) },
+				{ ETCEquipSlot::OffHand, FName(TEXT("Shield_Buckler")) }
+			});
+
+		// 敌人与玩家走同一张表：同样有职业、背景、装备栏（AC/武器骰都从装备算，不再特化）
+		AddSeed(FName(TEXT("NPC_DockGuard_01")),
+			TEXT("码头守卫队长"), TEXT("税关卫兵 · 队长"), TEXT("港务哨兵"),
+			TEXT("把守码头正门的资深守卫，随身携带铁门钥匙。"),
+			TEXT("卫"),
+			{
+				{ ETCEquipSlot::MainHand, FName(TEXT("Weapon_Longsword")) },
+				{ ETCEquipSlot::Armor, FName(TEXT("Armor_ScaleMail")) }
+			});
+
+		AddSeed(FName(TEXT("NPC_DockGuard_02")),
+			TEXT("高台弩手"), TEXT("税关射手"), TEXT("哨塔弓弩手"),
+			TEXT("盘踞在东侧 2m 木质栈道上的远程弩手，占据高地射界优势。"),
+			TEXT("弩"),
+			{
+				{ ETCEquipSlot::MainHand, FName(TEXT("Weapon_LightCrossbow")) },
+				{ ETCEquipSlot::Armor, FName(TEXT("Armor_Leather")) }
+			});
+
+		return Out;
+	}();
+	return Seeds;
+}
+
+const FTCCharacterSeed* UTCItemCatalog::FindCharacterSeed(const FTCEntityId& EntityId)
+{
+	if (!EntityId.IsValid())
+	{
+		return nullptr;
+	}
+
+	for (const FTCCharacterSeed& Seed : GetAllCharacterSeeds())
+	{
+		if (Seed.Id == EntityId.Id)
+		{
+			return &Seed;
+		}
+	}
+	return nullptr;
+}
+
+FString UTCItemCatalog::GetCharacterBadgeChar(const FTCEntityId& EntityId)
+{
+	if (const FTCCharacterSeed* Seed = FindCharacterSeed(EntityId))
+	{
+		return Seed->BadgeChar;
+	}
+	return TEXT("？");
+}
+
 FTCCharacterProfile UTCItemCatalog::GetCharacterProfile(const FTCEntityId& EntityId)
 {
 	FTCCharacterProfile Profile;
-	if (EntityId.Id == FName(TEXT("Party_Investigator")))
+
+	if (const FTCCharacterSeed* Seed = FindCharacterSeed(EntityId))
 	{
-		Profile.DisplayName = TEXT("调查员");
-		Profile.ClassName = TEXT("战士 · 战地侦探");
+		Profile.DisplayName = Seed->DisplayName;
+		Profile.ClassName = Seed->ClassName;
 		Profile.Level = 1;
-		Profile.BackgroundId = FName(TEXT("Soldier"));
-		Profile.BackgroundName = TEXT("退伍士兵");
-		Profile.Summary = TEXT("擅长近战剑术、现场勘查与社会交涉的多面手，兼具强悍正面对抗与远程轻弩压制。");
+		Profile.BackgroundName = Seed->BackgroundName;
+		Profile.Summary = Seed->Summary;
+		return Profile;
 	}
-	else if (EntityId.Id == FName(TEXT("Party_Cleric")))
-	{
-		Profile.DisplayName = TEXT("牧师");
-		Profile.ClassName = TEXT("牧师 · 光明域");
-		Profile.Level = 1;
-		Profile.BackgroundId = FName(TEXT("Acolyte"));
-		Profile.BackgroundName = TEXT("神殿侍僧");
-		Profile.Summary = TEXT("队伍的辅助与恢复核心，掌握神导术、祝福术、治愈真言与光耀圣火。");
-	}
-	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
-	{
-		Profile.DisplayName = TEXT("码头守卫队长");
-		Profile.ClassName = TEXT("税关卫兵");
-		Profile.Level = 1;
-		Profile.BackgroundName = TEXT("港务哨兵");
-		Profile.Summary = TEXT("把守码头正门的资深守卫，随身携带铁门钥匙。");
-	}
-	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_02")))
-	{
-		Profile.DisplayName = TEXT("高台弩手");
-		Profile.ClassName = TEXT("税关射手");
-		Profile.Level = 1;
-		Profile.BackgroundName = TEXT("哨塔弓弩手");
-		Profile.Summary = TEXT("盘踞在东侧 2m 木质栈道上的远程弩手，占据高地射界优势。");
-	}
-	else
-	{
-		Profile.DisplayName = EntityId.ToString();
-		Profile.ClassName = TEXT("冒险者");
-	}
+
+	Profile.DisplayName = EntityId.IsValid() ? EntityId.ToString() : TEXT("未知目标");
+	Profile.ClassName = TEXT("冒险者");
 	return Profile;
 }
 

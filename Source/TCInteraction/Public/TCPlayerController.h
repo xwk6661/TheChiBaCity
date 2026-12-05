@@ -20,6 +20,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnChoiceHotkeyPressed, int32 /*ChoiceIdx*
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnCombatHotbarHotkeyPressed, int32 /*SlotIdx*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnToggleModalRequested, FName /*ModalName*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnAttackTargetingChanged, bool /*bEnabled*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnInspectRequested, FTCEntityId /*TargetId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnSelectedCombatAbilityChanged, FName /*AbilityId*/);
 
 UCLASS()
@@ -50,6 +51,9 @@ public:
 	FTCOnChoiceHotkeyPressed OnChoiceHotkeyPressed;
 	FTCOnCombatHotbarHotkeyPressed OnCombatHotbarHotkeyPressed;
 	FTCOnToggleModalRequested OnToggleModalRequested;
+
+	/** 右键查看单位（敌我通用） */
+	FTCOnInspectRequested OnInspectRequested;
 	FSimpleMulticastDelegate OnEscapePressed;
 	FTCOnAttackTargetingChanged OnAttackTargetingChanged;
 	FTCOnSelectedCombatAbilityChanged OnSelectedCombatAbilityChanged;
@@ -69,6 +73,9 @@ public:
 
 	/** HUD 调用：当前是否阻塞世界点击（模态窗口开启时） */
 	void SetWorldInputBlockedByUI(bool bBlocked) { bWorldInputBlockedByUI = bBlocked; }
+
+	/** 世界输入是否应被 UI 吞掉（本机标志 + L0 输入闸门） */
+	bool IsWorldInputBlocked() const;
 
 	/** HUD 调用：镜头立刻回中到当前操控角色 */
 	void FocusCameraOnControlled();
@@ -109,6 +116,14 @@ public:
 
 	UFUNCTION(Server, Reliable)
 	void Server_EndTurn();
+
+	/** 打断当前自动移动（战斗中右键），未走完的移动力退回 */
+	UFUNCTION(Server, Reliable)
+	void Server_StopCombatMove();
+
+	/** 借机攻击决策：true = 用反应点截击，false = 放过 */
+	UFUNCTION(Server, Reliable)
+	void Server_ResolveReaction(bool bUseReaction);
 
 	UFUNCTION(Server, Reliable)
 	void Server_SetCrouch(bool bCrouch);
@@ -200,6 +215,15 @@ protected:
 	void TickStealthDetection();
 	bool TryOpenOrExecuteInteraction(AActor* HitActor, ATCCharacterBase* ControlledChar);
 
+	/** 回合开始时把镜头带到行动者（敌方回合跟过去，我方回合回到自己并开启跟随） */
+	void HandleTurnStartedForCamera(FTCEntityId EntityId, int32 Round);
+
+	/** 命中帧冲击：镜头轻震 */
+	void HandleCombatImpactForCamera(FVector WorldLocation, bool bCritical, bool bIsHeal);
+
+	/** 借机决策提示开关：开着时 1/2 只能用于作答，不能再选技能 */
+	void HandleReactionPromptState(bool bOpened, FText MoverName, int32 ReactorCount);
+
 	void ApplyCameraPanInput(float ForwardAxis, float RightAxis);
 
 private:
@@ -232,6 +256,8 @@ private:
 	bool bIsOrbitingCamera = false;
 	bool bAttackTargetingMode = false;
 	bool bWorldInputBlockedByUI = false;
+	/** 借机决策窗口打开中：热键 1/2 归它独占 */
+	bool bReactionPromptOpen = false;
 	FName SelectedCombatAbilityId;
 
 	FTCEntityId LastHoveredEntityId;

@@ -24,19 +24,8 @@ namespace TCUIStyle
 
 	FString GetEntityBadgeChar(const FTCEntityId& Id)
 	{
-		if (Id.Id == FName(TEXT("Party_Cleric")))
-		{
-			return TEXT("牧");
-		}
-		if (Id.Id == FName(TEXT("Party_Investigator")))
-		{
-			return TEXT("查");
-		}
-		if (Id.Id.ToString().Contains(TEXT("Guard")))
-		{
-			return TEXT("卫");
-		}
-		return TEXT("？");
+		// 徽标字来自敌我共用的角色种子表，避免再按 EntityId 前缀猜身份
+		return UTCItemCatalog::GetCharacterBadgeChar(Id);
 	}
 
 	FString FormatSpeakerName(const FText& SpeakerName)

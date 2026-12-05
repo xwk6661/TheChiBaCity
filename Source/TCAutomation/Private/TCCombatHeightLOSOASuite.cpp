@@ -85,6 +85,23 @@ bool UTCCombatHeightLOSOASuite::RunSuite(UWorld* World, FString& OutDetails)
 			MoveComp->ResumeAfterReactionWindow();
 			Check(!MoveComp->IsAwaitingReaction(), TEXT("ResumeAfterReactionWindow 未恢复移动"));
 			MoveComp->StopMovement();
+
+			// 4b. 回归盲区（2026-12-05 实机反馈）：只走一格时同样必须挂起。
+			// 旧实现把"到达威胁格"的判定放在 `WaypointIndex >= Waypoints.Num()` 之后，
+			// 单格移动会在判定前就 FinishPath，表现为"当着敌人的面跑开也不会被借机"。
+			const FTCCellCoord D0(0, 0, 0), D1(1, 0, 0);
+			// 单格移动：路径 2 格 → 路点只有 1 个（路点 = 路径去掉起点）。
+			// 路点坐标取角色当前位置，让首帧即判定"已到达"，从而触发 AdvanceWaypoint（与 3 格用例同法）。
+			MoveComp->StartPathMove({ D0, D1 }, { D1 },
+				{ PartyActor->GetActorLocation() },
+				300.f);
+			MoveComp->TickComponent(0.01f, LEVELTICK_All, nullptr);
+			Check(MoveComp->IsAwaitingReaction(), TEXT("单格移动离开威胁格未挂起借机断点"));
+
+			MoveComp->ResumeAfterReactionWindow();
+			Check(!MoveComp->IsAwaitingReaction() && !MoveComp->IsMoving(),
+				TEXT("单格移动在反应窗口后未正常结束（Resume 不得二次前进路径索引）"));
+			MoveComp->StopMovement();
 		}
 	}
 
@@ -123,7 +140,7 @@ bool UTCCombatHeightLOSOASuite::RunSuite(UWorld* World, FString& OutDetails)
 
 	if (Failures.Num() == 0)
 	{
-		OutDetails = TEXT("高地+2 / 全墙阻断LOS / 主线门禁防撬与钥匙开门 / 借机断点 / 专注CON打断全部通过");
+		OutDetails = TEXT("高地+2 / 全墙阻断LOS / 主线门禁防撬与钥匙开门 / 借机断点（含单格移动）/ 专注CON打断全部通过");
 		return true;
 	}
 

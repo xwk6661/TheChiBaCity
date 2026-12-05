@@ -4,6 +4,9 @@
 #include "TCAttributeSet.h"
 #include "TCLog.h"
 #include "TCGameplayAbility_Attack.h"
+#include "TCGameplayTags.h"
+#include "TCWorldLedgerSubsystem.h"
+#include "Engine/World.h"
 
 UTCAbilitySystemComponent::UTCAbilitySystemComponent()
 {
@@ -44,6 +47,8 @@ int32 UTCAbilitySystemComponent::TickTurnEffects(ETCTurnTickPhase Phase, const F
 {
 	int32 RemovedCount = 0;
 
+
+
 	for (int32 Index = TurnEffects.Num() - 1; Index >= 0; --Index)
 	{
 		FTCRegisteredTurnEffect& Entry = TurnEffects[Index];
@@ -70,7 +75,42 @@ int32 UTCAbilitySystemComponent::TickTurnEffects(ETCTurnTickPhase Phase, const F
 			RemoveActiveGameplayEffect(Entry.Handle);
 		}
 
-		UE_LOG(LogTCRPG, Verbose, TEXT("[ASC] 回合状态 %s 到期移除"), *Entry.Spec.StatusId.ToString());
+		// 双保险：句柄可能已失效（GE 实例与当前 ASC 不一致、或跨端复制导致句柄失配），
+		// 只删句柄会留下"标签还在、角色永远倒地"的僵尸状态。这里再按授予标签清一次。
+		if (Entry.Spec.ConditionTag.IsValid())
+		{
+			FGameplayTagContainer GrantedTags;
+			GrantedTags.AddTag(Entry.Spec.ConditionTag);
+			RemoveActiveEffectsWithGrantedTags(GrantedTags);
+		}
+
+		// 双保险：句柄可能已失效（GE 实例与当前 ASC 不一致、或跨端复制导致句柄失配），
+		// 只删句柄会留下"标签还在、角色永远倒地"的僵尸状态。这里再按授予标签清一次。
+		if (Entry.Spec.ConditionTag.IsValid())
+		{
+			FGameplayTagContainer GrantedTags;
+			GrantedTags.AddTag(Entry.Spec.ConditionTag);
+			RemoveActiveEffectsWithGrantedTags(GrantedTags);
+		}
+
+		// 让 UI/战况看得到"状态到期"（倒地解除后角色会自己起身，日志里也要闭环）
+		if (UWorld* World = GetWorld())
+		{
+			if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+			{
+				FTCWorldEvent Ev;
+				Ev.EventTag = TCTags::WorldEvent::StatusChanged;
+				Ev.InstigatorId = Entry.Spec.SourceId;
+				Ev.TargetId = Entry.Spec.TargetId;
+				Ev.PayloadName = Entry.Spec.StatusId;
+				Ev.PayloadInt = 0;
+				Ledger->EmitWorldEvent(Ev);
+			}
+		}
+
+		UE_LOG(LogTCRPG, Log, TEXT("[ASC] 回合状态 %s 到期移除（目标 %s，剩余标签=%d）"),
+			*Entry.Spec.StatusId.ToString(), *Entry.Spec.TargetId.ToString(),
+			HasMatchingGameplayTag(Entry.Spec.ConditionTag) ? 1 : 0);
 		TurnEffects.RemoveAt(Index);
 		++RemovedCount;
 	}

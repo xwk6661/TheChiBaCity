@@ -45,7 +45,9 @@ void UTCCombatAIComponent::BeginAITurn(const FTCEntityId& EntityId)
 		World->GetTimerManager().ClearTimer(TurnTimer);
 		World->GetTimerManager().ClearTimer(PostActionTimer);
 		const bool bHeadless = FParse::Param(FCommandLine::Get(), TEXT("nullrhi"));
-		World->GetTimerManager().SetTimer(TurnTimer, this, &UTCCombatAIComponent::ExecuteTurn, bHeadless ? 0.05f : 0.48f, false);
+		// 敌方回合起手：从 0.48s 收紧到 0.26s。原来每回合先空转半秒，
+		// 玩家在等一个"什么都没发生"的停顿，是回合制体感发闷的主要来源之一。
+		World->GetTimerManager().SetTimer(TurnTimer, this, &UTCCombatAIComponent::ExecuteTurn, bHeadless ? 0.05f : 0.26f, false);
 	}
 }
 
@@ -90,7 +92,7 @@ void UTCCombatAIComponent::FinishTurnWithBeat(const FTCEntityId& TargetEntityId,
 				TM->ForceEndActiveTurn();
 			}
 		}
-	}, 0.45f, false);
+	}, 0.30f, false);
 }
 
 void UTCCombatAIComponent::ExecuteTurn()

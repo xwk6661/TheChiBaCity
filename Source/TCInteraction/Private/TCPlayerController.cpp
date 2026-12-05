@@ -1,6 +1,7 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCPlayerController.h"
+#include "TCInputGate.h"
 #include "TCCameraRigActor.h"
 #include "TCCharacterBase.h"
 #include "TCPartyCharacter.h"
@@ -76,6 +77,17 @@ void ATCPlayerController::BeginPlay()
 		bShowMouseCursor = true;
 
 		EnsureCameraRig();
+
+		if (UWorld* World = GetWorld())
+		{
+			if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+			{
+				// 镜头跟随行动者 + 命中震屏：只在本机表现层订阅，不参与结算
+				TurnManager->OnTurnStarted.AddUObject(this, &ATCPlayerController::HandleTurnStartedForCamera);
+				TurnManager->OnCombatImpact.AddUObject(this, &ATCPlayerController::HandleCombatImpactForCamera);
+				TurnManager->OnReactionPrompt.AddUObject(this, &ATCPlayerController::HandleReactionPromptState);
+			}
+		}
 	}
 
 	if (HasAuthority() && GetWorld())
@@ -115,6 +127,12 @@ void ATCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		if (UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
 		{
 			DialogueManager->OnViewUpdated.RemoveAll(this);
+		}
+		if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+		{
+			TurnManager->OnTurnStarted.RemoveAll(this);
+			TurnManager->OnCombatImpact.RemoveAll(this);
+			TurnManager->OnReactionPrompt.RemoveAll(this);
 		}
 	}
 
@@ -393,7 +411,7 @@ void ATCPlayerController::UpdateCombatHoverPreview()
 	UWorld* World = GetWorld();
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
-	if (!TurnManager || !TurnManager->IsInCombat() || bWorldInputBlockedByUI || (DialogueManager && DialogueManager->IsDialogueActive()))
+	if (!TurnManager || !TurnManager->IsInCombat() || IsWorldInputBlocked() || (DialogueManager && DialogueManager->IsDialogueActive()))
 	{
 		if (LastHoveredCell.IsValid() || LastHoveredEntityId.IsValid())
 		{
@@ -503,7 +521,7 @@ void ATCPlayerController::UpdateCombatHoverPreview()
 
 void ATCPlayerController::HandleClick()
 {
-	if (bWorldInputBlockedByUI)
+	if (IsWorldInputBlocked())
 	{
 		return;
 	}
@@ -674,7 +692,7 @@ void ATCPlayerController::HandleClick()
 
 void ATCPlayerController::HandleInteract()
 {
-	if (bWorldInputBlockedByUI)
+	if (IsWorldInputBlocked())
 	{
 		return;
 	}
@@ -734,9 +752,24 @@ void ATCPlayerController::HandleInteract()
 	}
 }
 
-void ATCPlayerController::HandleCrouch()
+bool ATCPlayerController::IsWorldInputBlocked() const
 {
 	if (bWorldInputBlockedByUI)
+	{
+		return true;
+	}
+
+	// UI（模态/动词菜单/对话）打开时由 L0 闸门统一遮罩，避免点击穿透到下层地块
+	if (const UTCInputGateSubsystem* Gate = UTCInputGateSubsystem::Get(this))
+	{
+		return Gate->IsBlocked();
+	}
+	return false;
+}
+
+void ATCPlayerController::HandleCrouch()
+{
+	if (IsWorldInputBlocked())
 	{
 		return;
 	}
@@ -760,7 +793,7 @@ void ATCPlayerController::HandleEndTurn()
 		return;
 	}
 
-	if (bWorldInputBlockedByUI)
+	if (IsWorldInputBlocked())
 	{
 		return;
 	}
@@ -784,9 +817,19 @@ void ATCPlayerController::HandleRightClick()
 		return;
 	}
 
-	if (bWorldInputBlockedByUI)
+	if (IsWorldInputBlocked())
 	{
 		return;
+	}
+
+	// 战斗中正在自动移动：右键先当"停下"，符合"右键取消"的统一心智
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
+	{
+		if (TurnManager->IsInCombat() && TurnManager->IsMoveInProgress())
+		{
+			Server_StopCombatMove();
+			return;
+		}
 	}
 
 	ATCCharacterBase* ControlledChar = nullptr;
@@ -807,17 +850,11 @@ void ATCPlayerController::HandleRightClick()
 	{
 		if (ATCCharacterBase* HitChar = Cast<ATCCharacterBase>(Hit.GetActor()))
 		{
-			if (HitChar->IsCombatAlive() && HitChar->GetFactionTag() != ControlledChar->GetFactionTag())
+			// 右键 = 观察（敌我同一套面板：属性/状态/装备/物资）。
+			// 攻击仍由左键智能上下文与技能栏负责，避免"想看一眼敌人却冲上去开打"。
+			if (HitChar->IsCombatAlive())
 			{
-				UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
-				if (TurnManager && TurnManager->IsInCombat())
-				{
-					Server_AttackOrApproachTarget(HitChar->GetEntityId(), NAME_None);
-				}
-				else
-				{
-					Server_ExecuteAffordance(HitChar->GetEntityId(), FName(TEXT("Attack")));
-				}
+				OnInspectRequested.Broadcast(HitChar->GetEntityId());
 				return;
 			}
 		}
@@ -834,7 +871,7 @@ void ATCPlayerController::HandleFocusCamera()
 
 void ATCPlayerController::HandleSwitchPartyMember()
 {
-	if (bWorldInputBlockedByUI)
+	if (IsWorldInputBlocked())
 	{
 		return;
 	}
@@ -885,6 +922,16 @@ void ATCPlayerController::HandleEscape()
 
 void ATCPlayerController::HandleHotkeyIndex(int32 Index)
 {
+	// 借机决策窗口：1/2 只用来作答，不落到技能栏
+	if (bReactionPromptOpen)
+	{
+		if (Index < 2)
+		{
+			OnChoiceHotkeyPressed.Broadcast(Index);
+		}
+		return;
+	}
+
 	UWorld* World = GetWorld();
 	UTCDialogueManagerSubsystem* DialogueManager = World ? World->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr;
 	if (DialogueManager && DialogueManager->IsDialogueActive())
@@ -894,6 +941,12 @@ void ATCPlayerController::HandleHotkeyIndex(int32 Index)
 		{
 			OnChoiceHotkeyPressed.Broadcast(Index);
 		}
+		return;
+	}
+
+	if (IsWorldInputBlocked())
+	{
+		// 模态面板/动词菜单打开时，数字键只服务于面板，不能选技能或答题
 		return;
 	}
 
@@ -929,7 +982,7 @@ void ATCPlayerController::HandleMouseOrbitDelta(const FInputActionValue& Value)
 
 void ATCPlayerController::ApplyCameraPanInput(float ForwardAxis, float RightAxis)
 {
-	if (CameraRig && !bWorldInputBlockedByUI)
+	if (CameraRig && !IsWorldInputBlocked())
 	{
 		CameraRig->AddPanInput(ForwardAxis, RightAxis);
 	}
@@ -943,7 +996,7 @@ void ATCPlayerController::HandleMoveRight(const FInputActionValue& Value) { Appl
 void ATCPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 {
 	const float Axis = Value.Get<float>();
-	if (CameraRig && !bWorldInputBlockedByUI && !FMath::IsNearlyZero(Axis))
+	if (CameraRig && !IsWorldInputBlocked() && !FMath::IsNearlyZero(Axis))
 	{
 		CameraRig->AdjustZoom(Axis);
 	}
@@ -951,7 +1004,7 @@ void ATCPlayerController::HandleCameraZoom(const FInputActionValue& Value)
 
 void ATCPlayerController::HandleRotateCameraLeft()
 {
-	if (CameraRig && !bWorldInputBlockedByUI)
+	if (CameraRig && !IsWorldInputBlocked())
 	{
 		CameraRig->AddYawRotation(-25.f);
 	}
@@ -959,7 +1012,7 @@ void ATCPlayerController::HandleRotateCameraLeft()
 
 void ATCPlayerController::HandleRotateCameraRight()
 {
-	if (CameraRig && !bWorldInputBlockedByUI)
+	if (CameraRig && !IsWorldInputBlocked())
 	{
 		CameraRig->AddYawRotation(25.f);
 	}
@@ -1091,6 +1144,13 @@ void ATCPlayerController::Server_ExecuteAffordance_Implementation(const FTCEntit
 
 void ATCPlayerController::ExecuteVerbFromUI(const FTCEntityId& TargetId, FName VerbId)
 {
+	// 借机攻击决策复用动词菜单通道（1/2 热键与点击都能用），菜单已在选择时自动关闭
+	if (VerbId == FName(TEXT("Reaction_Attack")) || VerbId == FName(TEXT("Reaction_Pass")))
+	{
+		Server_ResolveReaction(VerbId == FName(TEXT("Reaction_Attack")));
+		return;
+	}
+
 	if (VerbId == FName(TEXT("Loot")) && OnLootContainerRequested.IsBound())
 	{
 		UWorld* World = GetWorld();
@@ -1131,6 +1191,22 @@ void ATCPlayerController::Server_EndTurn_Implementation()
 	}
 }
 
+void ATCPlayerController::Server_StopCombatMove_Implementation()
+{
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
+	{
+		TurnManager->CancelActiveMove(PlayerIndex);
+	}
+}
+
+void ATCPlayerController::Server_ResolveReaction_Implementation(bool bUseReaction)
+{
+	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
+	{
+		TurnManager->ResolveReactionPrompt(PlayerIndex, bUseReaction);
+	}
+}
+
 void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
 {
 	ATCCharacterBase* ControlledChar = nullptr;
@@ -1147,9 +1223,34 @@ void ATCPlayerController::Server_EquipItem_Implementation(const FTCEntityId& Cha
 {
 	UWorld* World = GetWorld();
 	UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
-	if (!Ledger)
+	if (!Ledger || !World)
 	{
 		return;
+	}
+
+	// 归属校验：只能给自己可操控的小队角色换装（旧实现完全没校验，客户端可替任意角色换装）
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	const ATCCharacterBase* TargetChar = Registry ? Cast<ATCCharacterBase>(Registry->FindCharacter(CharacterId)) : nullptr;
+	if (!TargetChar)
+	{
+		return;
+	}
+	const int32 OwnerIndex = TargetChar->GetAssignedPlayerIndex();
+	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && PlayerIndex == 0 && OwnerIndex >= 0);
+	if (OwnerIndex != PlayerIndex && !bStandalonePartyControl)
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权换装：玩家 %d 试图操作归属 %d 的 %s"),
+			PlayerIndex, OwnerIndex, *CharacterId.ToString());
+		return;
+	}
+
+	// 战斗内换装属于"物品交互"：每回合 1 次，超出则拒绝（战外不限）
+	if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+	{
+		if (TurnManager->IsInCombat() && !TurnManager->TryConsumeEquipInteraction(CharacterId))
+		{
+			return;
+		}
 	}
 
 	const FTCItemDef* Def = UTCItemCatalog::FindItem(ItemId);
@@ -1167,7 +1268,37 @@ void ATCPlayerController::Server_EquipItem_Implementation(const FTCEntityId& Cha
 
 void ATCPlayerController::Server_UnequipSlot_Implementation(const FTCEntityId& CharacterId, ETCEquipSlot Slot)
 {
-	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 与换装同口径：归属校验 + 战斗内每回合 1 次物品交互
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	const ATCCharacterBase* TargetChar = Registry ? Cast<ATCCharacterBase>(Registry->FindCharacter(CharacterId)) : nullptr;
+	if (!TargetChar)
+	{
+		return;
+	}
+	const int32 OwnerIndex = TargetChar->GetAssignedPlayerIndex();
+	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && PlayerIndex == 0 && OwnerIndex >= 0);
+	if (OwnerIndex != PlayerIndex && !bStandalonePartyControl)
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权卸装：玩家 %d 试图操作归属 %d 的 %s"),
+			PlayerIndex, OwnerIndex, *CharacterId.ToString());
+		return;
+	}
+
+	if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+	{
+		if (TurnManager->IsInCombat() && !TurnManager->TryConsumeEquipInteraction(CharacterId))
+		{
+			return;
+		}
+	}
+
+	if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 	{
 		if (Ledger->UnequipSlotToContainer(CharacterId, Slot, FName(TEXT("Player_Inventory"))))
 		{
@@ -1364,6 +1495,60 @@ void ATCPlayerController::FocusCameraOnControlled()
 	}
 }
 
+void ATCPlayerController::HandleTurnStartedForCamera(FTCEntityId EntityId, int32 Round)
+{
+	if (!CameraRig || !IsLocalController())
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (!Registry || !TurnManager)
+	{
+		return;
+	}
+
+	// 我方回合：镜头回到自己并开启跟随；敌方回合：镜头推到行动者，
+	// 否则高台弩手在画面外放箭时，玩家只会看到血条莫名下降。
+	if (TurnManager->GetActivePlayerIndex() >= 0)
+	{
+		if (APawn* ControlledPawn = GetPawn())
+		{
+			CameraRig->SetFollowTarget(ControlledPawn, false);
+			CameraRig->FocusOnLocation(ControlledPawn->GetActorLocation(), false);
+			return;
+		}
+	}
+
+	if (AActor* ActiveActor = Registry->FindCharacter(EntityId))
+	{
+		CameraRig->SetFollowTarget(ActiveActor, false);
+		CameraRig->FocusOnLocation(ActiveActor->GetActorLocation(), false);
+	}
+}
+
+void ATCPlayerController::HandleCombatImpactForCamera(FVector WorldLocation, bool bCritical, bool bIsHeal)
+{
+	if (!CameraRig || !IsLocalController())
+	{
+		return;
+	}
+
+	// 只震一点：暴击明显、普通命中轻微、治疗不震（治疗已有绿光与音效）
+	const float Amplitude = bIsHeal ? 0.f : (bCritical ? 10.f : 4.5f);
+	CameraRig->AddShake(Amplitude, bCritical ? 0.24f : 0.14f);
+}
+
+void ATCPlayerController::HandleReactionPromptState(bool bOpened, FText MoverName, int32 ReactorCount)
+{
+	// 提示开着时把 1/2 从"选技能"手里拿走，避免作答的同时顺手选中一个法术
+	bReactionPromptOpen = bOpened;
+	(void)MoverName;
+	(void)ReactorCount;
+}
+
 void ATCPlayerController::FocusOrSwitchPartyEntity(const FTCEntityId& TargetEntityId)
 {
 	if (!TargetEntityId.IsValid())
@@ -1474,9 +1659,9 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 		MoveComp->OnPathFinished.RemoveAll(this);
 	}
 
-	const FName EffectiveAbility = !AbilityId.IsNone()
-		? AbilityId
-		: (SourceASC->HasMatchingGameplayTag(TCTags::Combat::Ranged) ? FName(TEXT("RangedAttack")) : FName(TEXT("Attack")));
+	// 未显式选招（智能点击）时按"接近 + 近战"处理；远程只有在技能栏明确选中时才用，
+	// 否则玩家点一下远处的敌人，角色会莫名其妙掏弩射击或反向冲过去。
+	const FName EffectiveAbility = !AbilityId.IsNone() ? AbilityId : FName(TEXT("Attack"));
 	const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(EffectiveAbility);
 	const int32 ReachCells = Def ? FMath::Max(1, Def->RangeCells) : 1;
 
@@ -1496,6 +1681,20 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 		Proposal.AbilityId = EffectiveAbility;
 		Proposal.TargetEntityId = TargetEntityId;
 		TurnManager->SubmitProposal(Proposal, PlayerIndex);
+		return;
+	}
+
+	// 只有"必须贴身"的动作才允许自动走近。远程射击/法术超出射程时一律原地提示，
+	// 绝不替玩家把角色一路挪到敌人身边（旧实现只按距离判断，导致按下射击却冲到脸上）。
+	const bool bMeleeAction = (EffectiveAbility == FName(TEXT("Attack")))
+		|| (EffectiveAbility == FName(TEXT("PowerStrike")))
+		|| (EffectiveAbility == FName(TEXT("Shove")));
+	if (!bMeleeAction)
+	{
+		const FText ActionName = Def ? Def->DisplayName : FText::FromName(EffectiveAbility);
+		TurnManager->EmitFeedback(FText::Format(
+			NSLOCTEXT("TC", "OutOfRangeNoApproach", "目标超出「{0}」射程（{1} 格 > {2} 格）：请先移动靠近，或改用近战"),
+			ActionName, FText::AsNumber(Chebyshev), FText::AsNumber(ReachCells)), true);
 		return;
 	}
 

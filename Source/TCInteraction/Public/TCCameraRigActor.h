@@ -33,6 +33,16 @@ public:
 	/** 平滑或立即聚焦到指定目标位置 */
 	void FocusOnLocation(const FVector& WorldLocation, bool bInstant = false);
 
+	/** 跟随目标（角色移动时镜头自然跟进）；玩家一旦手动平移即自动脱钩 */
+	void SetFollowTarget(AActor* Target, bool bInstant = false);
+
+	void ClearFollowTarget();
+
+	bool IsFollowing() const { return bFollowEnabled && FollowTarget.IsValid(); }
+
+	/** 命中冲击的镜头轻震（纯表现，不影响任何逻辑） */
+	void AddShake(float AmplitudeCm, float DurationSeconds);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Camera")
 	TObjectPtr<USceneComponent> PivotRoot;
 
@@ -63,4 +73,13 @@ private:
 	float TargetYawDeg = 0.f;
 	float PendingForward = 0.f;
 	float PendingRight = 0.f;
+
+	/** 跟随目标（弱引用：目标被销毁时自动失效，不会拖住 GC） */
+	TWeakObjectPtr<AActor> FollowTarget;
+	bool bFollowEnabled = false;
+
+	float ShakeAmplitude = 0.f;
+	float ShakeDuration = 0.f;
+	float ShakeRemaining = 0.f;
+	float ShakeTime = 0.f;
 };

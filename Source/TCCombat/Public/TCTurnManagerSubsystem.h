@@ -29,6 +29,12 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnTurnEnded, FTCEntityId /*EntityId*/);
 /** 战斗操作反馈（拒绝原因 / 结算提示），驱动 HUD 浮动提示 */
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnCombatFeedback, FText /*Message*/, FLinearColor /*Color*/, bool /*bIsError*/);
 
+/** 命中冲击（已排队到"命中帧"）：供 TCInteraction 做镜头反馈，避免 TCCombat 反向依赖上层 */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnCombatImpact, FVector /*WorldLocation*/, bool /*bCritical*/, bool /*bIsHeal*/);
+
+/** 借机攻击决策提示（玩家可控反应者存在时才广播） */
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnReactionPrompt, bool /*bOpened*/, FText /*MoverName*/, int32 /*ReactorCount*/);
+
 UCLASS()
 class TCCOMBAT_API UTCTurnManagerSubsystem : public UWorldSubsystem, public ITCCombatFeedbackSink
 {
@@ -66,6 +72,22 @@ public:
 
 	bool RequestEndTurn(int32 CallerPlayerIndex);
 
+	/** 打断当前自动移动：停在最近格心，未走完的移动力退回（战斗中右键） */
+	bool CancelActiveMove(int32 CallerPlayerIndex);
+
+	bool IsMoveInProgress() const { return bActiveMoveInProgress; }
+
+	/**
+	 * 借机攻击决策：bUseReaction=true 用反应点数截击，false 放过。
+	 * 窗口到期（移动组件的 ReactionWindowSeconds）自动按"放过"结算。
+	 */
+	bool ResolveReactionPrompt(int32 CallerPlayerIndex, bool bUseReaction);
+
+	bool IsReactionPromptActive() const { return bReactionPromptActive; }
+
+	/** 战斗内"换装交互"配额：每回合 1 次，超出拒绝（战外不限制） */
+	bool TryConsumeEquipInteraction(const FTCEntityId& EntityId);
+
 	/** 强制结束当前回合（AI 超时/无合法行动兜底） */
 	void ForceEndActiveTurn();
 
@@ -99,6 +121,10 @@ public:
 	FTCOnTurnStarted OnTurnStarted;
 	FTCOnTurnEnded OnTurnEnded;
 	FTCOnCombatFeedback OnCombatFeedback;
+	/** 命中帧冲击事件（表现层已排队，非结算时刻） */
+	FTCOnCombatImpact OnCombatImpact;
+	/** 借机攻击决策提示开关 */
+	FTCOnReactionPrompt OnReactionPrompt;
 	FSimpleMulticastDelegate OnHoverPreviewChanged;
 
 private:
@@ -136,6 +162,15 @@ private:
 
 	void HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId);
 
+	/** 收集当前能对 MoverId 发动借机攻击的单位（阵营敌对 / 存活 / 有反应点 / 未被控 / 在威胁距离内） */
+	TArray<FTCEntityId> CollectReactionReactors(const FTCEntityId& MoverId, const AActor* MoverActor) const;
+
+	/** 执行借机攻击（每个反应者消耗自己的反应点），返回实际出手数 */
+	int32 PerformOpportunityAttacks(const FTCEntityId& MoverId, const TArray<FTCEntityId>& Reactors);
+
+	/** 反应窗口结束后续走；若移动者已阵亡则清除占格并停住 */
+	void ResumeMoverAfterReaction(const FTCEntityId& MoverId);
+
 	/**
 	 * 为当前动作生成确定性上下文 `R<轮>:S<序号>:<AbilityId>` 并推进序号。
 	 * 掷骰种子一律由它派生（而非墙钟），保证同存档同回合同序号动作骰面一致（docs/03 §5）。
@@ -145,12 +180,18 @@ private:
 	/** 表现层：把命中/未命中/治疗等世界事件转成占位特效（纯客户端表现，不影响结算） */
 	void HandleWorldEventFeedback(const FTCWorldEvent& Event);
 
+	/** 战况日志：广播一条"谁用什么动作对谁"（UI 侧折算成具体战斗记录） */
+	void LogCombatAction(const FTCInitiativeEntry& Entry, FName AbilityId, const FTCEntityId& TargetId);
+
 	UPROPERTY()
 	TArray<FTCInitiativeEntry> InitiativeOrder;
 
 	int32 ActiveIndex = INDEX_NONE;
 
 	int32 RoundNumber = 0;
+
+	/** 推进回合的重入锁（同帧重复 AdvanceTurn 会重复扣减状态轮数） */
+	bool bAdvancingTurn = false;
 
 	/** 本回合内的动作序号（每次 BeginTurn 归零），参与确定性种子派生 */
 	int32 TurnActionSequence = 0;
@@ -170,4 +211,18 @@ private:
 	FTCCombatHoverPreview ActiveHoverPreview;
 	TArray<FTCCellCoord> ActiveHoverPath;
 	TArray<FTCCellCoord> ActiveHoverAoECells;
+
+	// ---- 自动移动（可打断） ----
+	FTCEntityId ActiveMoveEntity;
+	FTCCellCoord ActiveMoveFromCell;
+	FTCCellCoord ActiveMoveToCell;
+	bool bActiveMoveInProgress = false;
+
+	// ---- 借机攻击决策 ----
+	bool bReactionPromptActive = false;
+	FTCEntityId ReactionMoverId;
+	TArray<FTCEntityId> ReactionReactors;
+
+	/** 本回合已使用的"换装交互"次数（按实体 Id 计数，回合开始清零） */
+	TMap<FName, int32> EquipInteractionsThisTurn;
 };

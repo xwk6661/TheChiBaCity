@@ -2,6 +2,7 @@
 
 #include "TCTurnManagerSubsystem.h"
 #include "TCCombatEffectActor.h"
+#include "TCFloatingCombatText.h"
 #include "TCCombatMovementComponent.h"
 #include "TCCombatAIComponent.h"
 #include "TCAbilitySystemComponent.h"
@@ -31,6 +32,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#include "TimerManager.h"
 #include "AbilitySystemInterface.h"
 
 namespace
@@ -533,6 +535,17 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	// 新行动者：动作序号归零，保证每回合首动作的骰面可复现
 	TurnActionSequence = 0;
 
+	// 换装配额按回合重置；顺手清掉上一名行动者残留的移动/反应状态
+	EquipInteractionsThisTurn.Reset();
+	bActiveMoveInProgress = false;
+	if (bReactionPromptActive)
+	{
+		bReactionPromptActive = false;
+		ReactionMoverId = FTCEntityId();
+		ReactionReactors.Reset();
+		OnReactionPrompt.Broadcast(false, FText::GetEmpty(), 0);
+	}
+
 	UWorld* World = GetWorld();
 	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
 
@@ -559,6 +572,8 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	}
 
 	TickTurnEffects(ETCTurnTickPhase::OnSourceTurnStart, Entry.EntityId);
+	// 目标自己的回合开始也要结算：以 OnTargetTurnStart 登记的短时状态（如"直到自己下次行动"）在这里到期
+	TickTurnEffects(ETCTurnTickPhase::OnTargetTurnStart, Entry.EntityId);
 	ProcessStartOfTurnStatusEffects(Entry.EntityId);
 
 	// 燃烧持续伤害可能让当前单位倒地/阵亡
@@ -679,6 +694,13 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 
 void UTCTurnManagerSubsystem::AdvanceTurn()
 {
+	// 防重入：AI 结束回合与玩家/调试推进可能同帧触发，重复推进会让"剩余轮数"被多扣一次
+	if (bAdvancingTurn)
+	{
+		return;
+	}
+
+	TGuardValue<bool> TurnGuard(bAdvancingTurn, true);
 	if (!IsInCombat() || !InitiativeOrder.IsValidIndex(ActiveIndex))
 	{
 		return;
@@ -686,6 +708,8 @@ void UTCTurnManagerSubsystem::AdvanceTurn()
 
 	const FTCEntityId EndingEntity = InitiativeOrder[ActiveIndex].EntityId;
 	TickTurnEffects(ETCTurnTickPhase::OnSourceTurnEnd, EndingEntity);
+	// 关键补漏：Shove/Prone 等以 OnTargetTurnEnd 登记，旧实现从不分发该相位，导致倒地永久挂载
+	TickTurnEffects(ETCTurnTickPhase::OnTargetTurnEnd, EndingEntity);
 	OnTurnEnded.Broadcast(EndingEntity);
 
 	if (AreAllHostilesDefeated() || AreAllPartyDefeated())
@@ -708,6 +732,96 @@ void UTCTurnManagerSubsystem::AdvanceTurn()
 void UTCTurnManagerSubsystem::ForceEndActiveTurn()
 {
 	AdvanceTurn();
+}
+
+bool UTCTurnManagerSubsystem::TryConsumeEquipInteraction(const FTCEntityId& EntityId)
+{
+	if (!IsInCombat())
+	{
+		return true; // 战外换装不受限
+	}
+
+	int32& Used = EquipInteractionsThisTurn.FindOrAdd(EntityId.Id);
+	if (Used >= 1)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "EquipInteractionUsed", "本回合的换装次数已用完（每回合 1 次）"), true);
+		return false;
+	}
+
+	++Used;
+	return true;
+}
+
+bool UTCTurnManagerSubsystem::CancelActiveMove(int32 CallerPlayerIndex)
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsInCombat() || !InitiativeOrder.IsValidIndex(ActiveIndex))
+	{
+		return false;
+	}
+
+	const FTCInitiativeEntry& Entry = InitiativeOrder[ActiveIndex];
+	if (Entry.PlayerIndex >= 0 && Entry.PlayerIndex != CallerPlayerIndex
+		&& !(World->GetNetMode() == NM_Standalone && CallerPlayerIndex == 0))
+	{
+		return false;
+	}
+
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>();
+	AActor* Actor = Registry ? Registry->FindCharacter(Entry.EntityId) : nullptr;
+	UTCAttributeSet* Attrs = Registry ? Registry->FindAttributeSet(Entry.EntityId) : nullptr;
+	UTCCombatMovementComponent* Movement = Actor ? Actor->FindComponentByClass<UTCCombatMovementComponent>() : nullptr;
+	if (!Actor || !Attrs || !Grid || !Movement || !Movement->IsBusy())
+	{
+		return false;
+	}
+
+	float HalfHeight = 96.f;
+	if (const ACharacter* Character = Cast<ACharacter>(Actor))
+	{
+		HalfHeight = Character->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	}
+
+	const FTCCellCoord ToCell = ActiveMoveToCell;
+	const FTCCellCoord FromCell = ActiveMoveFromCell;
+
+	Movement->StopMovement();
+	bActiveMoveInProgress = false;
+
+	const FVector Foot = Actor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight);
+	const FTCCellCoord CurrentCell = Grid->WorldToCell(Foot);
+
+	// 占格从"原目标格"退回到实际所在格，避免角色停在半路却锁着终点格
+	if (ToCell.IsValid() && CurrentCell.IsValid() && !(ToCell == CurrentCell))
+	{
+		Grid->MoveOccupant(Entry.EntityId, ToCell, CurrentCell);
+	}
+
+	// 退还"没走完"的预算：从当前格到原目标格的路径代价
+	if (CurrentCell.IsValid() && ToCell.IsValid() && !(CurrentCell == ToCell))
+	{
+		FTCGridPathFilter Filter;
+		Filter.IgnoredEntities.Add(Entry.EntityId);
+		const FTCGridPathResult Remain = Grid->FindPath(CurrentCell, ToCell, 0, Filter);
+		if (Remain.bSuccess && Remain.TotalCostUnits > 0)
+		{
+			Attrs->SetMovementBudgetUnits(Attrs->GetMovementBudgetUnits() + static_cast<float>(Remain.TotalCostUnits));
+		}
+	}
+
+	// 精确落回格心：否则会停在两格之间，下一次移动的起点判定会漂
+	if (CurrentCell.IsValid())
+	{
+		Movement->StartSnapTo(Grid->CellToWorld(CurrentCell) + FVector(0.f, 0.f, HalfHeight), 0.12f);
+	}
+
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 移动被打断：%s -> %s（退回预算），当前格 %s"),
+		*Entry.EntityId.ToString(), *FromCell.ToString(), *ToCell.ToString(), *CurrentCell.ToString());
+
+	EmitFeedback(NSLOCTEXT("TC", "MoveCancelled", "已停下，未走完的移动力已退回"), false);
+	RefreshCombatGridVisuals();
+	return true;
 }
 
 bool UTCTurnManagerSubsystem::RequestEndTurn(int32 CallerPlayerIndex)
@@ -749,39 +863,121 @@ void UTCTurnManagerSubsystem::HandleWorldEventFeedback(const FTCWorldEvent& Even
 		return;
 	}
 
-	UWorld* World = GetWorld();
-	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
-	const AActor* TargetActor = Registry ? Registry->FindCharacter(Event.TargetId) : nullptr;
-	const FVector EffectLocation = TargetActor
-		? TargetActor->GetActorLocation()
-		: FVector::ZeroVector;
+	const bool bHit = (Event.EventTag == TCTags::Cue::CombatHit);
+	const bool bMiss = (Event.EventTag == TCTags::Cue::CombatMiss);
+	const bool bHeal = (Event.EventTag == TCTags::Cue::CombatHeal);
+	if (!bHit && !bMiss && !bHeal)
+	{
+		return;
+	}
 
-	if (Event.EventTag == TCTags::Cue::CombatHit)
+	// 烈火瓶的命中由落点爆炸统一表现，避免同点叠两层
+	if (bHit && Event.PayloadName == FName(TEXT("AlchemistFire_1d6")))
 	{
-		if (TargetActor)
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	AActor* TargetActor = Registry ? Registry->FindCharacter(Event.TargetId) : nullptr;
+	AActor* SourceActor = Registry ? Registry->FindCharacter(Event.InstigatorId) : nullptr;
+	if (!TargetActor)
+	{
+		return;
+	}
+
+	// 命中点：目标胸腹、略偏向来袭方向，避免火花正好长在胶囊轴心上
+	const FVector TargetLoc = TargetActor->GetActorLocation();
+	FVector HitPoint = TargetLoc + FVector(0.f, 0.f, 20.f);
+	FVector AwayFromSource = TargetLoc - (SourceActor ? SourceActor->GetActorLocation() : TargetLoc);
+	AwayFromSource.Z = 0.f;
+	if (!AwayFromSource.IsNearlyZero())
+	{
+		HitPoint += AwayFromSource.GetSafeNormal() * 26.f;
+	}
+
+	const bool bCritical = Event.PayloadName.ToString().StartsWith(TEXT("CRIT_"));
+	const int32 Amount = Event.PayloadInt;
+
+	// 表现三段式的第二段：挥击动画先走 0.16s，再把"打到"的结果放出来
+	TWeakObjectPtr<UTCTurnManagerSubsystem> WeakThis(this);
+	TWeakObjectPtr<AActor> WeakTarget(TargetActor);
+	TWeakObjectPtr<AActor> WeakSource(SourceActor);
+
+	FTimerHandle ImpactTimer;
+	World->GetTimerManager().SetTimer(ImpactTimer,
+		[WeakThis, WeakTarget, WeakSource, HitPoint, bHit, bMiss, bHeal, bCritical, Amount]()
 		{
-			// 命中：暖金色火花（烈火爆心另由投掷物爆炸表现，避免同点重复过亮）
-			if (Event.PayloadName != FName(TEXT("AlchemistFire_1d6")))
+			UTCTurnManagerSubsystem* Self = WeakThis.Get();
+			AActor* Target = WeakTarget.Get();
+			AActor* Source = WeakSource.Get();
+			if (!Self || !Target)
 			{
-				TCCombatVFX::PlaySpark(this, EffectLocation, FLinearColor(1.f, 0.78f, 0.30f));
+				return;
 			}
-		}
-	}
-	else if (Event.EventTag == TCTags::Cue::CombatMiss)
-	{
-		if (TargetActor)
-		{
-			// 未命中：灰蓝小爆点，明确区别于命中
-			TCCombatVFX::PlayBurst(this, EffectLocation, 70.f, FLinearColor(0.58f, 0.68f, 0.86f), 0.22f);
-		}
-	}
-	else if (Event.EventTag == TCTags::Cue::CombatHeal)
-	{
-		if (TargetActor)
-		{
-			TCCombatVFX::PlayBurst(this, EffectLocation, 150.f, FLinearColor(0.34f, 0.95f, 0.56f), 0.55f);
-		}
-	}
+
+			if (bHeal)
+			{
+				TCCombatVFX::PlayHeal(Self, HitPoint);
+				ATCFloatingCombatText::Spawn(Self, HitPoint + FVector(0.f, 0.f, 78.f),
+					FText::FromString(FString::Printf(TEXT("+%d"), Amount)),
+					FLinearColor(0.42f, 1.f, 0.58f, 1.f), 30, 1.0f);
+				Self->OnCombatImpact.Broadcast(HitPoint, false, true);
+				return;
+			}
+
+			if (bMiss)
+			{
+				TCCombatVFX::PlayMiss(Self, HitPoint);
+				ATCFloatingCombatText::Spawn(Self, HitPoint + FVector(0.f, 0.f, 78.f),
+					NSLOCTEXT("TC", "FloatMiss", "未命中"),
+					FLinearColor(0.62f, 0.66f, 0.74f, 1.f), 26, 0.85f);
+				Self->OnCombatImpact.Broadcast(HitPoint, false, false);
+				return;
+			}
+
+			TCCombatVFX::PlayMeleeImpact(Self, HitPoint, bCritical);
+			ATCFloatingCombatText::Spawn(Self, HitPoint + FVector(0.f, 0.f, 78.f),
+				FText::FromString(bCritical
+					? FString::Printf(TEXT("★ -%d"), Amount)
+					: FString::Printf(TEXT("-%d"), Amount)),
+				bCritical ? FLinearColor(1.f, 0.55f, 0.16f, 1.f) : FLinearColor(1.f, 0.88f, 0.72f, 1.f),
+				bCritical ? 46 : 32, bCritical ? 1.1f : 0.9f);
+
+			Self->OnCombatImpact.Broadcast(HitPoint, bCritical, false);
+
+			// 局部顿帧：只压攻守双方的 CustomTimeDilation，不动全局时间与 HUD 计时
+			AActor* Victims[] = { Source, Target };
+			for (AActor* Victim : Victims)
+			{
+				if (Victim)
+				{
+					Victim->CustomTimeDilation = 0.06f;
+				}
+			}
+			if (UWorld* W = Self->GetWorld())
+			{
+				TWeakObjectPtr<AActor> WeakA(Source);
+				TWeakObjectPtr<AActor> WeakB(Target);
+				FTimerHandle RestoreTimer;
+				W->GetTimerManager().SetTimer(RestoreTimer, [WeakA, WeakB]()
+				{
+					if (AActor* A = WeakA.Get())
+					{
+						A->CustomTimeDilation = 1.f;
+					}
+					if (AActor* B = WeakB.Get())
+					{
+						B->CustomTimeDilation = 1.f;
+					}
+				}, bCritical ? 0.09f : 0.06f, false);
+			}
+		}, 0.16f, false);
 }
 
 bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposal& Proposal, const FTCInitiativeEntry& Entry)
@@ -877,8 +1073,22 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	Movement->OnReactionWindow.RemoveAll(this);
 	Movement->OnReactionWindow.AddUObject(this, &UTCTurnManagerSubsystem::HandleReactionWindow, Entry.EntityId);
 
+	Movement->OnPathFinished.RemoveAll(this);
+	Movement->OnPathFinished.AddWeakLambda(this, [this](bool /*bCompleted*/)
+	{
+		bActiveMoveInProgress = false;
+	});
+
+	// 我方移动时反应者是 AI，照旧 0.35s 自动结算；敌方移动时反应者是我方，给足 1.4s 决策窗
+	Movement->ReactionWindowSeconds = (Entry.PlayerIndex >= 0) ? 0.35f : 1.4f;
+
 	const float SpeedCmPerSec = 300.f;
 	Movement->StartPathMove(PathResult.Path, OpportunityCells, Waypoints, SpeedCmPerSec);
+
+	bActiveMoveInProgress = true;
+	ActiveMoveEntity = Entry.EntityId;
+	ActiveMoveFromCell = FromCell;
+	ActiveMoveToCell = Proposal.TargetCell;
 
 	if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
 	{
@@ -1027,8 +1237,13 @@ bool UTCTurnManagerSubsystem::TryHandleAttackProposal(const FTCCombatActionPropo
 
 	if (AActor* TargetActor = Registry->FindCharacter(Proposal.TargetEntityId))
 	{
-		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 45.f),
-			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 45.f), FColor(255, 200, 75));
+		// 近战不再画调试连线（火花落在命中帧）；远程补一支可见的弩矢，飞行 0.12s 后命中
+		if (Proposal.AbilityId == FName(TEXT("RangedAttack")))
+		{
+			TCCombatVFX::PlayRangedBolt(this,
+				SourceActor->GetActorLocation() + FVector(0.f, 0.f, 60.f),
+				TargetActor->GetActorLocation() + FVector(0.f, 0.f, 20.f), false);
+		}
 
 		const ITCCombatant* TargetCombatant = Cast<ITCCombatant>(TargetActor);
 		if (TargetCombatant && !TargetCombatant->IsCombatAlive())
@@ -1237,7 +1452,6 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 		ConsumeActionCost();
 		const TArray<FTCCellCoord> BlastCells = Grid->QueryAoECells(SourceCell, CenterCell, ETCAoEShape::Sphere, ActionDef->AoERadiusCells);
 		const FVector CenterWorld = Grid->CellToWorld(CenterCell);
-		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 55.f), CenterWorld + FVector(0.f, 0.f, 20.f), FColor(255, 115, 35));
 		// 表现层：真正"扔出去一瓶东西"，落点再炸开（伤害仍在服务端即时结算，动画只负责读得懂）
 		TCCombatVFX::PlayFireBombThrow(this, SourceActor->GetActorLocation(), CenterWorld);
 
@@ -1400,6 +1614,18 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 			}
 			EmitFeedback(FText::Format(NSLOCTEXT("TC", "ShoveSuccess", "推撞成功（{0} vs {1}）：目标倒地！近战攻击获得优势"),
 				FText::AsNumber(RollAtk), FText::AsNumber(RollDef)), false);
+
+			// 战况与状态条：让"倒地"在日志与 UI 上都可见（姿态由 State.Prone 标签在角色侧驱动）
+			if (Ledger)
+			{
+				FTCWorldEvent StatusEv;
+				StatusEv.EventTag = TCTags::WorldEvent::StatusChanged;
+				StatusEv.InstigatorId = Entry.EntityId;
+				StatusEv.TargetId = EffectiveTargetId;
+				StatusEv.PayloadName = FName(TEXT("Prone"));
+				StatusEv.PayloadInt = 1;
+				Ledger->EmitWorldEvent(StatusEv);
+			}
 		}
 		else
 		{
@@ -1698,7 +1924,7 @@ bool UTCTurnManagerSubsystem::UseConsumableItem(const FTCEntityId& ActorId, FNam
 
 void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Cell, FTCEntityId MoverId)
 {
-	if (!bOpened || !IsInCombat())
+	if (!IsInCombat())
 	{
 		return;
 	}
@@ -1711,10 +1937,77 @@ void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Ce
 	}
 
 	AActor* MoverActor = Registry->FindCharacter(MoverId);
-	ITCCombatant* MoverCombatant = Cast<ITCCombatant>(MoverActor);
-	if (!MoverActor || !MoverCombatant)
+	if (!MoverActor)
 	{
 		return;
+	}
+
+	// 窗口关闭：玩家没作答就按"放过"处理；已经被答复过（不再处于等待）则直接跳过
+	if (!bOpened)
+	{
+		const UTCCombatMovementComponent* Movement = MoverActor->FindComponentByClass<UTCCombatMovementComponent>();
+		if (!Movement || !Movement->IsAwaitingReaction())
+		{
+			return;
+		}
+
+		if (bReactionPromptActive && ReactionMoverId == MoverId)
+		{
+			ResolveReactionPrompt(-1, false);
+		}
+		else
+		{
+			ResumeMoverAfterReaction(MoverId);
+		}
+		return;
+	}
+
+	const TArray<FTCEntityId> Reactors = CollectReactionReactors(MoverId, MoverActor);
+	if (Reactors.Num() == 0)
+	{
+		ResumeMoverAfterReaction(MoverId);
+		return;
+	}
+
+	// 反应者里只要有玩家可控单位，就把"用不用反应"交给玩家；纯 AI 反应者照旧自动出手
+	bool bPlayerReactor = false;
+	for (const FTCEntityId& ReactorId : Reactors)
+	{
+		const int32 ReactorIndex = FindEntryIndex(ReactorId);
+		if (ReactorIndex != INDEX_NONE && InitiativeOrder[ReactorIndex].PlayerIndex >= 0)
+		{
+			bPlayerReactor = true;
+			break;
+		}
+	}
+
+	if (!bPlayerReactor)
+	{
+		PerformOpportunityAttacks(MoverId, Reactors);
+		ResumeMoverAfterReaction(MoverId);
+		return;
+	}
+
+	bReactionPromptActive = true;
+	ReactionMoverId = MoverId;
+	ReactionReactors = Reactors;
+
+	const FText MoverName = FText::FromString(UTCItemCatalog::GetCharacterProfile(MoverId).DisplayName);
+	UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击待决策：%s 脱离 %s，可反应者 %d 名（格 %s）"),
+		*MoverId.ToString(), *MoverName.ToString(), Reactors.Num(), *Cell.ToString());
+	OnReactionPrompt.Broadcast(true, MoverName, Reactors.Num());
+}
+
+TArray<FTCEntityId> UTCTurnManagerSubsystem::CollectReactionReactors(const FTCEntityId& MoverId, const AActor* MoverActor) const
+{
+	TArray<FTCEntityId> Reactors;
+
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	const ITCCombatant* MoverCombatant = Cast<ITCCombatant>(MoverActor);
+	if (!Registry || !MoverActor || !MoverCombatant)
+	{
+		return Reactors;
 	}
 
 	for (const FTCInitiativeEntry& Other : InitiativeOrder)
@@ -1724,10 +2017,10 @@ void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Ce
 			continue;
 		}
 
-		AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
-		ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
-		UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
-		UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
+		const AActor* OtherActor = Registry->FindCharacter(Other.EntityId);
+		const ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
+		const UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(Other.EntityId);
+		const UTCAttributeSet* OtherAttrs = Registry->FindAttributeSet(Other.EntityId);
 		if (!OtherActor || !OtherCombatant || !OtherASC || !OtherAttrs)
 		{
 			continue;
@@ -1741,39 +2034,132 @@ void UTCTurnManagerSubsystem::HandleReactionWindow(bool bOpened, FTCCellCoord Ce
 			continue;
 		}
 
-		if (FVector::Dist2D(OtherActor->GetActorLocation(), MoverActor->GetActorLocation()) <= TCGridConstants::CellSizeCm * 2.2f)
+		// 5e 的借机攻击发生在"近身脱离"瞬间：判定基准必须是**离开时的那个格**
+		// （ActiveMoveFromCell），而不是移动者此刻已经在圈外的新位置——否则走 2 格以上时
+		// 距离永远超阈值，敌人的反应点白留。
+		FVector DeparturePos = MoverActor->GetActorLocation();
+		if (ActiveMoveFromCell.IsValid())
 		{
-			OtherASC->SetPendingCombatTarget(MoverId);
-			OtherASC->SetPendingCombatAbilityId(FName(TEXT("Attack")));
-			OtherASC->SetPendingActionContext(MakeTurnActionContext(FName(TEXT("OpportunityAttack"))));
-			OtherASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
-			OtherASC->ClearPendingCombatTarget();
-			OtherAttrs->SetReactionPoints(0.f);
+			if (const UTCGridSubsystem* GridSub = World ? World->GetSubsystem<UTCGridSubsystem>() : nullptr)
+			{
+				DeparturePos = GridSub->CellToWorld(ActiveMoveFromCell);
+			}
+		}
+		if (FVector::Dist2D(OtherActor->GetActorLocation(), DeparturePos) > TCGridConstants::CellSizeCm * 1.6f)
+		{
+			continue;
+		}
 
-			DrawActionTracer(OtherActor->GetActorLocation() + FVector(0.f, 0.f, 45.f),
-				MoverActor->GetActorLocation() + FVector(0.f, 0.f, 45.f), FColor(255, 80, 80));
+		Reactors.Add(Other.EntityId);
+	}
 
-			UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击：%s 截击脱离的 %s（格 %s）"),
-				*Other.EntityId.ToString(), *MoverId.ToString(), *Cell.ToString());
+	return Reactors;
+}
+
+int32 UTCTurnManagerSubsystem::PerformOpportunityAttacks(const FTCEntityId& MoverId, const TArray<FTCEntityId>& Reactors)
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!Registry)
+	{
+		return 0;
+	}
+
+	int32 Performed = 0;
+	for (const FTCEntityId& ReactorId : Reactors)
+	{
+		AActor* ReactorActor = Registry->FindCharacter(ReactorId);
+		ITCCombatant* ReactorCombatant = Cast<ITCCombatant>(ReactorActor);
+		UTCAbilitySystemComponent* ReactorASC = Registry->FindAbilitySystem(ReactorId);
+		UTCAttributeSet* ReactorAttrs = Registry->FindAttributeSet(ReactorId);
+		if (!ReactorActor || !ReactorCombatant || !ReactorASC || !ReactorAttrs || !ReactorCombatant->IsCombatAlive())
+		{
+			continue;
+		}
+		if (ReactorAttrs->GetReactionPoints() < 1.f)
+		{
+			continue;
+		}
+
+		ReactorASC->SetPendingCombatTarget(MoverId);
+		ReactorASC->SetPendingCombatAbilityId(FName(TEXT("Attack")));
+		ReactorASC->SetPendingActionContext(MakeTurnActionContext(FName(TEXT("OpportunityAttack"))));
+		ReactorASC->TryActivateAbilityByClass(UTCGameplayAbility_Attack::StaticClass());
+		ReactorASC->ClearPendingCombatTarget();
+		ReactorAttrs->SetReactionPoints(0.f);
+		++Performed;
+
+		// 命中表现由 HandleWorldEventFeedback 统一排队（挥击 -> 0.16s 火花/跳字），这里不画调试连线
+		UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击：%s 截击脱离的 %s"), *ReactorId.ToString(), *MoverId.ToString());
+
+		// 移动者已倒下就停手，剩余反应者保留反应点
+		AActor* MoverActor = Registry->FindCharacter(MoverId);
+		const ITCCombatant* MoverCombatant = Cast<ITCCombatant>(MoverActor);
+		if (!MoverCombatant || !MoverCombatant->IsCombatAlive())
+		{
 			break;
 		}
 	}
 
-	if (UTCCombatMovementComponent* Movement = MoverActor->FindComponentByClass<UTCCombatMovementComponent>())
+	return Performed;
+}
+
+void UTCTurnManagerSubsystem::ResumeMoverAfterReaction(const FTCEntityId& MoverId)
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	AActor* MoverActor = Registry ? Registry->FindCharacter(MoverId) : nullptr;
+	UTCCombatMovementComponent* Movement = MoverActor ? MoverActor->FindComponentByClass<UTCCombatMovementComponent>() : nullptr;
+	if (!MoverActor || !Movement)
 	{
-		if (!MoverCombatant->IsCombatAlive())
-		{
-			Movement->StopMovement();
-			if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
-			{
-				GridSubsystem->ClearOccupant(MoverId);
-			}
-		}
-		else
-		{
-			Movement->ResumeAfterReactionWindow();
-		}
+		return;
 	}
+
+	const ITCCombatant* MoverCombatant = Cast<ITCCombatant>(MoverActor);
+	if (!MoverCombatant || !MoverCombatant->IsCombatAlive())
+	{
+		Movement->StopMovement();
+		if (UTCGridSubsystem* GridSubsystem = World->GetSubsystem<UTCGridSubsystem>())
+		{
+			GridSubsystem->ClearOccupant(MoverId);
+		}
+		bActiveMoveInProgress = false;
+		return;
+	}
+
+	Movement->ResumeAfterReactionWindow();
+}
+
+bool UTCTurnManagerSubsystem::ResolveReactionPrompt(int32 CallerPlayerIndex, bool bUseReaction)
+{
+	(void)CallerPlayerIndex; // 单人 Standalone 下 P0 代全队决定；联机再按归属细分
+
+	if (!bReactionPromptActive)
+	{
+		return false;
+	}
+
+	const FTCEntityId MoverId = ReactionMoverId;
+	const TArray<FTCEntityId> Reactors = ReactionReactors;
+
+	bReactionPromptActive = false;
+	ReactionMoverId = FTCEntityId();
+	ReactionReactors.Reset();
+	OnReactionPrompt.Broadcast(false, FText::GetEmpty(), 0);
+
+	if (bUseReaction)
+	{
+		const int32 Count = PerformOpportunityAttacks(MoverId, Reactors);
+		EmitFeedback(FText::Format(
+			NSLOCTEXT("TC", "ReactionUsed", "借机攻击 ×{0}"), FText::AsNumber(Count)), false);
+	}
+	else if (Reactors.Num() > 0)
+	{
+		EmitFeedback(NSLOCTEXT("TC", "ReactionDeclined", "放过脱离者（保留反应点）"), false);
+	}
+
+	ResumeMoverAfterReaction(MoverId);
+	return true;
 }
 
 bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Proposal, int32 CallerPlayerIndex)
@@ -1816,14 +2202,41 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 		return TryHandleMoveProposal(Proposal, Entry);
 	}
 
+	bool bHandled = false;
 	if (Proposal.AbilityId == FName(TEXT("Attack"))
 		|| Proposal.AbilityId == FName(TEXT("RangedAttack"))
 		|| Proposal.AbilityId == FName(TEXT("PowerStrike")))
 	{
-		return TryHandleAttackProposal(Proposal, Entry);
+		bHandled = TryHandleAttackProposal(Proposal, Entry);
+	}
+	else
+	{
+		bHandled = TryHandleSpellOrUtilityProposal(Proposal, Entry);
 	}
 
-	return TryHandleSpellOrUtilityProposal(Proposal, Entry);
+	// 战况日志：动作被受理后立刻记一条"谁用什么打谁"，让右下角不再只有笼统的命中/未命中
+	if (bHandled)
+	{
+		LogCombatAction(Entry, Proposal.AbilityId, Proposal.TargetEntityId);
+	}
+	return bHandled;
+}
+
+void UTCTurnManagerSubsystem::LogCombatAction(const FTCInitiativeEntry& Entry, FName AbilityId, const FTCEntityId& TargetId)
+{
+	UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger)
+	{
+		return;
+	}
+
+	FTCWorldEvent Ev;
+	Ev.EventTag = TCTags::WorldEvent::CombatAction;
+	Ev.InstigatorId = Entry.EntityId;
+	Ev.TargetId = TargetId;
+	Ev.PayloadName = AbilityId;
+	Ev.PayloadInt = FMath::RoundToInt(Entry.PlayerIndex >= 0 ? 1.f : 0.f);
+	Ledger->EmitWorldEvent(Ev);
 }
 
 FTCCombatHoverPreview UTCTurnManagerSubsystem::PreviewCombatTarget(
@@ -2195,11 +2608,79 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 		return;
 	}
 
+	// 地面铺色 + 细描边：实心薄片负责"可走/危险"的色块，边框让 150cm 网格在俯视角下
+	// 仍然读得出一格一格（只铺色会糊成一片，像调试视图）。
+	auto DrawTile = [World](const FVector& Center, float HalfExtent, const FColor& Color)
+	{
+		DrawDebugSolidBox(World, Center, FVector(HalfExtent, HalfExtent, 1.5f), Color, true, -1.f, 0);
+
+		const float Z = Center.Z + 0.4f;
+		const FVector Corners[4] =
+		{
+			FVector(Center.X - HalfExtent, Center.Y - HalfExtent, Z),
+			FVector(Center.X + HalfExtent, Center.Y - HalfExtent, Z),
+			FVector(Center.X + HalfExtent, Center.Y + HalfExtent, Z),
+			FVector(Center.X - HalfExtent, Center.Y + HalfExtent, Z)
+		};
+
+		// 边框比填充略亮，避免在暗色地面上完全糊掉
+		const FColor Edge(
+			static_cast<uint8>(FMath::Min(255, Color.R + 34)),
+			static_cast<uint8>(FMath::Min(255, Color.G + 34)),
+			static_cast<uint8>(FMath::Min(255, Color.B + 34)));
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			DrawDebugLine(World, Corners[Index], Corners[(Index + 1) % 4], Edge, true, -1.f, 0, 1.6f);
+		}
+	};
+
 	const FTCCellCoord ActiveCell = Grid->WorldToCell(GetActorFootWorldPos(ActiveActor));
 	if (ActiveCell.IsValid())
 	{
-		const FVector Center = Grid->CellToWorld(ActiveCell) + FVector(0.f, 0.f, 4.f);
-		DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), FColor(0, 220, 255), true, -1.f, 0, 3.5f);
+		DrawTile(Grid->CellToWorld(ActiveCell) + FVector(0.f, 0.f, 3.f),
+			TCGridConstants::CellSizeCm * 0.5f, FColor(16, 86, 104));
+	}
+
+	// 敌方威胁格：反应点未耗尽的敌人，其所在格与 8 个邻格铺暗红（= 近战 1 格触及）。
+	// 让"再走一步会不会吃借机"不必逐格悬停去问；可达格画在更高层，重叠时盖住它。
+	for (const FTCInitiativeEntry& Foe : InitiativeOrder)
+	{
+		if (!Foe.bAlive || Foe.PlayerIndex >= 0)
+		{
+			continue;
+		}
+
+		const AActor* FoeActor = Registry->FindCharacter(Foe.EntityId);
+		const ITCCombatant* FoeCombatant = Cast<ITCCombatant>(FoeActor);
+		const UTCAttributeSet* FoeAttrs = Registry->FindAttributeSet(Foe.EntityId);
+		if (!FoeActor || !FoeCombatant || !FoeCombatant->IsCombatAlive() || !FoeAttrs || FoeAttrs->GetReactionPoints() < 1.f)
+		{
+			continue;
+		}
+
+		const FTCCellCoord FoeCell = Grid->WorldToCell(GetActorFootWorldPos(FoeActor));
+		if (!FoeCell.IsValid())
+		{
+			continue;
+		}
+
+		for (int32 OffsetX = -1; OffsetX <= 1; ++OffsetX)
+		{
+			for (int32 OffsetY = -1; OffsetY <= 1; ++OffsetY)
+			{
+				if (OffsetX == 0 && OffsetY == 0)
+				{
+					continue;
+				}
+				const FTCCellCoord ThreatCell(FoeCell.X + OffsetX, FoeCell.Y + OffsetY, FoeCell.Layer);
+				if (!Grid->GetCell(ThreatCell))
+				{
+					continue;
+				}
+				DrawTile(Grid->CellToWorld(ThreatCell) + FVector(0.f, 0.f, 1.2f),
+					TCGridConstants::CellSizeCm * 0.46f, FColor(78, 20, 20));
+			}
+		}
 	}
 
 	// 玩家回合时绘制可达格
@@ -2217,30 +2698,41 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 			{
 				continue;
 			}
-			const FVector Center = Grid->CellToWorld(Info.Cell) + FVector(0.f, 0.f, 2.f);
-			DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f - 4.f, TCGridConstants::CellSizeCm * 0.5f - 4.f, 2.f), FColor(50, 195, 105), true, -1.f, 0, 1.4f);
+			// 代价越高越暗，读作"走得越远越吃力"
+			const float CostAlpha = FMath::Clamp(1.f - static_cast<float>(Info.CostUnits) / 180.f, 0.35f, 1.f);
+			const FColor TileColor(
+				static_cast<uint8>(20 * CostAlpha + 6),
+				static_cast<uint8>(72 * CostAlpha + 8),
+				static_cast<uint8>(48 * CostAlpha + 6));
+			DrawTile(Grid->CellToWorld(Info.Cell) + FVector(0.f, 0.f, 2.f),
+				TCGridConstants::CellSizeCm * 0.5f - 5.f, TileColor);
 		}
 	}
 
-	// 悬停移动路径线 + 终点高亮（有借机警告显示琥珀红）
+	// 悬停移动路径：地面逐格铺色 + 一条细连线（有借机警告转琥珀）
 	if (ActiveHoverPath.Num() >= 2)
 	{
-		const FColor PathColor = ActiveHoverPreview.bProvokesOpportunityAttack ? FColor(255, 145, 30) : FColor(255, 225, 85);
-		for (int32 i = 1; i < ActiveHoverPath.Num(); ++i)
+		const bool bProvokes = ActiveHoverPreview.bProvokesOpportunityAttack;
+		const FColor PathColor = bProvokes ? FColor(158, 74, 16) : FColor(150, 118, 30);
+		const FColor LineColor = bProvokes ? FColor(255, 145, 30) : FColor(255, 225, 85);
+		for (int32 i = 0; i < ActiveHoverPath.Num(); ++i)
 		{
-			const FVector P0 = Grid->CellToWorld(ActiveHoverPath[i - 1]) + FVector(0.f, 0.f, 14.f);
-			const FVector P1 = Grid->CellToWorld(ActiveHoverPath[i]) + FVector(0.f, 0.f, 14.f);
-			DrawDebugLine(World, P0, P1, PathColor, true, -1.f, 0, 4.0f);
+			DrawTile(Grid->CellToWorld(ActiveHoverPath[i]) + FVector(0.f, 0.f, 5.f),
+				TCGridConstants::CellSizeCm * 0.42f, PathColor);
+			if (i > 0)
+			{
+				const FVector P0 = Grid->CellToWorld(ActiveHoverPath[i - 1]) + FVector(0.f, 0.f, 16.f);
+				const FVector P1 = Grid->CellToWorld(ActiveHoverPath[i]) + FVector(0.f, 0.f, 16.f);
+				DrawDebugLine(World, P0, P1, LineColor, true, -1.f, 0, 2.4f);
+			}
 		}
-		const FVector EndCenter = Grid->CellToWorld(ActiveHoverPath.Last()) + FVector(0.f, 0.f, 8.f);
-		DrawDebugBox(World, EndCenter, FVector(TCGridConstants::CellSizeCm * 0.45f, TCGridConstants::CellSizeCm * 0.45f, 4.f), PathColor, true, -1.f, 0, 3.5f);
 	}
 
 	// AoE 范围预览格
 	for (const FTCCellCoord& AoECell : ActiveHoverAoECells)
 	{
-		const FVector Center = Grid->CellToWorld(AoECell) + FVector(0.f, 0.f, 6.f);
-		DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.48f, TCGridConstants::CellSizeCm * 0.48f, 3.f), FColor(255, 105, 30), true, -1.f, 0, 3.0f);
+		DrawTile(Grid->CellToWorld(AoECell) + FVector(0.f, 0.f, 6.f),
+			TCGridConstants::CellSizeCm * 0.48f, FColor(150, 52, 16));
 	}
 
 	// 敌方/友方站位标记
@@ -2260,11 +2752,11 @@ void UTCTurnManagerSubsystem::RefreshCombatGridVisuals() const
 				{
 					const bool bHostile = (Other.PlayerIndex < 0);
 					const bool bHoveredTarget = (ActiveHoverPreview.bValid && ActiveHoverPreview.TargetEntityId == Other.EntityId);
-					const FColor BoxColor = bHoveredTarget
-						? FColor(255, 225, 75)
-						: (bHostile ? FColor(235, 65, 65) : FColor(70, 155, 245));
-					const FVector Center = Grid->CellToWorld(UnitCell) + FVector(0.f, 0.f, 5.f);
-					DrawDebugBox(World, Center, FVector(TCGridConstants::CellSizeCm * 0.5f, TCGridConstants::CellSizeCm * 0.5f, 3.f), BoxColor, true, -1.f, 0, bHoveredTarget ? 4.5f : 2.8f);
+					const FColor TileColor = bHoveredTarget
+						? FColor(160, 128, 30)
+						: (bHostile ? FColor(118, 26, 26) : FColor(30, 60, 122));
+					DrawTile(Grid->CellToWorld(UnitCell) + FVector(0.f, 0.f, 7.f),
+						TCGridConstants::CellSizeCm * 0.5f, TileColor);
 				}
 			}
 		}
@@ -2350,6 +2842,18 @@ void UTCTurnManagerSubsystem::EndCombat()
 	ActiveHoverAoECells.Reset();
 	ActiveIndex = INDEX_NONE;
 	RoundNumber = 0;
+
+	// 战斗结束：清空一切"回合内"状态，避免下一场继承
+	EquipInteractionsThisTurn.Reset();
+	bActiveMoveInProgress = false;
+	ActiveMoveEntity = FTCEntityId();
+	if (bReactionPromptActive)
+	{
+		bReactionPromptActive = false;
+		ReactionMoverId = FTCEntityId();
+		ReactionReactors.Reset();
+		OnReactionPrompt.Broadcast(false, FText::GetEmpty(), 0);
+	}
 
 	SetPhase(ETCCombatPhase::Exploration);
 	RefreshCombatGridVisuals();

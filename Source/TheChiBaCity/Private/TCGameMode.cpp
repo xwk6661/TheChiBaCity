@@ -6,6 +6,10 @@
 #include "TCExplorationMovementComponent.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCCombatEffectActor.h"
+#include "TCStatusEffects.h"
+#include "TCGameplayTags.h"
+#include "TCCoreTypes.h"
+#include "TCAbilitySystemComponent.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCDialogueManagerSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
@@ -20,6 +24,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "EngineUtils.h"
+#include "Particles/Emitter.h"
 #include "Misc/CommandLine.h"
 #include "UnrealClient.h"
 #include "Misc/Parse.h"
@@ -323,6 +328,17 @@ void ATCGameMode::BeginPlay()
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
 							PC->SetWorldInputBlockedByUI(Top != ETCModalType::None && Top != ETCModalType::Dialogue);
+						}
+					});
+
+					// 右键观察：敌我同一套只读面板
+					LocalPC->OnInspectRequested.RemoveAll(this);
+					TWeakObjectPtr<UTCUIManagerSubsystem> WeakInspectUI = UIManager;
+					LocalPC->OnInspectRequested.AddWeakLambda(this, [WeakInspectUI](FTCEntityId TargetId)
+					{
+						if (UTCUIManagerSubsystem* UI = WeakInspectUI.Get())
+						{
+							UI->OpenUnitInspect(TargetId);
 						}
 					});
 
@@ -630,7 +646,14 @@ void ATCGameMode::BeginPlay()
 		World->GetTimerManager().SetTimer(FireBombShotTimer, []()
 		{
 			FScreenshotRequest::RequestScreenshot(TEXT("FireBombCheck"), true, false);
-		}, 3.05f, false);
+		}, 3.6f, false);
+
+		// 4.5s 后一帧：证明火焰/烟已经回收（特效不应常驻战场）
+		FTimerHandle FireBombGoneTimer;
+		World->GetTimerManager().SetTimer(FireBombGoneTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("FireBombGone"), true, false);
+		}, 6.0f, false);
 
 		// 飞行中一帧：证明确实有"抛出去的物体"，而不只是落点爆炸
 		FTimerHandle FireBombFlightTimer;
@@ -663,6 +686,136 @@ void ATCGameMode::BeginPlay()
 				}
 			}
 		}, 2.0f, false);
+	}
+
+	// 单位观察面板核验入口：-TCDemoInspect 打开右键观察（敌我同一套面板）并抓图
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInspect")))
+	{
+		FTimerHandle DemoInspectTimer;
+		World->GetTimerManager().SetTimer(DemoInspectTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+
+			// 先给守卫挂一个"倒地"，让状态区块有内容可看
+			if (UTCCharacterRegistrySubsystem* Registry = W->GetSubsystem<UTCCharacterRegistrySubsystem>())
+			{
+				const FTCEntityId Guard = FTCEntityId::FromString(TEXT("NPC_DockGuard_01"));
+				if (UTCAbilitySystemComponent* GuardASC = Registry->FindAbilitySystem(Guard))
+				{
+					// 与 Shove 的真实路径保持一致：挂无限 GE + 登记"目标回合结束"到期的回合条目
+					const FActiveGameplayEffectHandle Handle = GuardASC->ApplyGameplayEffectToSelf(
+						UTCGE_Status_Prone::StaticClass()->GetDefaultObject<UGameplayEffect>(), 1.f,
+						GuardASC->MakeEffectContext());
+
+					FTCTurnEffectSpec Spec;
+					Spec.InstanceId = FGuid::NewGuid();
+					Spec.StatusId = FName(TEXT("Prone"));
+					Spec.ConditionTag = TCTags::State::Prone;
+					Spec.SourceId = FTCEntityId::FromString(TEXT("Party_Investigator"));
+					Spec.TargetId = Guard;
+					Spec.RemainingRounds = 1;
+					Spec.TickPhase = ETCTurnTickPhase::OnTargetTurnEnd;
+					GuardASC->RegisterTurnEffect(Spec, Handle);
+				}
+			}
+
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				if (ULocalPlayer* LP = PC->GetLocalPlayer())
+				{
+					if (UTCUIManagerSubsystem* UI = LP->GetSubsystem<UTCUIManagerSubsystem>())
+					{
+						UI->OpenUnitInspect(FTCEntityId::FromString(TEXT("NPC_DockGuard_01")));
+					}
+				}
+			}
+		}, 2.0f, false);
+
+		FTimerHandle InspectShotTimer;
+		World->GetTimerManager().SetTimer(InspectShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("InspectCheck"), true, false);
+		}, 3.2f, false);
+	}
+
+	// 受击特效时长核验入口：-TCDemoImpact 命中瞬间与 3.6s 后各抓一帧，并审计残留粒子宿主
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoImpact")))
+	{
+		FTimerHandle ImpactTimer;
+		World->GetTimerManager().SetTimer(ImpactTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCCharacterRegistrySubsystem* Registry = W ? W->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+			// 在镜头必定覆盖的位置引爆（主角脚下前方），否则可能炸在画面外
+			AActor* Caster = Registry ? Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Investigator"))) : nullptr;
+			if (!Caster)
+			{
+				return;
+			}
+
+			const FVector Center = Caster->GetActorLocation() + Caster->GetActorForwardVector() * 120.f - FVector(0.f, 0.f, 40.f);
+			TCCombatVFX::PlayExplosion(W, Center, 200.f);
+			// 同一位置再叠一发命中火花：用来确认"电火花也会自行消失"
+			TCCombatVFX::PlayMeleeImpact(W, Center + FVector(0.f, 0.f, 40.f), false);
+
+			FTimerHandle HotShot;
+			W->GetTimerManager().SetTimer(HotShot, []()
+			{
+				FScreenshotRequest::RequestScreenshot(TEXT("ImpactHot"), true, false);
+			}, 0.4f, false);
+
+			FTimerHandle GoneShot;
+			W->GetTimerManager().SetTimer(GoneShot, [WeakWorld]( )
+			{
+				FScreenshotRequest::RequestScreenshot(TEXT("ImpactGone"), true, false);
+
+				int32 RemainingEmitters = 0;
+				if (UWorld* World2 = WeakWorld.Get())
+				{
+					for (TActorIterator<AEmitter> It(World2); It; ++It)
+					{
+						++RemainingEmitters;
+					}
+				}
+				UE_LOG(LogTemp, Warning, TEXT("[VFXAudit] 特效触发 3.6s 后，场上残留粒子宿主：%d"), RemainingEmitters);
+			}, 3.6f, false);
+		}, 2.0f, false);
+	}
+
+	// 倒地表现核验入口：-TCDemoProne 给守卫挂 Prone 并抓图（验证"推倒有表现"）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoProne")))
+	{
+		FTimerHandle DemoProneTimer;
+		World->GetTimerManager().SetTimer(DemoProneTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCCharacterRegistrySubsystem* Registry = W ? W->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+			if (!Registry)
+			{
+				return;
+			}
+
+			for (const TCHAR* GuardName : { TEXT("NPC_DockGuard_01"), TEXT("NPC_DockGuard_02") })
+			{
+				const FTCEntityId Guard = FTCEntityId::FromString(GuardName);
+				if (UTCAbilitySystemComponent* GuardASC = Registry->FindAbilitySystem(Guard))
+				{
+					GuardASC->ApplyGameplayEffectToSelf(
+						UTCGE_Status_Prone::StaticClass()->GetDefaultObject<UGameplayEffect>(), 1.f,
+						GuardASC->MakeEffectContext());
+				}
+			}
+		}, 2.0f, false);
+
+		FTimerHandle ProneShotTimer;
+		World->GetTimerManager().SetTimer(ProneShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("ProneCheck"), true, false);
+		}, 2.8f, false);
 	}
 
 	// 对话 UI 核验入口：-TCDemoDialogue 自动与码头守卫开一段对话（仅用于截图/联调）

@@ -16,7 +16,20 @@ public:
 
 	virtual void BeginPlay() override;
 
+	virtual void Tick(float DeltaSeconds) override;
+
 	/** 警戒阶梯（由 WorldLedger 权威持有，此处仅做表现缓存） */
 	UPROPERTY(BlueprintReadOnly, Category = "TC|NPC")
 	FGameplayTag AlertTag;
+
+protected:
+	/** 探索期：该半径内的己方角色会让守卫转身面向他（仅表现，不改遭遇规则） */
+	UPROPERTY(EditAnywhere, Category = "TC|NPC")
+	float WarnRadiusCm = 1400.f;
+
+	/** 首次进入该半径时喝止一句 */
+	UPROPERTY(EditAnywhere, Category = "TC|NPC")
+	float WarnVoiceRadiusCm = 900.f;
+
+	bool bHasWarnedIntruder = false;
 };

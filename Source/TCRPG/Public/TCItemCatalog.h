@@ -54,6 +54,26 @@ struct TCRPG_API FTCCharacterProfile
 	UPROPERTY(BlueprintReadOnly) FString Summary;
 };
 
+/**
+ * 角色种子：档案 + 初始装备的唯一数据源。
+ * 敌我共用同一张表（玩家、队友、守卫都在里面），禁止再按 EntityId 写 if/else 分支，
+ * 否则敌人就会退化成"没有背包、没有装备、没有角色卡"的特化实体。
+ */
+struct TCRPG_API FTCCharacterSeed
+{
+	FName Id;
+	FString DisplayName;
+	FString ClassName;
+	FString BackgroundName;
+	FString Summary;
+	FString BadgeChar;
+	FString FactionTagName;
+	TMap<ETCEquipSlot, FName> Equipment;
+	/** 仅持有 Player_Inventory 的角色（小队）真正生效，敌人即便配了也只会进自己的容器 */
+	TArray<TPair<FName, int32>> StartingItems;
+	bool bUsesPartyInventory = false;
+};
+
 UCLASS()
 class TCRPG_API UTCItemCatalog : public UObject
 {
@@ -67,6 +87,15 @@ public:
 	static FString GetItemDisplayName(FName ItemId);
 
 	static FTCCharacterProfile GetCharacterProfile(const FTCEntityId& EntityId);
+
+	/** 全部角色种子（含敌方） */
+	static const TArray<FTCCharacterSeed>& GetAllCharacterSeeds();
+
+	/** 按 EntityId 查角色种子；未登记返回 nullptr（调用方走通用兜底） */
+	static const FTCCharacterSeed* FindCharacterSeed(const FTCEntityId& EntityId);
+
+	/** 界面/日志用的简写徽标字；由种子表决定，不再硬编码守卫前缀 */
+	static FString GetCharacterBadgeChar(const FTCEntityId& EntityId);
 
 	/** 由装备栏（护甲/盾牌/饰品）与敏捷调整值计算最终 AC；未穿护甲时沿用 BaseFallbackAC */
 	static int32 ComputeArmorClassWithEquipment(

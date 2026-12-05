@@ -21,7 +21,8 @@ enum class ETCModalType : uint8
 	CharacterSheet,
 	Journal,
 	Loot,
-	Pause
+	Pause,
+	UnitInspect
 };
 
 /** 角色状态列表条目（仅渲染用只读快照） */
@@ -106,8 +107,34 @@ struct TCUI_API FTCInventoryEntryVM
 	UPROPERTY(BlueprintReadOnly) bool bEquipped = false;
 };
 
-/** 背包与装备界面完整 ViewModel */
+/**
+ * 单位观察面板 ViewModel（右键敌人/自己）。
+ * 与小队角色卡同源：属性读 ASC、装备读 WorldLedger、状态读回合 GE 登记表，
+ * 因此敌人不是"特化实体"，只是同一套数据被另一视角渲染。
+ */
 USTRUCT(BlueprintType)
+struct TCUI_API FTCUnitInspectView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FTCEntityId EntityId;
+	UPROPERTY(BlueprintReadOnly) FString DisplayName;
+	UPROPERTY(BlueprintReadOnly) FString ClassName;
+	UPROPERTY(BlueprintReadOnly) FString FactionLabel;
+	UPROPERTY(BlueprintReadOnly) FString Summary;
+	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) float TempHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) int32 ArmorClass = 10;
+	UPROPERTY(BlueprintReadOnly) bool bAlive = true;
+	UPROPERTY(BlueprintReadOnly) bool bHostile = false;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> AbilityLines;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> StatusLines;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> EquipmentLines;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> InventoryLines;
+};
+
+/** 背包与装备界面完整 ViewModel */USTRUCT(BlueprintType)
 struct TCUI_API FTCInventoryPanelView
 {
 	GENERATED_BODY()
@@ -270,6 +297,21 @@ public:
 	bool OpenModal(ETCModalType Type);
 	void CloseModal(ETCModalType Type);
 	void CloseAllModals();
+
+	/** 右键敌人/自己：打开只读观察面板（敌我同一套数据源） */
+	bool OpenUnitInspect(const FTCEntityId& TargetId);
+
+	void CloseUnitInspect() { CloseModal(ETCModalType::UnitInspect); }
+
+	const FTCUnitInspectView& GetUnitInspectView() const { return UnitInspectView; }
+
+	FTCUnitInspectView BuildUnitInspectView(const FTCEntityId& TargetId) const;
+
+	/** 状态短名（日志/状态条共用） */
+	static FString FormatStatusShortName(FName StatusId);
+
+	/** 把"UI 是否应吞掉世界输入"同步到 L0 输入闸门（模态/动词菜单/对话） */
+	void SyncInputBlockers();
 	void ToggleModal(ETCModalType Type);
 	void HandleEscapePressed();
 	ETCModalType GetTopModal() const;
@@ -327,7 +369,11 @@ public:
 	void HandleChoiceHotkey(int32 Index);
 	void HandleCombatHotbarHotkey(int32 SlotIndex);
 
+	/** 借机攻击决策提示（复用动词菜单通道，1/2 热键与点击都可作答） */
+	void HandleReactionPrompt(bool bOpened, FText MoverName, int32 ReactorCount);
+
 	bool IsVerbMenuOpen() const { return bVerbMenuOpen; }
+
 	const FTCEntityId& GetVerbMenuTargetId() const { return VerbMenuTargetId; }
 	const FText& GetVerbMenuTitle() const { return VerbMenuTitle; }
 	const TArray<FTCAffordanceOption>& GetVerbMenuOptions() const { return VerbMenuOptions; }
@@ -365,6 +411,9 @@ private:
 	TArray<ETCModalType> ModalStack;
 	FTCDialogueClientView ReplicatedDialogueView;
 	TArray<FString> RecentEventLogs;
+
+	/** 当前观察面板快照 */
+	FTCUnitInspectView UnitInspectView;
 
 	bool bVerbMenuOpen = false;
 	FTCEntityId VerbMenuTargetId;

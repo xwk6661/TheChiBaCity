@@ -76,6 +76,20 @@ private:
 	/** 精确落位并恢复行走模式（消除浮点残差与重力抬升误差） */
 	void SettleAt(const FVector& ExactLocation);
 
+	/**
+	 * 战斗中的"格心锚定"：待机时若因动画/外力偏离所在格中心，缓慢拉回；
+	 * 偏移过大（> AnchorSnapCm）直接精确落位。防止"人物实体与格子错位"越积越多。
+	 */
+	void CorrectIdleDrift(float DeltaTime);
+
+	/** 允许的静止偏移（cm）：超过即开始拉回 */
+	UPROPERTY(EditAnywhere, Category = "TC|Combat")
+	float AnchorToleranceCm = 6.f;
+
+	/** 偏移超过该值（cm）直接吸附回格心，不再插值 */
+	UPROPERTY(EditAnywhere, Category = "TC|Combat")
+	float AnchorSnapCm = 45.f;
+
 	UPROPERTY()
 	TArray<FVector> Waypoints;
 

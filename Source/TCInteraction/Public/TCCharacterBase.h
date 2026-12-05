@@ -18,6 +18,7 @@ class UStaticMeshComponent;
 class UAnimInstance;
 class UWidgetComponent;
 class SVerticalBox;
+struct FOnAttributeChangeData;
 
 UCLASS()
 class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySystemInterface, public ITCCombatant, public ITCInteractable
@@ -116,6 +117,21 @@ public:
 	/** 事件驱动刷新头顶血条/状态条（0-Tick，无头/探针模式下跳过创建） */
 	void RefreshOverheadPlate();
 
+	/** 攻击动作轮换序号：连续攻击不再永远同一个空手直拳 */
+	int32 AttackAnimCycle = 0;
+
+	/**
+	 * 禁用动画根运动（幂等）。
+	 * 本项目的位移一律由代码驱动（NavMesh / 战斗沿格移动），蒙太奇里的根运动位移会让胶囊
+	 * 脱离格心、造成"人物实体与格子错位"，因此任何动画播放入口都先调用它。
+	 */
+	void DisableAnimRootMotion();
+
+	/** 倒地/起身表现（由 State.Prone 标签变化驱动，敌我通用） */
+	void ApplyKnockedDownPose(bool bKnockedDown);
+
+	bool IsKnockedDown() const { return bKnockedDownVisual; }
+
 	/** 根据当前装备栏（护甲/盾牌/饰品）重算并同步 AttributeSet::ArmorClass */
 	void SyncArmorClassFromEquipment();
 
@@ -172,6 +188,21 @@ protected:
 	TSubclassOf<UAnimInstance> CrouchLocomotionAnimClass;
 
 	FTimerHandle StanceTransitionTimer;
+
+	/** 倒地表现状态：记录站立时的网格相对变换用于还原 */
+	bool bKnockedDownVisual = false;
+
+	FRotator StandingMeshRelRotation = FRotator::ZeroRotator;
+
+	FVector StandingMeshRelLocation = FVector::ZeroVector;
+
+	/** State.Prone 标签变化回调（挂载 = 倒地，解除 = 起身） */
+	void HandleProneTagChanged(FGameplayTag Tag, int32 NewCount);
+
+	/** 生命/临时生命/上限变化（伤害、治疗、复活都走这里）→ 刷新头顶铭牌 */
+	void HandleHealthAttributeChanged(const FOnAttributeChangeData& Data);
+
+	FDelegateHandle ProneTagDelegateHandle;
 
 	TSharedPtr<SVerticalBox> OverheadPlateBox;
 

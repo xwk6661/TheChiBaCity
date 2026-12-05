@@ -157,6 +157,8 @@ namespace TCTags
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(ItemMoved, "WorldEvent.ItemMoved", "物品转移");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(QuestAdvanced, "WorldEvent.QuestAdvanced", "任务推进");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(DoorUnlocked, "WorldEvent.DoorUnlocked", "门禁解锁");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(CombatAction, "WorldEvent.CombatAction", "战斗动作声明");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(StatusChanged, "WorldEvent.StatusChanged", "状态挂载/解除");
 	}
 
 	namespace Cue
