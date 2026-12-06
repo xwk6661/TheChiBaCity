@@ -396,6 +396,14 @@ public:
 	void ToggleModal(ETCModalType Type);
 	void HandleEscapePressed();
 	ETCModalType GetTopModal() const;
+
+	/**
+	 * 是否有"会挡住世界点击"的模态（对话除外）。
+	 * 对话是模态栈成员，但它自带交互面板，不能被整屏 scrim 盖住——
+	 * 历史上 scrim 只看 `TopModal != None`，结果对话一开整屏点击被吃掉，
+	 * 表现为「选项点不动、只能按 Esc 关掉」。
+	 */
+	bool HasBlockingModal() const;
 	bool IsModalOpen(ETCModalType Type) const;
 	int32 GetModalDepth() const { return ModalStack.Num(); }
 

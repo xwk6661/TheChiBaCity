@@ -11,6 +11,7 @@
 #include "TCUnitInspectPanel.h"
 #include "TCLevelCompletePanel.h"
 #include "TCCharacterCreationPanel.h"
+#include "TCDialogueConsoleWidget.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SOverlay.h"
@@ -19,6 +20,7 @@
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/Text/STextBlock.h"
 
 using namespace TCUIStyle;
@@ -77,7 +79,27 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			SAssignNew(EventLogContainer, SVerticalBox)
 		]
 
-		// 6. 底部居中：电影化对话控制台（960 宽）
+		// 6. 对话时的底部压边（只画不挡：HitTestInvisible，鼠标照旧落到选项与场景上）
+		+ SOverlay::Slot()
+		.HAlign(HAlign_Fill)
+		.VAlign(VAlign_Bottom)
+		[
+			SNew(SBox)
+			.HeightOverride(340.f)
+			.Visibility_Lambda([this]()
+			{
+				const UTCUIManagerSubsystem* Manager = UIManagerPtr.Get();
+				const bool bTalking = Manager && Manager->GetDialogueView().bIsActive;
+				return bTalking ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+			})
+			[
+				SNew(SImage)
+				.Image(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.ColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.55f))
+			]
+		]
+
+		// 7. 底部居中：电影化对话控制台（1340 宽，现代 CRPG 分栏）
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Center)
 		.VAlign(VAlign_Bottom)
@@ -104,7 +126,8 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 			.Visibility_Lambda([this]()
 			{
 				const UTCUIManagerSubsystem* Manager = UIManagerPtr.Get();
-				return (Manager && Manager->GetTopModal() != ETCModalType::None)
+				// 对话不算"挡世界的模态"：它自己就是可交互面板，scrim 盖上去等于把选项点死
+				return (Manager && Manager->HasBlockingModal())
 					? EVisibility::Visible : EVisibility::Collapsed;
 			})
 			.OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent&)
@@ -954,304 +977,16 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 		}
 	}
 
-	// ---- 7. 对话控制台（贴底 960 宽） ----
+	// ---- 7. 对话控制台（贴底 1340 宽，现代 CRPG 分栏布局） ----
 	if (DialogueContainer.IsValid())
 	{
 		DialogueContainer->ClearChildren();
 
 		if (bDialogueActive)
 		{
-			TSharedRef<SVerticalBox> Console = SNew(SVerticalBox);
-
-			// 顶部：说话人 + 场景回合 + 主动离开（无退出入口会让玩家被"锁"在对话里）
-			TSharedRef<SWidget> HeaderRight = MakeButton(TEXT("离开 [Esc]"), Palette::PanelCard, Palette::TextMuted,
-				[WeakMgr = UIManagerPtr]() -> FReply
-				{
-					if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueExitRequested.Broadcast();
-					return FReply::Handled();
-				},
-				true, FMargin(9.f, 3.f));
-
-			Console->AddSlot().AutoHeight()
-			[
-				MakeHeaderBar(
-					GetEntityBadgeChar(DialogueView.DecisionOwner),
-					FormatSpeakerName(DialogueView.SpeakerName),
-					FString::Printf(TEXT("码头警岗 · 夜班 · 第 %d 句"), FMath::Max(1, DialogueView.History.Num())),
-					HeaderRight)
-			];
-
-			// 历史台词：DE 风格的滚动记录，让玩家看得见刚才说了什么（最多回显 3 句）
-			if (DialogueView.History.Num() >= 2)
-			{
-				TSharedRef<SVerticalBox> HistoryBox = SNew(SVerticalBox);
-				const int32 FirstHistoryIdx = FMath::Max(0, DialogueView.History.Num() - 4);
-				for (int32 HistoryIdx = FirstHistoryIdx; HistoryIdx < DialogueView.History.Num() - 1; ++HistoryIdx)
-				{
-					const FTCDialogueLine& Line = DialogueView.History[HistoryIdx];
-					const FString SpeakerLabel = FormatSpeakerName(Line.SpeakerName);
-					HistoryBox->AddSlot().AutoHeight().Padding(FMargin(0.f, 1.f))
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(FString::Printf(TEXT("%s：%s"), *SpeakerLabel, *Line.LineText.ToString())))
-						.ColorAndOpacity(FSlateColor(Line.bIsPassive ? Line.VoiceColor : Palette::TextDim))
-						.AutoWrapText(true)
-					];
-				}
-
-				Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 8.f, 14.f, 0.f))
-				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Palette::PanelInset)
-					.Padding(FMargin(12.f, 7.f))
-					[
-						HistoryBox
-					]
-				];
-			}
-
-			// 当前台词：加粗放大 + 被动内心旁白用声线色，一眼分清"谁在说话"
-			const bool bCurrentIsPassive = DialogueView.History.Num() > 0 && DialogueView.History.Last().bIsPassive;
-			const FLinearColor CurrentLineColor = bCurrentIsPassive
-				? DialogueView.History.Last().VoiceColor
-				: Palette::TextBody;
-
-			Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 10.f, 14.f, 0.f))
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					SNew(SBox).WidthOverride(4.f)
-					[
-						SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush"))).BorderBackgroundColor(Palette::GoldBorder)
-					]
-				]
-				+ SHorizontalBox::Slot().FillWidth(1.f)
-				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Palette::PanelInset)
-					.Padding(FMargin(14.f, 10.f))
-					[
-						SNew(STextBlock)
-						.Text(DialogueView.LineText)
-						.ColorAndOpacity(FSlateColor(CurrentLineColor))
-						.Font(FCoreStyle::GetDefaultFontStyle("Regular", 15))
-						.AutoWrapText(true)
-					]
-				]
-			];
-
-			if (DialogueView.bHasLastRoll)
-			{
-				const FTCRollResult& Roll = DialogueView.LastRoll;
-
-				// 加值拆解：让"为什么是 +5"可见，而不是只给一个总数（DE 式透明概率）
-				FString ModifierText;
-				for (const FTCModifierBreakdown& Mod : Roll.Breakdown)
-				{
-					const FString ModLabel = Mod.SourceLabel.ToString();
-					if (ModLabel.IsEmpty())
-					{
-						continue;
-					}
-					if (Mod.DeltaValue != 0)
-					{
-						ModifierText += FString::Printf(TEXT("%s %+d   "), *ModLabel, Mod.DeltaValue);
-					}
-					else if (Mod.bGrantsAdvantage)
-					{
-						ModifierText += FString::Printf(TEXT("%s 优势   "), *ModLabel);
-					}
-					else if (Mod.bGrantsDisadvantage)
-					{
-						ModifierText += FString::Printf(TEXT("%s 劣势   "), *ModLabel);
-					}
-					else
-					{
-						ModifierText += ModLabel + TEXT("   ");
-					}
-				}
-
-				TSharedRef<SHorizontalBox> RollRow = SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-					[
-						MakePill(TEXT("检定"), Palette::GoldBadge, Palette::GoldTitle)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-					[
-						MakePill(FString::Printf(TEXT("d20(%d)"), Roll.ChosenDie), Palette::PanelCard, Palette::TextBody)
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-					[
-						MakePill(FString::Printf(TEXT("加值 %+d"), Roll.TotalBonus), Palette::PanelCard, Palette::TextBody)
-					];
-
-				if (Roll.BonusDieTotal != 0)
-				{
-					RollRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-					[
-						MakePill(FString::Printf(TEXT("辅助骰 %+d"), Roll.BonusDieTotal),
-							FLinearColor(0.12f, 0.26f, 0.22f, 0.95f), Palette::BonusTeal)
-					];
-				}
-
-				if (Roll.AppliedAdvMode != ETCAdvantageMode::Normal)
-				{
-					const bool bTookHigh = (Roll.AppliedAdvMode == ETCAdvantageMode::Advantage);
-					RollRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-					[
-						MakePill(FString::Printf(TEXT("2d20 取%s（%d/%d）"), bTookHigh ? TEXT("高") : TEXT("低"),
-							Roll.RawDie1, Roll.RawDie2),
-							Palette::PanelInset, bTookHigh ? Palette::Success : Palette::Danger)
-					];
-				}
-
-				RollRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-				[
-					MakePill(FString::Printf(TEXT("DC %d"), Roll.DC), FLinearColor(0.30f, 0.22f, 0.08f, 0.95f), Palette::GoldTitle)
-				];
-				RollRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-				[
-					MakePill(FString::Printf(TEXT("= %d"), Roll.FinalTotal), Palette::PanelCard, Palette::TextBody)
-				];
-				RollRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-				[
-					MakePill(Roll.bCritSuccess ? TEXT("大成功") : (Roll.bCritFail ? TEXT("大失败") : (Roll.bSuccess ? TEXT("成功") : TEXT("失败"))),
-						Roll.bSuccess ? FLinearColor(0.10f, 0.28f, 0.16f, 0.95f) : FLinearColor(0.32f, 0.10f, 0.10f, 0.95f),
-						Roll.bSuccess ? Palette::Success : Palette::Danger)
-				];
-
-				Console->AddSlot().AutoHeight().Padding(FMargin(18.f, 8.f, 14.f, 0.f))
-				[
-					RollRow
-				];
-
-				if (!ModifierText.IsEmpty())
-				{
-					Console->AddSlot().AutoHeight().Padding(FMargin(18.f, 3.f, 14.f, 0.f))
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(FString::Printf(TEXT("构成：%s"), *ModifierText)))
-						.ColorAndOpacity(FSlateColor(Palette::TextDim))
-					];
-				}
-			}
-
-			const TArray<FTCDialogueChoiceVM>& Choices = DialogueView.Choices;
-			int32 RenderedChoices = 0;
-			int32 SelectableChoices = 0;
-			for (const FTCDialogueChoiceVM& Choice : Choices)
-			{
-				if (!Choice.bIsImplicitContinue)
-				{
-					++SelectableChoices;
-				}
-			}
-
-			for (int32 Idx = 0; Idx < Choices.Num() && RenderedChoices < 6; ++Idx)
-			{
-				const FTCDialogueChoiceVM& Choice = Choices[Idx];
-				if (Choice.bIsImplicitContinue)
-				{
-					continue;
-				}
-				++RenderedChoices;
-
-				TArray<TSharedRef<SWidget>> Pills;
-				if (Choice.bIsSkillCheck)
-				{
-					Pills.Add(MakePill(FormatSkillName(Choice.SkillId.ToString()), Palette::PanelCard, Palette::TextMuted));
-					Pills.Add(MakePill(FString::Printf(TEXT("DC %d"), Choice.DC), FLinearColor(0.30f, 0.22f, 0.08f, 0.95f), Palette::GoldTitle));
-					Pills.Add(MakePill(FString::Printf(TEXT("成功率 %.0f%%"), Choice.SuccessChancePct), Palette::PanelCard,
-						Choice.SuccessChancePct >= 65.f ? Palette::Success
-							: (Choice.SuccessChancePct >= 40.f ? Palette::Warning : Palette::Danger)));
-				}
-				if (Choice.bIsRedCheck)
-				{
-					Pills.Add(MakePill(TEXT("红检定 · 失败有代价"), FLinearColor(0.38f, 0.10f, 0.10f, 0.95f), FLinearColor(1.f, 0.72f, 0.72f)));
-				}
-				if (Choice.bIsLocked)
-				{
-					Pills.Add(MakePill(TEXT("锁定"), FLinearColor(0.18f, 0.18f, 0.22f, 0.95f), Palette::TextDim));
-				}
-
-				const FLinearColor Accent = Choice.bIsLocked
-					? FLinearColor(0.30f, 0.32f, 0.36f, 1.f)
-					: (Choice.bIsRedCheck ? Palette::Danger : Palette::GoldBorder);
-
-				Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 6.f, 14.f, 0.f))
-				[
-					MakeActionCard(FString::FromInt(RenderedChoices), Choice.DisplayText.ToString(), Pills, TEXT(""),
-						Accent, !Choice.bIsLocked,
-						[WeakMgr = UIManagerPtr, ChoiceIdx = Choice.ChoiceIndex]() -> FReply
-						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueChoiceSelected.Broadcast(ChoiceIdx);
-							return FReply::Handled();
-						},
-						Choice.bIsLocked ? Choice.LockReason.ToString() : FString())
-				];
-			}
-
-			TSharedRef<SHorizontalBox> AssistRow = SNew(SHorizontalBox);
-			auto AddAssistButton = [&AssistRow](const FString& Label, bool bActive, FName AssistId, TWeakObjectPtr<UTCUIManagerSubsystem> WeakMgr)
-			{
-				AssistRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))
-				[
-					MakeButton(Label, bActive ? FLinearColor(0.18f, 0.48f, 0.28f, 1.f) : Palette::PanelCard, Palette::TextBody,
-						[WeakMgr, AssistId]() -> FReply
-						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueAssistToggled.Broadcast(AssistId);
-							return FReply::Handled();
-						},
-						true, FMargin(9.f, 4.f))
-				];
-			};
-
-			AddAssistButton(DialogueView.bHelpActive ? TEXT("[已开] 协助 · 检定优势") : TEXT("协助 · 检定优势（队友帮腔）"),
-				DialogueView.bHelpActive, FName(TEXT("Help")), UIManagerPtr);
-			AddAssistButton(DialogueView.bGuidanceActive ? TEXT("[已开] 神导术 · +1d4") : TEXT("神导术 · 触前 +1d4"),
-				DialogueView.bGuidanceActive, FName(TEXT("Guidance")), UIManagerPtr);
-
-			AssistRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.f, 0.f, 0.f, 0.f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(SelectableChoices > 0
-					? FString::Printf(TEXT("↑ 请选择回应（1-%d）"), FMath::Min(SelectableChoices, 6))
-					: TEXT("Space 继续旁白")))
-				.ColorAndOpacity(FSlateColor(Palette::TextDim))
-			];
-
-			AssistRow->AddSlot().FillWidth(1.f)[ SNew(SSpacer) ];
-			AssistRow->AddSlot().AutoWidth()
-			[
-				MakeButton(TEXT("继续 [Space]"),
-					SelectableChoices > 0 ? Palette::PanelInset : FLinearColor(0.85f, 0.65f, 0.22f, 1.f),
-					SelectableChoices > 0 ? Palette::TextDim : FLinearColor(0.05f, 0.05f, 0.07f),
-					[WeakMgr = UIManagerPtr]() -> FReply
-					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnDialogueContinued.Broadcast();
-						return FReply::Handled();
-					},
-					SelectableChoices == 0, FMargin(12.f, 5.f))
-			];
-
-			Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 8.f, 14.f, 6.f))[ AssistRow ];
-
-			Console->AddSlot().AutoHeight().Padding(FMargin(14.f, 0.f, 14.f, 10.f))
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(TEXT("1-6 选择回应   ·   Space 继续   ·   Esc 离开对话")))
-				.ColorAndOpacity(FSlateColor(Palette::TextDim))
-			];
-
 			DialogueContainer->AddSlot().AutoHeight()
 			[
-				SNew(SBox).WidthOverride(1080.f)
-				[
-					MakePanel(Console, Palette::GoldBorder, FMargin(0.f))
-				]
+				SNew(STCDialogueConsoleWidget).UIManager(UIManagerPtr)
 			];
 		}
 	}

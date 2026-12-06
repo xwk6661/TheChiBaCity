@@ -90,4 +90,22 @@ namespace TCUIStyle
 		TFunction<FReply()> OnClick,
 		bool bEnabled = true,
 		FMargin Padding = FMargin(12.f, 6.f));
+
+	/**
+	 * 列表行专用按钮样式：默认 SButton 的悬停是引擎灰蓝，和黑曜石/暗金底不搭。
+	 * 这里给「常态 / 悬停 / 按下 / 禁用」四支实心刷子，让对话选项、动词菜单这类
+	 * 可点行有明确的悬停反馈（鼠标压上去就亮一格），并保留禁用态的暗色。
+	 */
+	const FButtonStyle& GetRowButtonStyle();
+
+	/** 通栏窄分割线 */
+	TSharedRef<SWidget> MakeDivider(const FLinearColor& Color, float Thickness = 1.f);
+
+	/** 一句话条：左侧竖条强调色的文本块（对话当前台词用） */
+	TSharedRef<SWidget> MakeAccentQuote(
+		const FText& Text,
+		const FLinearColor& Accent,
+		const FLinearColor& TextColor,
+		int32 FontSize = 17,
+		bool bBold = false);
 }

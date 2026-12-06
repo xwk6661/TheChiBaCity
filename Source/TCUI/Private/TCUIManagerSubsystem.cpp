@@ -772,6 +772,12 @@ void UTCUIManagerSubsystem::SyncInputBlockers()
 	Gate->SetBlocker(FName(TEXT("TC.UI.Dialogue")), bDialogueActive);
 }
 
+bool UTCUIManagerSubsystem::HasBlockingModal() const
+{
+	const ETCModalType Top = GetTopModal();
+	return Top != ETCModalType::None && Top != ETCModalType::Dialogue;
+}
+
 ETCModalType UTCUIManagerSubsystem::GetTopModal() const
 {
 	return ModalStack.Num() > 0 ? ModalStack.Last() : ETCModalType::None;

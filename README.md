@@ -177,6 +177,12 @@
   * **角色卡数据化（2026-12-06）**：把"按 EntityId 写死 if/else"的角色初始化全部搬到数据层——六维、熟练技能、装备栏、初始物资、可用动作集、散标签、对话接线、阵营。三条通道按优先级合并：**代码内置表 < `Content/Data/DT_Characters.csv` < `/Game/Data/DA_CharacterRoster`**，资产/CSV 缺失时自动回退内置表（回归与无资产新检出都不依赖外部文件）。`DT_Classes.csv` 提供三职业（战士/游荡者/牧师）供后续车卡使用；`VS_RulesIntegrity` 用"只存在于 CSV 的 `FactionTagName=Enemy`"自证通道真的生效，而不是静默回退。
   * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
+* **2026-12-06 第四轮（对话系统重做 + 车卡数据化）**：
+  * **「对话点不动」的真因**：HUD 整屏 scrim 的判据是 `TopModal != None`，而对话本身就在模态栈里——对话一开，遮罩就盖在控制台上吃掉全部点击，表现为「选项点不动、只能按 Esc 关掉」。新增 `UTCUIManagerSubsystem::HasBlockingModal()`（把 `Dialogue` 排除），遮罩与面板渲染统一改用它；回归补两条断言锁死（对话打开时不得有"挡世界"模态、背包打开时必须算）。
+  * **对话控制台重做为现代 CRPG 版式**（新 `STCDialogueConsoleWidget`，1340 宽贴底带）：左栏「说话人徽标 + 姓名 + 叙事正文 + 检定拆解」，右栏「回应列表」；回应行改 `SButton` + 自定义四态刷子（`TCUIStyle::GetRowButtonStyle()`），鼠标压上即高亮；锁定项保留在列内并内联原因（旧实现只标"锁定"不给理由）；无分支时把「继续 [Space]」放大成右栏主按钮；对话期间底部加 `HitTestInvisible` 暗压边（只画不挡，鼠标照旧落到选项与场景）。
+  * **车卡真正数据化**：职业卡按 `GetAllClasses()` 的**条数**铺开（旧代码硬编码 3 张），六维在职业模板上做 4 点自由加点（8–18，实时显示剩余点数与模板差值），新增「名牌字」编辑，右侧实时预览「这套配置会得到什么动作快捷栏」（`AbilityIds` → 动作表，顺序即槽位顺序，未定义动作标红）——换职业立刻看到技能栏变化，确认时把 `AbilityScores / BadgeChar` 写进角色卡，与 CSV/资产同一条通道。
+  * **第 10 槽热键缺陷**：`ATCPlayerController` 的 IMC 装配循环写成 `i < 9`，第 10 槽的 `0` 键从未映射（HUD 却照样显示 `[0]` 徽标），改为按 `HotkeyActions.Num()` 全量映射。
+  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `SuiteCount=11` / `FailureCount=0`（含新增 UI 模态断言）；`-TCDemoDialogue -TCHudShot` 与车卡面板 1600×900 截图核验通过。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
 
@@ -205,7 +211,7 @@ TheChiBaCity/
 │   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI / 战斗表现(TCCombatEffectActor)
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动 / 出口区(TCExitZone)
-│   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/背包装备/18技能角色表/日志/拾取/暂停存读档/通关结算）
+│   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/对话控制台(TCDialogueConsoleWidget)/背包装备/18技能角色表/日志/拾取/暂停存读档/通关结算/车卡）
 │   ├── TCAutomation/              # L3：无头回归 Runner + 11 套件 + 视觉探针(含亮度门禁) + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
@@ -287,6 +293,8 @@ TheChiBaCity/
 | 网格审计 | `-TCGridAudit` + `Saved/GridAudit.csv` | 200 格 / 192 可走 / 8 不可走（1 掩体=1 格）/ 四阶楼梯各 2 格 / 无道具顶面格；修正前 28 格不可走、楼梯仅 2 个踏面、出口自挡 2 格 |
 | 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **154~191**（区间 `[12,210]`）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
 | 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
+| 对话可点击 / UI 模态（2026-12-06） | `Run_Regression.bat`（`VS_CombatActionsEquipmentAndUI`） | `HasBlockingModal()`：对话打开时必须为 **false**（整屏 scrim 不再盖住选项、点击不再被吃掉），背包/角色表等全屏面板打开时必须为 **true**，`CloseAllModals()` 后必须回到 false |
+| 车卡数据化（2026-12-06） | `-TCHudShot` 1600×900 截图 + 数据通道 | 职业卡条数来自 `GetAllClasses()`（内置 < `DT_Classes.csv` < `DA_ClassRoster`）；六维 4 点加点写入 `bOverrideAbilityScores/AbilityScores`；右侧预览的槽位顺序与 `AbilityIds` 一致，未定义动作标红（改表即改栏） |
 | 中毒可玩来源（2026-12-06） | 回归 + 实机 | 调查员动作表含 `PoisonBomb`（需 `Bomb_PoisonVial`），投掷后扣 1 瓶 + 主行动；出射程被拒且不推进骰面序号；中毒 2 轮由回合效果表到期摘除 |
 | 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（当时 225 格；2026-12-03 重烘焙实测 **200** 格，以运行日志 `[Grid] 烘焙单元 N 个` 为准 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
 
@@ -327,6 +335,7 @@ TheChiBaCity/
 | 2026-12-04 | **战斗表现层重做 + 规则层五项**：表现层从"球体缩放"改为 StarterContent 真实粒子与音效（`PlayMeleeImpact/PlayMiss/PlayHeal/PlayExplosion/PlayRangedBolt`），新增 `ATCFloatingCombatText` 跳字、0.16s 命中帧延迟、局部顿帧、镜头跟随与震屏；规则层补移动可打断（退预算/落格心）、借机决策交玩家（`OnReactionPrompt`）、威胁格常驻、换装每回合 1 次 + 归属校验、守卫探索期转身喝止 | README/01/02/03/05/06 |
 | 2026-12-05 | **实机反馈 13 项闭环**：① 远程不再自动接近（仅近战动作走近）；② 动画统一 `IgnoreRootMotion` + 战斗待机格心锚定；③ L0 `UTCInputGateSubsystem` 输入闸门 + HUD 模态遮罩（修 UI 穿透）；④ 右键单位观察面板（`STCUnitInspectPanel`，状态含剩余轮数）；⑤ 粒子强制回收（宿主 LifeSpan + 定时器销毁，弩矢不再走爆炸）；⑥ 倒地姿态与「倒地！」跳字，`OnTargetTurnEnd` 相位补发 + 标签兜底清除 + `AdvanceTurn` 重入锁；⑦ 战况日志记录具体动作（`WorldEvent.CombatAction`）；⑧ 敌我角色种子表（`FTCCharacterSeed`）统一档案/装备/物资；⑨ 头顶血条订阅属性变化；⑩ 借机单格移动修复 + 回归断言；⑪ 战术覆盖层描边；⑫ 观察面板文案瘦身；⑬ 文档全量同步 | 全部 |
 | 2026-12-06 | **审计 18 项缺陷闭环 + 系统补齐**：规则层（优势/攻击骰含攻击者/专注跨 ASC/卸甲 AC/三处种子归口）、回合机（被拒提案不推进序号、奇袭按阵营、阵亡让出回合、重入锁、AoE 分层）、存档（双候选回退/防篡改/死亡标签驱动/对话恢复/战斗禁存档）、存档位 3+3 与检查点自动存档、交互距离与撬锁工具、潜行重构与 RPC 归属校验、社交放行开门、出口区与通关结算、任务阶段机双轨推进、两个新回归套件（9→11）、探针亮度门禁、`.sud` Linter、回归存档隔离；并补 **困难地形**（代价 ×2 + `TCDifficultTerrainZone` + 泥泞洼地 9 格）与 **毒瓶**（`PoisonBomb`，中毒状态首次具备玩法来源），清理 `TCGE_Cover_*` / `UTCPassiveDirector` / `bAllowFall` / `OpportunityAttackCells` 死代码。验收：编译 Succeeded、回归 11/11、Lint 0/0、探针 6/6、烘焙 200 格 | 全部 |
+| 2026-12-06 | **对话系统重做 + 车卡数据化**：修复"对话选项点不动"（整屏 scrim 把对话也当挡世界模态，新增 `HasBlockingModal()` 并补回归断言）；新 `STCDialogueConsoleWidget` 双栏控制台（左叙事+检定拆解、右回应列表，行级悬停刷子、锁定项内联原因、无分支时放大「继续」、对话期底部只画不挡的暗压边）；车卡按数据条数铺职业卡 + 4 点六维加点 + 名牌字 + 动作快捷栏实时预览；修第 10 槽 `0` 键未映射。验收：编译 Succeeded、回归 11/11、两张 1600×900 截图核验 | README/05 |
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。

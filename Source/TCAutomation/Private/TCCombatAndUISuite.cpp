@@ -231,12 +231,18 @@ bool UTCCombatAndUISuite::RunSuite(UWorld* World, FString& OutDetails)
 					TEXT("任务日志 ViewModel 数据不完整"));
 
 				Check(UI->OpenModal(ETCModalType::Inventory), TEXT("打开背包模态失败"));
+				Check(UI->HasBlockingModal(), TEXT("背包这种全屏面板必须算作挡世界的模态（否则点击会穿透到地块）"));
 				Check(UI->OpenModal(ETCModalType::CharacterSheet), TEXT("切换至角色属性模态失败"));
 				Check(!UI->IsModalOpen(ETCModalType::Inventory) && UI->IsModalOpen(ETCModalType::CharacterSheet),
 					TEXT("全屏面板互斥切换失败"));
 				Check(UI->OpenModal(ETCModalType::Dialogue), TEXT("打开对话模态失败"));
+				// 对话是模态栈成员，但它自带可交互控制台：一旦被当成"挡世界的模态"，
+				// 整屏 scrim 会盖住选项，表现为「选项点不动、只能按 Esc 关掉」。
+				Check(!UI->HasBlockingModal(), TEXT("对话不该触发整屏遮罩（会吃掉选项点击）"));
+				Check(UI->IsModalOpen(ETCModalType::Dialogue), TEXT("对话模态未进入模态栈"));
 				Check(!UI->OpenModal(ETCModalType::Inventory), TEXT("对话进行中未阻止打开背包模态"));
 				UI->CloseAllModals();
+				Check(!UI->HasBlockingModal(), TEXT("关闭全部模态后仍残留遮罩"));
 			}
 		}
 	}

@@ -3,6 +3,8 @@
 #include "TCUIStyle.h"
 #include "TCItemCatalog.h"
 #include "Styling/AppStyle.h"
+#include "Styling/CoreStyle.h"
+#include "Styling/SlateTypes.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBorder.h"
@@ -394,6 +396,76 @@ namespace TCUIStyle
 				SNew(STextBlock)
 				.Text(FText::FromString(Label))
 				.ColorAndOpacity(FSlateColor(bEnabled ? TextColor : Palette::TextDim))
+			];
+	}
+
+	const FButtonStyle& GetRowButtonStyle()
+	{
+		static FButtonStyle Style;
+		static bool bInitialized = false;
+		if (!bInitialized)
+		{
+			bInitialized = true;
+
+			const FSlateBrush* WhiteBrush = FAppStyle::GetBrush(TEXT("WhiteBrush"));
+			auto MakeSolid = [WhiteBrush](const FLinearColor& Color)
+			{
+				FSlateBrush Brush = *WhiteBrush;
+				Brush.TintColor = FSlateColor(Color);
+				Brush.DrawAs = ESlateBrushDrawType::Box;
+				return Brush;
+			};
+
+			Style.SetNormal(MakeSolid(Palette::PanelCard));
+			Style.SetHovered(MakeSolid(FLinearColor(0.20f, 0.24f, 0.33f, 0.98f)));
+			Style.SetPressed(MakeSolid(FLinearColor(0.26f, 0.31f, 0.42f, 1.f)));
+			Style.SetDisabled(MakeSolid(FLinearColor(0.055f, 0.065f, 0.095f, 0.92f)));
+			Style.SetNormalPadding(FMargin(0.f));
+			Style.SetPressedPadding(FMargin(0.f));
+		}
+		return Style;
+	}
+
+	TSharedRef<SWidget> MakeDivider(const FLinearColor& Color, float Thickness)
+	{
+		return SNew(SBox)
+			.HeightOverride(Thickness)
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(Color)
+			];
+	}
+
+	TSharedRef<SWidget> MakeAccentQuote(
+		const FText& Text,
+		const FLinearColor& Accent,
+		const FLinearColor& TextColor,
+		int32 FontSize,
+		bool bBold)
+	{
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			[
+				SNew(SBox)
+				.WidthOverride(3.f)
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(Accent)
+				]
+			]
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.f)
+			.Padding(FMargin(14.f, 2.f, 0.f, 2.f))
+			.VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(Text)
+				.ColorAndOpacity(FSlateColor(TextColor))
+				.Font(FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", FontSize))
+				.AutoWrapText(true)
 			];
 	}
 }

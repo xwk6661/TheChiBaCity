@@ -245,12 +245,14 @@ void ATCPlayerController::EnsureInputAssets()
 	DefaultContext->MapKey(OrbitHoldAction, EKeys::MiddleMouseButton);
 	DefaultContext->MapKey(OrbitMouseXAction, EKeys::MouseX);
 
-	for (int32 i = 0; i < 9; ++i)
+	// 10 个动作槽全量映射：旧循环写成 `i < 9`，第 10 槽的 `0` 键从未接上，
+	// 表现为「十项动作里最后一项快捷键按了没反应」（HUD 却照样显示 [0] 徽标）。
+	for (int32 i = 0; i < HotkeyActions.Num() && i < 10; ++i)
 	{
 		DefaultContext->MapKey(HotkeyActions[i], HotkeyKeys[i]);
 	}
 
-	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（CRPG 镜头 + 1-9 战斗热键 + I/K/J/Esc 面板）"));
+	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（CRPG 镜头 + 1-9/0 战斗热键 + I/K/J/Esc 面板）"));
 }
 
 void ATCPlayerController::SetupInputComponent()
