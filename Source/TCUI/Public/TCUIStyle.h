@@ -170,6 +170,44 @@ namespace TCUIStyle
 	/** 列表行/卡片共用按钮样式：常态 / 悬停 / 按下 / 禁用 四支实心刷子 */
 	const FButtonStyle& GetRowButtonStyle();
 
+	// ── 结构件：所有全屏面板共用同一套骨架（页眉 / 分栏 / 表格 / 数值格 / 页脚） ──
+
+	/** 满屏面板骨架：Eyebrow + 标题 + 右注 → 发丝线 → 内容区 → 页脚条 */
+	TSharedRef<SWidget> MakeScreenFrame(
+		const FString& Eyebrow,
+		const FString& Title,
+		const FString& Subtitle,
+		TSharedRef<SWidget> HeaderRight,
+		TSharedRef<SWidget> Body,
+		const FString& FooterHint,
+		TSharedRef<SWidget> FooterRight,
+		float WidthPx = 1200.f);
+
+	/** 分栏容器：分区标题 + 内嵌深底（左/中/右栏统一用这个，别各写一套） */
+	TSharedRef<SWidget> MakeColumn(
+		const FString& Label,
+		const FString& Trailing,
+		TSharedRef<SWidget> Content,
+		float WidthPx = 0.f);
+
+	/** 表头：列名（10pt 加字距）+ 底部发丝线；Weights 与列数等长 */
+	TSharedRef<SWidget> MakeTableHeader(const TArray<FString>& Columns, const TArray<float>& Weights);
+
+	/** 表格行：等权列 + 交替底色 + 悬停 + 选中金条（OnClick 为空则不可点） */
+	TSharedRef<SWidget> MakeTableRow(
+		const TArray<FString>& Cells,
+		const TArray<FLinearColor>& CellColors,
+		const TArray<float>& Weights,
+		bool bSelected,
+		bool bAlternate,
+		TFunction<FReply()> OnClick);
+
+	/** 数值格：小标签 + 大数字 + 可选副注（六维 / AC 拆解 / 概览都用它） */
+	TSharedRef<SWidget> MakeStatTile(
+		const FString& Label,
+		const FString& Value,
+		const FString& Sub = FString());
+
 	/** 主按钮样式（金底） */
 	const FButtonStyle& GetPrimaryButtonStyle();
 

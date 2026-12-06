@@ -756,12 +756,18 @@ void ATCGameMode::BeginPlay()
 		}, 2.55f, false);
 	}
 
-	// 背包/角色属性 HUD 核验入口：-TCDemoInventory / -TCDemoCharSheet
-	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInventory")) || FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet")))
+	// 全屏面板核验入口：-TCDemoInventory / -TCDemoCharSheet / -TCDemoPause / -TCDemoJournal
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInventory"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCDemoPause"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCDemoJournal")))
 	{
-		const bool bShowCharSheet = FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet"));
+		ETCModalType DemoModal = ETCModalType::Inventory;
+		if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoCharSheet"))) { DemoModal = ETCModalType::CharacterSheet; }
+		else if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoPause"))) { DemoModal = ETCModalType::Pause; }
+		else if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoJournal"))) { DemoModal = ETCModalType::Journal; }
 		FTimerHandle DemoModalTimer;
-		World->GetTimerManager().SetTimer(DemoModalTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World), bShowCharSheet]()
+		World->GetTimerManager().SetTimer(DemoModalTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World), DemoModal]()
 		{
 			UWorld* W = WeakWorld.Get();
 			if (!W)
@@ -774,7 +780,7 @@ void ATCGameMode::BeginPlay()
 				{
 					if (UTCUIManagerSubsystem* UI = LP->GetSubsystem<UTCUIManagerSubsystem>())
 					{
-						UI->OpenModal(bShowCharSheet ? ETCModalType::CharacterSheet : ETCModalType::Inventory);
+						UI->OpenModal(DemoModal);
 					}
 				}
 			}

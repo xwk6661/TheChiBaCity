@@ -1,46 +1,48 @@
 // Copyright TheChiBaCity. All Rights Reserved.
+// 系统菜单 / 暂停面板（[Esc]）——结构改为"左存档卡片 / 右操作与速查"两栏（2026-12-06）。
+//
+// 存档从"一行四按钮"变成卡片：标题行（位名 + 时间/地点摘要）+ 动作行（存/读/删），
+// 二次确认时整卡转为警示色并把按钮换成"确认覆盖 / 确认删除 + 取消"。
+// 右栏放继续冒险（金色主按钮）、操作速查、退出游戏（危险色，独立分隔）。
 
 #include "TCPauseMenuPanel.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCUIStyle.h"
+
 #include "Styling/AppStyle.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Text/STextBlock.h"
 
-namespace
+using namespace TCUIStyle;
+
+#define LOCTEXT_NAMESPACE "TCPauseMenu"
+
+void STCPauseMenuPanel::Construct(const FArguments& InArgs)
 {
-	/** 存档位行：名称 | 时间 · 地图 | 操作按钮（确认态下按钮换成"确认覆盖/删除 + 取消"） */
-	TSharedRef<SWidget> MakeSlotRow(TWeakObjectPtr<UTCUIManagerSubsystem> WeakMgr, const FTCSaveSlotVM& Slot)
+	TWeakObjectPtr<UTCUIManagerSubsystem> WeakMgr = InArgs._UIManager;
+	UTCUIManagerSubsystem* Manager = WeakMgr.Get();
+	if (!Manager)
 	{
-		using namespace TCUIStyle;
+		return;
+	}
 
+	const TArray<FTCSaveSlotVM> Slots = Manager->BuildSaveSlotViews();
+
+	// ── 存档卡片 ────────────────────────────────────────────
+	auto MakeSlotCard = [WeakMgr](const FTCSaveSlotVM& Slot)
+	{
 		const bool bConfirming = Slot.bConfirmSave || Slot.bConfirmDelete;
-		const FLinearColor LabelColor = bConfirming ? Palette::Warning : Palette::GoldTitle;
-		const FLinearColor InfoColor = bConfirming ? Palette::Warning : (Slot.bExists ? Palette::TextBody : Palette::TextDim);
+		const FLinearColor Frame = bConfirming
+			? (Slot.bConfirmDelete ? Palette::Danger : Palette::Warning)
+			: (Slot.bExists ? Palette::Hairline : Palette::HairlineSoft);
+
 		const FText InfoText = bConfirming
-			? FText::FromString(Slot.bConfirmSave ? TEXT("再次点击确认覆盖") : TEXT("再次点击确认删除"))
+			? FText::FromString(Slot.bConfirmSave ? TEXT("再次点击确认覆盖此存档") : TEXT("再次点击确认删除此存档"))
 			: Slot.InfoText;
-
-		TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
-
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(12.f, 8.f, 8.f, 8.f))
-			[
-				SNew(SBox).WidthOverride(92.f)
-				[
-					SNew(STextBlock)
-					.Text(Slot.Label)
-					.ColorAndOpacity(FSlateColor(LabelColor))
-				]
-			]
-
-			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).Padding(FMargin(0.f, 8.f))
-			[
-				SNew(STextBlock)
-				.Text(InfoText)
-				.ColorAndOpacity(FSlateColor(InfoColor))
-			];
 
 		const int32 SlotIndex = Slot.SlotIndex;
 		auto MakeClick = [WeakMgr, SlotIndex](TFunction<void(UTCUIManagerSubsystem&, int32)> Handler) -> TFunction<FReply()>
@@ -55,181 +57,246 @@ namespace
 			};
 		};
 
-		auto AddButton = [&Row, &WeakMgr](const FString& Label, bool bEnabled, const FLinearColor& Bg, TFunction<FReply()> OnClick)
+		TSharedRef<SHorizontalBox> Actions = SNew(SHorizontalBox);
+		auto AddAction = [&Actions](const FString& Label, bool bEnabled, bool bPrimary, TFunction<FReply()> OnClick)
 		{
-			Row->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 6.f, 8.f, 6.f))
+			Actions->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 			[
-				MakeButton(Label, Bg, Palette::TextBody, MoveTemp(OnClick), bEnabled, FMargin(10.f, 4.f))
+				bPrimary
+					? MakePrimaryButton(Label, OnClick, bEnabled, FMargin(14.f, 5.f))
+					: MakeGhostButton(Label, OnClick, bEnabled, FMargin(12.f, 5.f))
 			];
 		};
 
 		if (Slot.bIsAuto)
 		{
-			// 自动位的文件序号从 1 起（Auto_01 ~ Auto_03）
-			AddButton(TEXT("读档"), Slot.bExists, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestLoadAutoSlot(Index + 1);
-				M.CloseModal(ETCModalType::Pause);
-			}));
+			AddAction(LOCTEXT("Load", "读取").ToString(), Slot.bExists, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
+				{
+					M.RequestLoadAutoSlot(Index + 1);
+					M.CloseModal(ETCModalType::Pause);
+				}));
 		}
 		else if (Slot.bConfirmSave)
 		{
-			AddButton(TEXT("确认覆盖"), true, FLinearColor(0.62f, 0.42f, 0.08f, 1.f), MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestSaveToSlot(Index);
-			}));
-			AddButton(TEXT("取消"), true, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32)
-			{
-				M.CancelSaveSlotConfirm();
-				M.NotifyHUDStateChanged();
-			}));
+			AddAction(LOCTEXT("Overwrite", "确认覆盖").ToString(), true, true,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index) { M.RequestSaveToSlot(Index); }));
+			AddAction(LOCTEXT("Cancel", "取消").ToString(), true, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32)
+				{
+					M.CancelSaveSlotConfirm();
+					M.NotifyHUDStateChanged();
+				}));
 		}
 		else if (Slot.bConfirmDelete)
 		{
-			AddButton(TEXT("确认删除"), true, FLinearColor(0.38f, 0.12f, 0.12f, 1.f), MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestDeleteSlot(Index);
-			}));
-			AddButton(TEXT("取消"), true, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32)
-			{
-				M.CancelSaveSlotConfirm();
-				M.NotifyHUDStateChanged();
-			}));
+			AddAction(LOCTEXT("ConfirmDelete", "确认删除").ToString(), true, true,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index) { M.RequestDeleteSlot(Index); }));
+			AddAction(LOCTEXT("Cancel", "取消").ToString(), true, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32)
+				{
+					M.CancelSaveSlotConfirm();
+					M.NotifyHUDStateChanged();
+				}));
 		}
 		else
 		{
-			AddButton(TEXT("存档"), true, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestSaveToSlot(Index);
-			}));
-			AddButton(TEXT("读档"), Slot.bExists, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestLoadSlot(Index);
-				M.CloseModal(ETCModalType::Pause);
-			}));
-			AddButton(TEXT("删除"), Slot.bExists, Palette::PanelCard, MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
-			{
-				M.RequestDeleteSlot(Index);
-			}));
+			AddAction(LOCTEXT("Save", "存档").ToString(), true, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index) { M.RequestSaveToSlot(Index); }));
+			AddAction(LOCTEXT("Load", "读取").ToString(), Slot.bExists, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index)
+				{
+					M.RequestLoadSlot(Index);
+					M.CloseModal(ETCModalType::Pause);
+				}));
+			AddAction(LOCTEXT("Delete", "删除").ToString(), Slot.bExists, false,
+				MakeClick([](UTCUIManagerSubsystem& M, int32 Index) { M.RequestDeleteSlot(Index); }));
 		}
 
 		return SNew(SBorder)
 			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(Palette::PanelInset)
-			.Padding(FMargin(0.f))
+			.BorderBackgroundColor(Frame)
+			.Padding(FMargin(1.f))
 			[
-				Row
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(bConfirming
+					? FLinearColor(0.090f, 0.062f, 0.055f, 1.f)
+					: Palette::PanelInset)
+				.Padding(FMargin(12.f, 9.f))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
+						[
+							MakeKeycap(FString::FromInt(Slot.SlotIndex + 1), bConfirming)
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								SNew(STextBlock)
+								.Text(Slot.Label)
+								.ColorAndOpacity(FSlateColor(bConfirming ? Palette::Warning : Palette::TextBody))
+								.Font(Font(11, true, 30))
+							]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+							[
+								SNew(STextBlock)
+								.Text(InfoText)
+								.ColorAndOpacity(FSlateColor(bConfirming ? Palette::Warning
+									: (Slot.bExists ? Palette::TextMuted : Palette::TextDim)))
+								.Font(Font(10))
+								.AutoWrapText(true)
+							]
+						]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 8.f, 0.f, 0.f))
+					[
+						Actions
+					]
+				]
 			];
-	}
+	};
 
-}
-
-void STCPauseMenuPanel::Construct(const FArguments& InArgs)
-{
-	using namespace TCUIStyle;
-
-	TWeakObjectPtr<UTCUIManagerSubsystem> WeakMgr = InArgs._UIManager;
-
-	TSharedRef<SVerticalBox> Content = SNew(SVerticalBox);
-
-	Content->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
-	[
-		MakeButton(TEXT("继续冒险 [Esc]"),
-			FLinearColor(0.85f, 0.65f, 0.22f, 1.f), FLinearColor(0.05f, 0.05f, 0.07f),
-			[WeakMgr]() -> FReply
-			{
-				if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->CloseModal(ETCModalType::Pause);
-				return FReply::Handled();
-			})
-	];
-
-	// 存档位：3 个手动位（存 / 读 / 删）+ 3 个自动存档位（只读）
-	if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+	TSharedRef<SVerticalBox> ManualSlots = SNew(SVerticalBox);
+	TSharedRef<SVerticalBox> AutoSlots = SNew(SVerticalBox);
+	for (const FTCSaveSlotVM& Slot : Slots)
 	{
-		const TArray<FTCSaveSlotVM> Slots = M->BuildSaveSlotViews();
-		if (Slots.Num() > 0)
-		{
-			Content->AddSlot().AutoHeight().Padding(FMargin(2.f, 2.f, 0.f, 4.f))
-			[
-				MakeSectionLabel(TEXT("手动存档（已有存档的位需点两次确认覆盖 / 删除）"))
-			];
-			for (const FTCSaveSlotVM& Slot : Slots)
-			{
-				if (!Slot.bIsAuto)
-				{
-					Content->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
-					[
-						MakeSlotRow(WeakMgr, Slot)
-					];
-				}
-			}
-
-			Content->AddSlot().AutoHeight().Padding(FMargin(2.f, 6.f, 0.f, 4.f))
-			[
-				MakeSectionLabel(TEXT("自动存档（通关结算时滚动写入，只读）"))
-			];
-			for (const FTCSaveSlotVM& Slot : Slots)
-			{
-				if (Slot.bIsAuto)
-				{
-					Content->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
-					[
-						MakeSlotRow(WeakMgr, Slot)
-					];
-				}
-			}
-		}
+		TSharedRef<SVerticalBox>& Target = Slot.bIsAuto ? AutoSlots : ManualSlots;
+		Target->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 6.f))
+		[
+			MakeSlotCard(Slot)
+		];
 	}
 
-	Content->AddSlot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 10.f))
-	[
-		SNew(SBorder)
-		.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-		.BorderBackgroundColor(Palette::PanelInset)
-		.Padding(FMargin(10.f, 8.f))
+	TSharedRef<SWidget> LeftColumn = MakeColumn(LOCTEXT("SaveLabel", "存 档").ToString(),
+		FString::Printf(TEXT("%d 个位"), Slots.Num()),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 		[
 			SNew(STextBlock)
-			.Text(FText::FromString(TEXT(
-				"操作速查：\n"
-				"· 左键地面：寻路 / 战中沿格移动\n"
-				"· 左键敌人：接近并攻击（近战）   右键敌人：观察单位\n"
-				"· [1-9]：选用战斗技能后左键目标施放（远程 / 法术不会自动靠近）\n"
-				"· [Space]：结束回合 / 继续对话   [E]：交互（需在 1 格内）   [C]：小队潜行\n"
-				"· [Tab] 切人   [F] 回中   [WASD/Q/R/中键] 相机\n"
-				"· [I] 背包与装备   [K] 角色属性与 18 技能   [J] 任务日志\n"
-				"· 战斗中无法存档；读档会先结束当前战斗")))
-		.ColorAndOpacity(FSlateColor(Palette::TextMuted))
-		.AutoWrapText(true)
+			.Text(FText::FromString(LOCTEXT("ManualHint", "手动存档：已有内容的位需点两次确认覆盖 / 删除").ToString()))
+			.ColorAndOpacity(FSlateColor(Palette::TextDim))
+			.Font(Font(9, false, 20))
 		]
-	];
-
-	Content->AddSlot().AutoHeight()
-	[
-		MakeButton(TEXT("退出游戏"),
-			FLinearColor(0.38f, 0.12f, 0.12f, 1.f), FLinearColor(1.f, 0.82f, 0.82f),
-			[WeakMgr]() -> FReply
-			{
-				if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnQuitGameRequested.Broadcast();
-				return FReply::Handled();
-			})
-	];
-
-	TSharedRef<SVerticalBox> RootPanel = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 12.f))
+		[
+			ManualSlots
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
+		[
+			MakeSectionLabel(LOCTEXT("AutoLabel", "自 动 存 档").ToString(),
+				LOCTEXT("AutoHint", "通关结算时滚动写入 · 只读").ToString())
+		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			MakeHeaderBar(TEXT("系"), TEXT("系统菜单"), TEXT("赤巴城 · 垂直切片"))
+			AutoSlots
+		]);
+
+	// ── 右栏：继续 + 速查 + 退出 ─────────────────────────────
+	TSharedRef<SVerticalBox> HelpLines = SNew(SVerticalBox);
+	const TCHAR* Help[7] = {
+		TEXT("左键地面：寻路 / 战中沿格移动"),
+		TEXT("左键敌人：接近并攻击    右键敌人：观察单位"),
+		TEXT("1–0：选择战斗技能后左键目标施放"),
+		TEXT("Space：结束回合 / 继续对话    E：交互（1 格内）    C：潜行"),
+		TEXT("Tab 切人    F 回中    WASD / Q / R / 中键：相机"),
+		TEXT("I 背包    K 角色档案    J 任务日志"),
+		TEXT("战斗中无法存档；读档会先结束当前战斗")
+	};
+	for (int32 Index = 0; Index < 7; ++Index)
+	{
+		HelpLines->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				SNew(SBox).WidthOverride(3.f).HeightOverride(3.f)
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(Palette::Hairline)
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Help[Index]))
+				.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+				.Font(Font(10))
+				.AutoWrapText(true)
+			]
+		];
+	}
+
+	TSharedRef<SWidget> RightColumn = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+		[
+			MakePrimaryButton(LOCTEXT("Resume", "继 续 冒 险").ToString(),
+				[WeakMgr]() -> FReply
+				{
+					if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->CloseModal(ETCModalType::Pause);
+					return FReply::Handled();
+				},
+				true, FMargin(24.f, 11.f))
 		]
-	+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(16.f, 14.f))
-	[
-		Content
-	];
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 14.f))
+		[
+			MakeColumn(LOCTEXT("HelpLabel", "操 作 速 查").ToString(), FString(), HelpLines)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f)[ SNew(SSpacer) ]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				// 退出是不可逆动作：给它稳定的红底，别做成和"读取/取消"一样的幽灵按钮
+				MakeButton(LOCTEXT("Quit", "退出游戏").ToString(),
+					FLinearColor(0.26f, 0.085f, 0.085f, 1.f), FLinearColor(1.f, 0.84f, 0.84f),
+					[WeakMgr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnQuitGameRequested.Broadcast();
+						return FReply::Handled();
+					},
+					true, FMargin(14.f, 6.f))
+			]
+		];
+
+	TSharedRef<SHorizontalBox> Body = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Top)
+		[
+			LeftColumn
+		]
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(FMargin(28.f, 0.f, 0.f, 0.f))
+		[
+			SNew(SBox).WidthOverride(360.f)
+			[
+				RightColumn
+			]
+		];
 
 	ChildSlot
 	[
-		SNew(SBox)
-		.WidthOverride(660.f)
-		[
-			MakePanel(RootPanel, Palette::GoldBorder, FMargin(0.f))
-		]
+		MakeScreenFrame(
+			LOCTEXT("Eyebrow", "系 统 菜 单").ToString(),
+			LOCTEXT("Title", "暂停").ToString(),
+			LOCTEXT("Subtitle", "赤巴城 · 垂直切片 · 存档 3 手动 + 3 自动").ToString(),
+			MakeGhostButton(LOCTEXT("Close", "关闭  Esc").ToString(),
+				[WeakMgr]() -> FReply
+				{
+					if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->CloseModal(ETCModalType::Pause);
+					return FReply::Handled();
+				},
+				true, FMargin(12.f, 5.f)),
+			Body,
+			LOCTEXT("FooterHint", "继续冒险前可先存档；读档会先结束当前战斗再恢复世界状态").ToString(),
+			SNew(SBox).WidthOverride(0.f),
+			960.f)
 	];
 }
+
+#undef LOCTEXT_NAMESPACE

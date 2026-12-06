@@ -183,6 +183,14 @@
   * **HUD 统一**：技能栏槽位改 112×58 方块（键位角标 + 名称 + 消耗/效果，选中金框）；小队卡加外框/头像牌/满宽血条（4px）；战况日志行间发丝线；先攻条与卡内字号统一走 `Font()`；背包 1040→1200、角色表 980→1140。
   * **验收工具**：`-TCHudShotDelay=<秒>` 新增（对话/面板有时序，固定 4s 常错过"选项已出未选择"的帧），用于截图核验。
   * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `11/11` / `FailureCount=0`；对话（含 4 选项帧）、车卡、战斗 HUD、背包、角色表五张 1600×900 截图逐张核验。
+* **2026-12-06 第六轮（全屏面板结构统一：骨架 / 分栏 / 表格）**：
+  * **结构件进 `TCUIStyle`**：新增 `MakeScreenFrame`（页眉=小标号+大标题+副注+右侧动作 → 发丝线 → 内容 → 发丝线 → 页脚）、`MakeColumn`（分区标题+尾注+内容，可限宽）、`MakeTableHeader` / `MakeTableRow`（等权列、交替底色、悬停、选中金条）、`MakeStatTile`（标签+大数字+副注）。此后全屏面板不再各写一套页眉/列布局。
+  * **角色档案重排**：三栏 = 左「身份卡（徽标/姓名/职业背景/生命条）+ 六维数值格 + 护甲与先攻速度熟练格 + 护甲拆解表」、中「18 项技能表（表头：技能/属性/加值/熟练/被动/内心声线，18 行交替底色）」、右「战斗技能书 + 活跃状态」。旧实现的 6 个彩色属性方块与 18 个按钮块全部移除。
+  * **背包重排**：三栏 = 左「装备槽（4 槽，点击卸下）+ 负重条」、中「物品表（物品/类别/重量/数量/状态，选中金条，滚动区固定高度）」、右「详情（徽标/名称/类别重量价值/属性摘要/描述）+ 装 备/使用/丢弃动作」；筛选条移到页脚右侧，与提示同一行。
+  * **暂停菜单重排**：左「存档卡片 ×6（位号方牌 + 位名 + 时间地点摘要 + 存/读/删；二次确认时整卡转警示色并换成确认/取消）」，右「继续冒险（金色主按钮）+ 操作速查 + 退出（红底）」；旧的“一行四按钮”布局移除。
+  * **调查日志重排**：当前目标独立一块，下面三栏「任务 / 物证与事实 / 人物与阵营」，每条记录=标题+状态一行、详情一行，交替底色，三栏给最小高度避免塌成横幅。
+  * **核验入口**：`-TCDemoModal` 系列新增 `-TCDemoPause` / `-TCDemoJournal`（与 `-TCDemoInventory` / `-TCDemoCharSheet` 同一实现）。
+  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `11/11` / `FailureCount=0`；角色档案 / 背包 / 暂停 / 日志四张 1600×900 截图逐张核验。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 * **2026-12-06 第四轮（对话系统重做 + 车卡数据化）**：
   * **「对话点不动」的真因**：HUD 整屏 scrim 的判据是 `TopModal != None`，而对话本身就在模态栈里——对话一开，遮罩就盖在控制台上吃掉全部点击，表现为「选项点不动、只能按 Esc 关掉」。新增 `UTCUIManagerSubsystem::HasBlockingModal()`（把 `Dialogue` 排除），遮罩与面板渲染统一改用它；回归补两条断言锁死（对话打开时不得有"挡世界"模态、背包打开时必须算）。
@@ -272,7 +280,7 @@ TheChiBaCity/
 > **联调/截图入口（仅带参生效，不影响正常启动）**：
 > `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
 > `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句；`-TCDemoCombat` 自动触发 `Enc_VS_DockGate` 并演示悬停预测卡片；
-> `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态；
+> `-TCDemoInventory` / `-TCDemoCharSheet` / `-TCDemoPause` / `-TCDemoJournal` 打开对应全屏面板；`-TCDemoCrouch` 自动进入潜行姿态；
 > `-TCDemoInspect` 给守卫挂 `Prone` 并打开右键观察面板（抓 `InspectCheck.png`）；`-TCDemoProne` 只挂倒地并抓 `ProneCheck.png`；
 > `-TCDemoImpact` 在主角前方引爆并抓 `ImpactHot/ImpactGone.png`（验证受击/爆炸特效会自行回收）；`-TCDemoFireBomb` 另增 `FireBombGone.png`（6s 后无残留）；
 > `-TCHudShotDelay=<秒>` 调整 `-TCHudShot` 的抓图时刻（默认 4s；对话「4 选项」帧约在 3.2s）；
@@ -345,6 +353,7 @@ TheChiBaCity/
 | 2026-12-06 | **审计 18 项缺陷闭环 + 系统补齐**：规则层（优势/攻击骰含攻击者/专注跨 ASC/卸甲 AC/三处种子归口）、回合机（被拒提案不推进序号、奇袭按阵营、阵亡让出回合、重入锁、AoE 分层）、存档（双候选回退/防篡改/死亡标签驱动/对话恢复/战斗禁存档）、存档位 3+3 与检查点自动存档、交互距离与撬锁工具、潜行重构与 RPC 归属校验、社交放行开门、出口区与通关结算、任务阶段机双轨推进、两个新回归套件（9→11）、探针亮度门禁、`.sud` Linter、回归存档隔离；并补 **困难地形**（代价 ×2 + `TCDifficultTerrainZone` + 泥泞洼地 9 格）与 **毒瓶**（`PoisonBomb`，中毒状态首次具备玩法来源），清理 `TCGE_Cover_*` / `UTCPassiveDirector` / `bAllowFall` / `OpportunityAttackCells` 死代码。验收：编译 Succeeded、回归 11/11、Lint 0/0、探针 6/6、烘焙 200 格 | 全部 |
 | 2026-12-06 | **对话系统重做 + 车卡数据化**：修复"对话选项点不动"（整屏 scrim 把对话也当挡世界模态，新增 `HasBlockingModal()` 并补回归断言）；新 `STCDialogueConsoleWidget` 双栏控制台（左叙事+检定拆解、右回应列表，行级悬停刷子、锁定项内联原因、无分支时放大「继续」、对话期底部只画不挡的暗压边）；车卡按数据条数铺职业卡 + 4 点六维加点 + 名牌字 + 动作快捷栏实时预览；修第 10 槽 `0` 键未映射。验收：编译 Succeeded、回归 11/11、两张 1600×900 截图核验 | README/05 |
 | 2026-12-06 | **全界面视觉统一改版**：`TCUIStyle` 重写（统一字号入口 / 分区标题 / 键位块 / 主次按钮四态刷子 / 四角角标），`MakePanel`/`MakeHeaderBar`/`MakePill`/`MakeHPBar`/`MakeActionCard` 全量按新规范重做 → 所有面板自动继承；对话控制台二次重做（1480 宽双栏、20pt 台词、44px 选项行、检定横带、金色主按钮、去掉写死场景副标题）；车卡改三栏（职业列表 / 六维加点 / 技能栏预览 + 概览）；HUD 技能栏方块化、小队卡加框、日志加分隔；新增 `-TCHudShotDelay`。验收：编译 Succeeded、回归 11/11、5 张 1600×900 截图核验 | README/05 |
+| 2026-12-06 | **全屏面板结构统一**：`MakeScreenFrame` / `MakeColumn` / `MakeTableHeader`+`MakeTableRow` / `MakeStatTile` 进 `TCUIStyle`；角色档案改三栏（身份+数值格+技能表18行+战斗技能书）、背包改三栏（装备槽+物品表+详情动作）、暂停改存档卡片+速查、日志改当前目标+三栏记录；新增 `-TCDemoPause` / `-TCDemoJournal`。验收：编译 Succeeded、回归 11/11、4 张 1600×900 截图核验 | README/05 |
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。

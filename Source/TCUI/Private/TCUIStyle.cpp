@@ -708,6 +708,281 @@ namespace TCUIStyle
 			];
 	}
 
+	TSharedRef<SWidget> MakeScreenFrame(
+		const FString& Eyebrow,
+		const FString& Title,
+		const FString& Subtitle,
+		TSharedRef<SWidget> HeaderRight,
+		TSharedRef<SWidget> Body,
+		const FString& FooterHint,
+		TSharedRef<SWidget> FooterRight,
+		float WidthPx)
+	{
+		TSharedRef<SVerticalBox> Frame = SNew(SVerticalBox)
+
+			// 页眉：小标号 → 大标题 → 右注/动作
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Bottom)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Eyebrow))
+						.ColorAndOpacity(FSlateColor(Palette::GoldBorder))
+						.Font(Font(10, true, 160))
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 6.f, 0.f, 0.f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(Title))
+							.ColorAndOpacity(FSlateColor(Palette::TextBody))
+							.Font(Font(24, true, 40))
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Bottom).Padding(FMargin(14.f, 0.f, 0.f, 4.f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(Subtitle))
+							.ColorAndOpacity(FSlateColor(Palette::TextDim))
+							.Font(Font(11, false, 40))
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(FMargin(16.f, 0.f, 0.f, 0.f))
+				[
+					HeaderRight
+				]
+			]
+
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 16.f))
+			[
+				MakeRule(Palette::Hairline)
+			]
+
+			// 内容区
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Body
+			]
+
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 18.f, 0.f, 0.f))
+			[
+				MakeRule(Palette::Hairline)
+			]
+
+			// 页脚：左提示 / 右动作
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 10.f, 0.f, 0.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(FooterHint))
+					.ColorAndOpacity(FSlateColor(Palette::TextDim))
+					.Font(Font(10, false, 40))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					FooterRight
+				]
+			];
+
+		return SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(Palette::Scrim)
+			.HAlign(HAlign_Center)
+			.VAlign(VAlign_Center)
+			[
+				SNew(SBox)
+				.WidthOverride(WidthPx)
+				[
+					MakePanel(Frame, Palette::Hairline, FMargin(26.f, 22.f), true, false)
+				]
+			];
+	}
+
+	TSharedRef<SWidget> MakeColumn(const FString& Label, const FString& Trailing, TSharedRef<SWidget> Content, float WidthPx)
+	{
+		TSharedRef<SWidget> Column = SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+			[
+				MakeSectionLabel(Label, Trailing)
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Content
+			];
+
+		if (WidthPx > 0.f)
+		{
+			return SNew(SBox).WidthOverride(WidthPx)[ Column ];
+		}
+		return Column;
+	}
+
+	namespace
+	{
+		void BuildTableCells(
+			TSharedRef<SHorizontalBox>& Row,
+			const TArray<FString>& Cells,
+			const TArray<FLinearColor>& CellColors,
+			const TArray<float>& Weights,
+			TFunction<FReply()>* OnClickRef)
+		{
+			const int32 Count = Cells.Num();
+			for (int32 Index = 0; Index < Count; ++Index)
+			{
+				const float Weight = Weights.IsValidIndex(Index) ? Weights[Index] : 1.f;
+				const FLinearColor Color = CellColors.IsValidIndex(Index) ? CellColors[Index] : Palette::TextBody;
+
+				Row->AddSlot()
+					.FillWidth(Weight)
+					.VAlign(VAlign_Center)
+					.Padding(FMargin(Index == 0 ? 10.f : 6.f, 0.f, 6.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Cells[Index]))
+						.ColorAndOpacity(FSlateColor(Color))
+						.Font(Font(11, Index == 0, Index == 0 ? 10 : 0))
+						.AutoWrapText(Index == 0)
+					];
+			}
+		}
+	}
+
+	TSharedRef<SWidget> MakeTableHeader(const TArray<FString>& Columns, const TArray<float>& Weights)
+	{
+		TSharedRef<SHorizontalBox> Header = SNew(SHorizontalBox);
+		for (int32 Index = 0; Index < Columns.Num(); ++Index)
+		{
+			const float Weight = Weights.IsValidIndex(Index) ? Weights[Index] : 1.f;
+			Header->AddSlot()
+				.FillWidth(Weight)
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(Index == 0 ? 10.f : 6.f, 4.f, 6.f, 4.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(Columns[Index]))
+					.ColorAndOpacity(FSlateColor(Palette::TextDim))
+					.Font(Font(9, true, 100))
+				];
+		}
+
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Header
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				MakeRule(Palette::Hairline)
+			];
+	}
+
+	TSharedRef<SWidget> MakeTableRow(
+		const TArray<FString>& Cells,
+		const TArray<FLinearColor>& CellColors,
+		const TArray<float>& Weights,
+		bool bSelected,
+		bool bAlternate,
+		TFunction<FReply()> OnClick)
+	{
+		TFunction<FReply()> ClickCopy = OnClick;
+		TFunction<FReply()>* ClickRef = ClickCopy ? &ClickCopy : nullptr;
+		(void)ClickRef;
+
+		TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+		BuildTableCells(Row, Cells, CellColors, Weights, ClickRef);
+
+		// 选中：左侧金条 + 提亮；交替底色只在"读多行表"时帮助分条
+		const FLinearColor Fill = bSelected ? Palette::PanelCardSelected
+			: (bAlternate ? FLinearColor(0.055f, 0.065f, 0.085f, 0.85f) : FLinearColor(0.f, 0.f, 0.f, 0.f));
+
+		TSharedRef<SWidget> Inner = SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(Fill)
+			.Padding(FMargin(0.f))
+			[
+				Row
+			];
+
+		if (OnClick)
+		{
+			Inner = SNew(SButton)
+				.ButtonStyle(&GetRowButtonStyle())
+				.ButtonColorAndOpacity(bSelected ? Palette::PanelCardSelected : (bAlternate ? FLinearColor(0.055f, 0.065f, 0.085f, 0.85f) : FLinearColor(0.f, 0.f, 0.f, 0.0f)))
+				.ContentPadding(FMargin(0.f, 7.f))
+				.OnClicked_Lambda([OnClick]() -> FReply { return OnClick(); })
+				[
+					Row
+				];
+		}
+
+		return SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				SNew(SBox).WidthOverride(2.f)
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(bSelected ? Palette::Gold : FLinearColor(0.f, 0.f, 0.f, 0.f))
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				Inner
+			];
+	}
+
+	TSharedRef<SWidget> MakeStatTile(const FString& Label, const FString& Value, const FString& Sub)
+	{
+		TSharedRef<SVerticalBox> Stack = SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Label))
+				.ColorAndOpacity(FSlateColor(Palette::TextDim))
+				.Font(Font(9, false, 100))
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(Value))
+					.ColorAndOpacity(FSlateColor(Palette::TextBody))
+					.Font(Font(18, true))
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(FMargin(6.f, 0.f, 0.f, 2.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(Sub))
+					.ColorAndOpacity(FSlateColor(Palette::TextDim))
+					.Font(Font(9))
+				]
+			];
+
+		return SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(Palette::HairlineSoft)
+			.Padding(FMargin(1.f))
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(Palette::Void)
+				.Padding(FMargin(10.f, 7.f))
+				[
+					Stack
+				]
+			];
+	}
+
 	const FButtonStyle& GetRowButtonStyle()
 	{
 		static FButtonStyle Style;
