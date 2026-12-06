@@ -47,6 +47,8 @@ KNOWN_EVENTS = {
     "TC_SetFact": 2,
     "TC_UnlockCheck": 1,
     "TC_TriggerEncounter": 1,
+    # 对话内扒窃：参数 = 目标 EntityId（复用角色扒窃规则：巧手 vs 被动察觉）
+    "TC_Pickpocket": 1,
 }
 
 # C++ 实际读取的 #% 用户元数据键

@@ -77,6 +77,7 @@
   - [x] **任务子系统（2026-12-05）**：`TCQuestDataAsset` 阶段机（事件条件 / 要求事实 / 下一阶段 / 完成事实），事件驱动 + 事实对账双轨推进（读档后必对账、单次每任务最多推进 16 阶段防环），任务日志改从子系统取数
   - [x] **规则与回合机缺陷闭环（2026-12-05~06）**：优势生效、攻击骰含攻击者、专注跨 ASC 清理、卸甲 AC 回落、三处漏网种子归口；被拒提案不推进骰面序号、奇袭按阵营、阵亡让出回合、`AdvanceTurn` 重入锁、AoE 按层过滤、战后清全部回合状态
   - [x] **困难地形与中毒来源（2026-12-06）**：进入困难格代价 ×2（`GetNeighbors` 唯一边权 + `ATCDifficultTerrainZone` 区域标记 + 关卡泥泞洼地 9 格）；新增投掷毒瓶 `PoisonBomb`（DC 13 体质豁免、失败 `1d4` 毒素 + 中毒 2 轮），使 `Poisoned` 首次具备玩家可达来源
+  - [x] **对话优先交互（2026-12-06）**：左键 NPC 直接开对话；扒窃改为对话内选项（`TC_Pickpocket`，复用角色扒窃规则与距离校验）；开战仍由红色威胁检定承载；无对话对象保留动词菜单兜底
   - [x] **开场车卡（2026-12-06）**：`STCCharacterCreationPanel` 三职业 + 姓名 → `UTCItemCatalog::MakePlayerCardFromClass` → 覆盖角色卡 → `ATCCharacterBase::FinalizeDeferredInitialization` 补属性/装备/AC；车卡结果随存档持久化（`PlayerCard`），`-TCDemoCreate=<ClassId>` 自动确认供截图核验
   - [x] **验收工具链（2026-12-06）**：回归套件 9 → **11**（新增 `VS_RulesIntegrity` / `VS_SaveAndTurnIntegrity`）、探针亮度门禁 `[12,210]`、`Scripts/lint_suds.py`（`.sud` 静态检查，已作为回归前置步）、回归存档目录隔离 `SaveGames_Regression`
   - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖四组 `-TCDemo*` 探针，但"人类连续 5 分钟双路线"仍未跑）。

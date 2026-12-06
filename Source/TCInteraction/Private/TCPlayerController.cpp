@@ -2119,6 +2119,21 @@ bool ATCPlayerController::TryOpenOrExecuteInteraction(AActor* HitActor, ATCChara
 		return true;
 	}
 
+	// 对话优先：能交谈的 NPC 直接进对话，不再先弹"交谈/扒窃/动手"三选一。
+	// 扒窃与开战改由对话内选项承载（见 D_VS_GateGuard.sud 的"顺手牵羊"与红色威胁检定），
+	// 无对话脚本的对象仍回退到动词菜单（箱子/尸体/门等）。
+	if (const FTCAffordanceOption* TalkOption = Options.FindByPredicate([](const FTCAffordanceOption& Option)
+	{
+		return Option.VerbId == FName(TEXT("Talk"));
+	}))
+	{
+		if (TalkOption->bEnabled)
+		{
+			Server_ExecuteAffordance(TargetEntityId, FName(TEXT("Talk")));
+			return true;
+		}
+	}
+
 	if (Options.Num() > 1 && OnVerbMenuRequested.IsBound())
 	{
 		OnVerbMenuRequested.Broadcast(TargetEntityId, DisplayTitle, Options);

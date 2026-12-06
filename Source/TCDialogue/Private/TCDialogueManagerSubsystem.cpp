@@ -16,6 +16,7 @@
 #include "SUDSValue.h"
 #include "Dom/JsonObject.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 
 namespace
 {
@@ -668,6 +669,64 @@ void UTCDialogueManagerSubsystem::HandleDialogueEvent(FName EventName, const TAr
 		{
 			Ledger->RecordDialogueCheckAttempt(CheckId, DecisionOwner, 0, false, true);
 			UE_LOG(LogTCDialogue, Log, TEXT("[DialogueEvent] UnlockCheck %s"), *CheckId.ToString());
+		}
+		return;
+	}
+
+	// 对话内"顺手牵羊"：复用角色自身的扒窃实现（巧手对抗被动察觉、失败升级警戒、再失败入战），
+	// 这样对话与动作走同一套规则，不会出现"对话里能偷、菜单里偷不到"的两套逻辑。
+	if (EventName == FName(TEXT("TC_Pickpocket")) && Arguments.Num() >= 1)
+	{
+		const FName TargetId = ExtractNameFromSUDSValue(Arguments[0]);
+		AActor* TargetActor = nullptr;
+		AActor* InteractorActor = nullptr;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (const ITCCombatant* Combatant = Cast<ITCCombatant>(*It))
+			{
+				if (Combatant->GetEntityId().Id == TargetId)
+				{
+					TargetActor = *It;
+				}
+				else if (Combatant->GetEntityId() == DecisionOwner)
+				{
+					InteractorActor = *It;
+				}
+			}
+		}
+
+		if (!TargetActor || !InteractorActor)
+		{
+			return;
+		}
+
+		// 与菜单交互同口径的接触距离（260cm），防止隔着半张地图"远程扒窃"
+		if (FVector::Dist2D(TargetActor->GetActorLocation(), InteractorActor->GetActorLocation()) > 260.f)
+		{
+			if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(this))
+			{
+				Sink->PushCombatFeedback(NSLOCTEXT("TC", "PickpocketTooFar", "距离太远，够不到他的口袋"), true);
+			}
+			return;
+		}
+
+		ITCInteractable* Interactable = Cast<ITCInteractable>(TargetActor);
+		UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+		if (!Interactable || !Ledger)
+		{
+			return;
+		}
+
+		const int32 KeyBefore = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate")));
+		Interactable->Server_ExecuteAffordance(DecisionOwner, FName(TEXT("Pickpocket")));
+		const int32 KeyAfter = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate")));
+
+		if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(this))
+		{
+			Sink->PushCombatFeedback(KeyAfter > KeyBefore
+				? NSLOCTEXT("TC", "PickpocketOk", "顺手摸走了他腰间的钥匙——他还在絮叨")
+				: NSLOCTEXT("TC", "PickpocketBad", "他一把按住你的手腕：「手往哪儿放？」"),
+				KeyAfter <= KeyBefore);
 		}
 		return;
 	}

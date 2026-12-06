@@ -55,7 +55,13 @@ bool UTCDialogueCheckSuite::RunSuite(UWorld* World, FString& OutDetails)
 		// 2. 推进至 :MainChoices 主选项菜单
 		Check(DialogueManager->ContinueDialogue(Investigator), TEXT("推进至选项节点失败"));
 		const FTCDialogueClientView MenuView = DialogueManager->GetClientView();
-		Check(MenuView.Choices.Num() == 3, FString::Printf(TEXT("主选项数量应为 3，实际 %d"), MenuView.Choices.Num()));
+		// 对话优先改造后多了"顺手牵羊"（对话内扒窃），主选项由 3 变 4；
+		// 前 3 项语义不变（白检定 / 红检定 / 后退），第 4 项是动作而非检定。
+		Check(MenuView.Choices.Num() == 4, FString::Printf(TEXT("主选项数量应为 4，实际 %d"), MenuView.Choices.Num()));
+		if (MenuView.Choices.Num() >= 4)
+		{
+			Check(!MenuView.Choices[3].bIsSkillCheck, TEXT("第 4 项（顺手牵羊）不应被标记为检定选项"));
+		}
 		if (MenuView.Choices.Num() >= 2)
 		{
 			Check(MenuView.Choices[0].bIsSkillCheck && !MenuView.Choices[0].bIsRedCheck, TEXT("选项 0 应为白色检定"));
