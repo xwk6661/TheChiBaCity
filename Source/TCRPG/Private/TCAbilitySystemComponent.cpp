@@ -2,6 +2,7 @@
 
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
+#include "TCCharacterRegistrySubsystem.h"
 #include "TCLog.h"
 #include "TCGameplayAbility_Attack.h"
 #include "TCGameplayTags.h"
@@ -47,8 +48,6 @@ int32 UTCAbilitySystemComponent::TickTurnEffects(ETCTurnTickPhase Phase, const F
 {
 	int32 RemovedCount = 0;
 
-
-
 	for (int32 Index = TurnEffects.Num() - 1; Index >= 0; --Index)
 	{
 		FTCRegisteredTurnEffect& Entry = TurnEffects[Index];
@@ -70,72 +69,88 @@ int32 UTCAbilitySystemComponent::TickTurnEffects(ETCTurnTickPhase Phase, const F
 			continue;
 		}
 
-		if (Entry.Handle.IsValid())
-		{
-			RemoveActiveGameplayEffect(Entry.Handle);
-		}
-
-		// 双保险：句柄可能已失效（GE 实例与当前 ASC 不一致、或跨端复制导致句柄失配），
-		// 只删句柄会留下"标签还在、角色永远倒地"的僵尸状态。这里再按授予标签清一次。
-		if (Entry.Spec.ConditionTag.IsValid())
-		{
-			FGameplayTagContainer GrantedTags;
-			GrantedTags.AddTag(Entry.Spec.ConditionTag);
-			RemoveActiveEffectsWithGrantedTags(GrantedTags);
-		}
-
-		// 双保险：句柄可能已失效（GE 实例与当前 ASC 不一致、或跨端复制导致句柄失配），
-		// 只删句柄会留下"标签还在、角色永远倒地"的僵尸状态。这里再按授予标签清一次。
-		if (Entry.Spec.ConditionTag.IsValid())
-		{
-			FGameplayTagContainer GrantedTags;
-			GrantedTags.AddTag(Entry.Spec.ConditionTag);
-			RemoveActiveEffectsWithGrantedTags(GrantedTags);
-		}
-
 		// 让 UI/战况看得到"状态到期"（倒地解除后角色会自己起身，日志里也要闭环）
-		if (UWorld* World = GetWorld())
-		{
-			if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
-			{
-				FTCWorldEvent Ev;
-				Ev.EventTag = TCTags::WorldEvent::StatusChanged;
-				Ev.InstigatorId = Entry.Spec.SourceId;
-				Ev.TargetId = Entry.Spec.TargetId;
-				Ev.PayloadName = Entry.Spec.StatusId;
-				Ev.PayloadInt = 0;
-				Ledger->EmitWorldEvent(Ev);
-			}
-		}
-
 		UE_LOG(LogTCRPG, Log, TEXT("[ASC] 回合状态 %s 到期移除（目标 %s，剩余标签=%d）"),
 			*Entry.Spec.StatusId.ToString(), *Entry.Spec.TargetId.ToString(),
 			HasMatchingGameplayTag(Entry.Spec.ConditionTag) ? 1 : 0);
-		TurnEffects.RemoveAt(Index);
+		RemoveRegisteredTurnEffect(Index);
 		++RemovedCount;
 	}
 
 	return RemovedCount;
 }
 
+void UTCAbilitySystemComponent::RemoveRegisteredTurnEffect(int32 Index)
+{
+	if (!TurnEffects.IsValidIndex(Index))
+	{
+		return;
+	}
+
+	const FTCTurnEffectSpec Spec = TurnEffects[Index].Spec;
+	const FActiveGameplayEffectHandle Handle = TurnEffects[Index].Handle;
+
+	if (Handle.IsValid())
+	{
+		RemoveActiveGameplayEffect(Handle);
+	}
+
+	// 双保险：句柄可能已失效（GE 实例与当前 ASC 不一致、或跨端复制导致句柄失配），
+	// 只删句柄会留下"标签还在、角色永远倒地"的僵尸状态。这里再按授予标签清一次。
+	if (Spec.ConditionTag.IsValid())
+	{
+		FGameplayTagContainer GrantedTags;
+		GrantedTags.AddTag(Spec.ConditionTag);
+		RemoveActiveEffectsWithGrantedTags(GrantedTags);
+	}
+
+	TurnEffects.RemoveAt(Index);
+
+	// 到期 / 被打断都对外广播解除，UI 与战况日志据此闭环
+	if (UWorld* World = GetWorld())
+	{
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			FTCWorldEvent Ev;
+			Ev.EventTag = TCTags::WorldEvent::StatusChanged;
+			Ev.InstigatorId = Spec.SourceId;
+			Ev.TargetId = Spec.TargetId;
+			Ev.PayloadName = Spec.StatusId;
+			Ev.PayloadInt = 0;
+			Ledger->EmitWorldEvent(Ev);
+		}
+	}
+}
+
 int32 UTCAbilitySystemComponent::RemoveAllConcentrationEffects()
 {
+	// 1) 本 ASC 上登记的全部专注效果（不区分来源）
 	int32 RemovedCount = 0;
-
 	for (int32 Index = TurnEffects.Num() - 1; Index >= 0; --Index)
 	{
-		const FTCRegisteredTurnEffect& Entry = TurnEffects[Index];
-		if (!Entry.Spec.bIsConcentration)
+		if (TurnEffects[Index].Spec.bIsConcentration)
 		{
-			continue;
+			RemoveRegisteredTurnEffect(Index);
+			++RemovedCount;
 		}
+	}
 
-		if (Entry.Handle.IsValid())
+	// 2) 以本实体为来源、挂在其他 ASC 上的专注效果（祝福术登记在每个受福队友的 ASC 上）
+	if (OwnerEntityId.IsValid())
+	{
+		UWorld* World = GetWorld();
+		UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+		if (Registry)
 		{
-			RemoveActiveGameplayEffect(Entry.Handle);
+			for (const FTCEntityId& OtherId : Registry->GetAllEntityIds())
+			{
+				UTCAbilitySystemComponent* OtherASC = Registry->FindAbilitySystem(OtherId);
+				if (OtherASC && OtherASC != this)
+				{
+					RemovedCount += OtherASC->RemoveConcentrationEffectsFrom(OwnerEntityId);
+				}
+			}
 		}
-		TurnEffects.RemoveAt(Index);
-		++RemovedCount;
 	}
 
 	if (RemovedCount > 0)
@@ -143,6 +158,30 @@ int32 UTCAbilitySystemComponent::RemoveAllConcentrationEffects()
 		UE_LOG(LogTCRPG, Log, TEXT("[ASC] 专注被打断，移除 %d 个关联状态"), RemovedCount);
 	}
 
+	return RemovedCount;
+}
+
+int32 UTCAbilitySystemComponent::RemoveConcentrationEffectsFrom(const FTCEntityId& InSourceId)
+{
+	int32 RemovedCount = 0;
+	for (int32 Index = TurnEffects.Num() - 1; Index >= 0; --Index)
+	{
+		if (TurnEffects[Index].Spec.bIsConcentration && TurnEffects[Index].Spec.SourceId == InSourceId)
+		{
+			RemoveRegisteredTurnEffect(Index);
+			++RemovedCount;
+		}
+	}
+	return RemovedCount;
+}
+
+int32 UTCAbilitySystemComponent::RemoveAllTurnEffects()
+{
+	const int32 RemovedCount = TurnEffects.Num();
+	for (int32 Index = TurnEffects.Num() - 1; Index >= 0; --Index)
+	{
+		RemoveRegisteredTurnEffect(Index);
+	}
 	return RemovedCount;
 }
 

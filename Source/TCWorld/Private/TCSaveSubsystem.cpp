@@ -1,6 +1,8 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCSaveSubsystem.h"
+#include "TCWorldLedgerSubsystem.h"
+#include "TCGameplayTags.h"
 #include "TCInterfaces.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
@@ -10,6 +12,8 @@
 #include "Serialization/JsonWriter.h"
 #include "Policies/PrettyJsonPrintPolicy.h"
 #include "Misc/Crc.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/DateTime.h"
@@ -116,14 +120,92 @@ void UTCSaveSubsystem::ResetSeedFromClock()
 
 FString UTCSaveSubsystem::MakeSlotPath(int32 SlotIndex)
 {
-	const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("TheChiBaCity"), TEXT("SaveGames"));
-	return FPaths::Combine(Dir, FString::Printf(TEXT("TC_Slot_%02d.sav"), SlotIndex));
+	return FPaths::Combine(GetSaveRootDir(), FString::Printf(TEXT("TC_Slot_%02d.sav"), SlotIndex));
 }
 
 FString UTCSaveSubsystem::MakeAutoSlotPath(int32 SlotIndex)
 {
-	const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("TheChiBaCity"), TEXT("SaveGames"));
-	return FPaths::Combine(Dir, FString::Printf(TEXT("TC_Auto_%02d.sav"), SlotIndex));
+	return FPaths::Combine(GetSaveRootDir(), FString::Printf(TEXT("TC_Auto_%02d.sav"), SlotIndex));
+}
+
+FString UTCSaveSubsystem::GetSaveRootDir()
+{
+	// 回归运行自带存档读写用例（含通关自动存档）：重定向到独立目录，绝不覆盖玩家的真实存档
+	static const FString Dir = []()
+	{
+		const FString Base = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("TheChiBaCity"));
+		if (FParse::Param(FCommandLine::Get(), TEXT("TCRunRegression")))
+		{
+			return FPaths::Combine(Base, TEXT("SaveGames_Regression"));
+		}
+		return FPaths::Combine(Base, TEXT("SaveGames"));
+	}();
+	return Dir;
+}
+
+FTCSaveSlotInfo UTCSaveSubsystem::ReadSlotInfo(const FString& PrimaryPath)
+{
+	FTCSaveSlotInfo Info;
+
+	// 与 LoadFromPath 同样的候选顺序：主档读不出 Header 时看 .bak（读档时会回退到它）
+	const FString CandidatePaths[2] = { PrimaryPath, PrimaryPath + TEXT(".bak") };
+	for (int32 CandidateIndex = 0; CandidateIndex < 2; ++CandidateIndex)
+	{
+		FString Payload;
+		if (!FFileHelper::LoadFileToString(Payload, *CandidatePaths[CandidateIndex]) || Payload.IsEmpty())
+		{
+			continue;
+		}
+
+		TSharedPtr<FJsonObject> Root;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Payload);
+		const TSharedPtr<FJsonObject>* HeaderJson = nullptr;
+		if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid()
+			|| !Root->TryGetObjectField(TCSaveJson::KeyHeader, HeaderJson) || !HeaderJson || !(*HeaderJson).IsValid())
+		{
+			continue;
+		}
+
+		// 版本不符的存档读不回来，按"不存在"展示，避免玩家点了读档才报错
+		int32 Version = 0;
+		if (!(*HeaderJson)->TryGetNumberField(TCSaveJson::KeyVersion, Version) || Version != CurrentSaveVersion)
+		{
+			continue;
+		}
+
+		Info.bExists = true;
+		(*HeaderJson)->TryGetStringField(TCSaveJson::KeyTimestamp, Info.Timestamp);
+		(*HeaderJson)->TryGetStringField(TCSaveJson::KeyMapName, Info.MapName);
+		break;
+	}
+
+	Info.bHasBackup = IFileManager::Get().FileExists(*(PrimaryPath + TEXT(".bak")));
+	return Info;
+}
+
+FTCSaveSlotInfo UTCSaveSubsystem::GetManualSlotInfo(int32 SlotIndex)
+{
+	return SlotIndex >= 0 && SlotIndex < ManualSlotCount ? ReadSlotInfo(MakeSlotPath(SlotIndex)) : FTCSaveSlotInfo();
+}
+
+FTCSaveSlotInfo UTCSaveSubsystem::GetAutoSlotInfo(int32 AutoSlotIndex)
+{
+	return AutoSlotIndex >= 1 && AutoSlotIndex <= AutoSlotCount ? ReadSlotInfo(MakeAutoSlotPath(AutoSlotIndex)) : FTCSaveSlotInfo();
+}
+
+bool UTCSaveSubsystem::DeleteManualSlot(int32 SlotIndex)
+{
+	if (SlotIndex < 0 || SlotIndex >= ManualSlotCount)
+	{
+		return false;
+	}
+
+	const FString PrimaryPath = MakeSlotPath(SlotIndex);
+	IFileManager::Get().Delete(*(PrimaryPath + TEXT(".tmp")), false, true, false);
+	IFileManager::Get().Delete(*(PrimaryPath + TEXT(".bak")), false, true, false);
+	IFileManager::Get().Delete(*PrimaryPath, false, true, false);
+	UE_LOG(LogTCWorld, Log, TEXT("[Save] 已删除手动存档位 %d"), SlotIndex);
+	return true;
 }
 
 TArray<UObject*> UTCSaveSubsystem::CollectParticipants() const
@@ -271,64 +353,117 @@ bool UTCSaveSubsystem::SaveToPath(const FString& PrimaryPath, FString& OutError)
 
 bool UTCSaveSubsystem::LoadFromSlot(int32 SlotIndex, FString& OutError)
 {
-	const FString PrimaryPath = MakeSlotPath(SlotIndex);
-	const FString BakPath = PrimaryPath + TEXT(".bak");
+	return LoadFromPath(MakeSlotPath(SlotIndex), SlotIndex, OutError);
+}
 
-	FString Payload;
-	if (!FFileHelper::LoadFileToString(Payload, *PrimaryPath) || Payload.IsEmpty())
+bool UTCSaveSubsystem::LoadFromAutoSlot(int32 AutoSlotIndex, FString& OutError)
+{
+	// 自动位不占手动位编号：记为负数（-1 = Auto_01），与手动位区分
+	return LoadFromPath(MakeAutoSlotPath(AutoSlotIndex), -AutoSlotIndex, OutError);
+}
+
+bool UTCSaveSubsystem::LoadFromPath(const FString& PrimaryPath, int32 SlotId, FString& OutError)
+{
+	if (UWorld* LoadWorld = GetWorld(); LoadWorld && LoadWorld->GetNetMode() == NM_Client)
 	{
-		if (!FFileHelper::LoadFileToString(Payload, *BakPath) || Payload.IsEmpty())
-		{
-			OutError = FString::Printf(TEXT("存档不存在或不可读：%s"), *PrimaryPath);
-			return false;
-		}
-		UE_LOG(LogTCWorld, Warning, TEXT("[Save] 主档不可读，已回退 .bak"));
+		// 读档会改写服务端权威状态（账本 / 属性），远程客户端无权发起
+		OutError = TEXT("仅 Host/Server 可读档");
+		return false;
 	}
 
+	const FString BakPath = PrimaryPath + TEXT(".bak");
+
+	// 主档与备份依次尝试。主档「结构性损坏」（读不到 / 为空 / JSON 解析失败 / 缺 Header 或 Participants）
+	// 或版本不符时回退 .bak——这类损坏来自写入中断与磁盘错误，备份是唯一还能救的数据。
+	// Checksum 不符则不回退：它意味着内容被改动，按防篡改口径直接拒绝
+	// （VerifyPayloadChecksum 反向用例覆盖这一语义）。
+	// 两份候选都先完整校验、后统一回灌分片，不会出现"导入一半才发现存档坏了"的半截状态。
+	const TCHAR* CandidateLabels[2] = { TEXT("主档"), TEXT("备份") };
+	const FString CandidatePaths[2] = { PrimaryPath, BakPath };
+	FString CandidateErrors[2];
+
 	TSharedPtr<FJsonObject> Root;
-	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Payload);
-	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
+	int32 UsedCandidate = INDEX_NONE;
+	for (int32 CandidateIndex = 0; CandidateIndex < 2; ++CandidateIndex)
 	{
-		OutError = TEXT("存档 JSON 解析失败");
+		FString Payload;
+		if (!FFileHelper::LoadFileToString(Payload, *CandidatePaths[CandidateIndex]) || Payload.IsEmpty())
+		{
+			CandidateErrors[CandidateIndex] = TEXT("文件不存在或为空");
+			continue;
+		}
+
+		TSharedPtr<FJsonObject> CandidateRoot;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Payload);
+		if (!FJsonSerializer::Deserialize(Reader, CandidateRoot) || !CandidateRoot.IsValid())
+		{
+			CandidateErrors[CandidateIndex] = TEXT("JSON 解析失败");
+			continue;
+		}
+
+		const TSharedPtr<FJsonObject>* HeaderJson = nullptr;
+		if (!CandidateRoot->TryGetObjectField(TCSaveJson::KeyHeader, HeaderJson) || !HeaderJson || !HeaderJson->IsValid())
+		{
+			CandidateErrors[CandidateIndex] = TEXT("缺少 Header");
+			continue;
+		}
+
+		int32 Version = 0;
+		(*HeaderJson)->TryGetNumberField(TCSaveJson::KeyVersion, Version);
+		if (Version != CurrentSaveVersion)
+		{
+			CandidateErrors[CandidateIndex] = FString::Printf(TEXT("存档版本不匹配：%d（当前 %d）"), Version, CurrentSaveVersion);
+			continue;
+		}
+
+		const TSharedPtr<FJsonObject>* Participants = nullptr;
+		if (!CandidateRoot->TryGetObjectField(TCSaveJson::KeyParticipants, Participants) || !Participants || !Participants->IsValid())
+		{
+			CandidateErrors[CandidateIndex] = TEXT("缺少 Participants");
+			continue;
+		}
+
+		FString ExpectedChecksum;
+		(*HeaderJson)->TryGetStringField(TCSaveJson::KeyChecksum, ExpectedChecksum);
+		const FString ActualChecksum = ComputeChecksum(*Participants);
+		if (!ExpectedChecksum.IsEmpty() && !ExpectedChecksum.Equals(ActualChecksum, ESearchCase::IgnoreCase))
+		{
+			CandidateErrors[CandidateIndex] = FString::Printf(TEXT("Checksum 校验失败：期望 %s 实际 %s（存档被篡改或损坏）"),
+				*ExpectedChecksum, *ActualChecksum);
+			// 内容被改动的档不回退备份，直接按防篡改口径拒绝
+			break;
+		}
+
+		Root = CandidateRoot;
+		UsedCandidate = CandidateIndex;
+		break;
+	}
+
+	if (!Root.IsValid() || UsedCandidate == INDEX_NONE)
+	{
+		OutError = FString::Printf(TEXT("存档不可用（主档：%s；备份：%s）"), *CandidateErrors[0], *CandidateErrors[1]);
 		return false;
+	}
+	if (UsedCandidate == 1)
+	{
+		UE_LOG(LogTCWorld, Warning, TEXT("[Save] 主档不可用（%s），已回退 .bak"), *CandidateErrors[0]);
 	}
 
 	const TSharedPtr<FJsonObject>* HeaderJson = nullptr;
-	if (!Root->TryGetObjectField(TCSaveJson::KeyHeader, HeaderJson) || !HeaderJson || !HeaderJson->IsValid())
-	{
-		OutError = TEXT("存档缺少 Header");
-		return false;
-	}
-
-	int32 Version = 0;
-	(*HeaderJson)->TryGetNumberField(TCSaveJson::KeyVersion, Version);
-	if (Version != CurrentSaveVersion)
-	{
-		OutError = FString::Printf(TEXT("存档版本不匹配：%d（当前 %d）"), Version, CurrentSaveVersion);
-		return false;
-	}
-
 	const TSharedPtr<FJsonObject>* Participants = nullptr;
-	if (!Root->TryGetObjectField(TCSaveJson::KeyParticipants, Participants) || !Participants || !Participants->IsValid())
+	Root->TryGetObjectField(TCSaveJson::KeyHeader, HeaderJson);
+	Root->TryGetObjectField(TCSaveJson::KeyParticipants, Participants);
+
+	FString SeedString;
+	if (HeaderJson && (*HeaderJson)->TryGetStringField(TCSaveJson::KeySeed, SeedString))
+	{
+		SaveSeed = FCString::Atoi64(*SeedString);
+	}
+
+	if (!Participants || !(*Participants).IsValid())
 	{
 		OutError = TEXT("存档缺少 Participants");
 		return false;
-	}
-
-	FString ExpectedChecksum;
-	(*HeaderJson)->TryGetStringField(TCSaveJson::KeyChecksum, ExpectedChecksum);
-	const FString ActualChecksum = ComputeChecksum(*Participants);
-	if (!ExpectedChecksum.IsEmpty() && !ExpectedChecksum.Equals(ActualChecksum, ESearchCase::IgnoreCase))
-	{
-		OutError = FString::Printf(TEXT("Checksum 校验失败：期望 %s 实际 %s（存档被篡改或损坏）"),
-			*ExpectedChecksum, *ActualChecksum);
-		return false;
-	}
-
-	FString SeedString;
-	if ((*HeaderJson)->TryGetStringField(TCSaveJson::KeySeed, SeedString))
-	{
-		SaveSeed = FCString::Atoi64(*SeedString);
 	}
 
 	const TArray<UObject*> ParticipantObjects = CollectParticipants();
@@ -354,14 +489,32 @@ bool UTCSaveSubsystem::LoadFromSlot(int32 SlotIndex, FString& OutError)
 		}
 	}
 
-	LastLoadedSlot = SlotIndex;
-	UE_LOG(LogTCWorld, Log, TEXT("[Save] 读档成功 Slot=%d Seed=%lld"), SlotIndex, SaveSeed);
+	LastLoadedSlot = SlotId;
+	UE_LOG(LogTCWorld, Log, TEXT("[Save] 读档成功 Slot=%d Seed=%lld"), SlotId, SaveSeed);
+
+	// 读档完成事件：UI / 相机 / 跟随等派生状态在所有分片回灌之后统一重建
+	if (UWorld* LoadedWorld = GetWorld())
+	{
+		if (UTCWorldLedgerSubsystem* LoadedLedger = LoadedWorld->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			FTCWorldEvent LoadedEvent;
+			LoadedEvent.EventTag = TCTags::WorldEvent::SaveLoaded;
+			LoadedEvent.PayloadInt = SlotId;
+			LoadedLedger->EmitWorldEvent(LoadedEvent);
+		}
+	}
 	return true;
 }
 
-bool UTCSaveSubsystem::AutoSave(FString& OutError)
+bool UTCSaveSubsystem::AutoSave(FString& OutError, float MinIntervalSeconds)
 {
-	AutoSaveCursor = (AutoSaveCursor % 3) + 1;
+	if (IsAutoSaveOnCooldown(MinIntervalSeconds))
+	{
+		OutError = FString::Printf(TEXT("距上一次自动存档不足 %.0f 秒，跳过"), MinIntervalSeconds);
+		return false;
+	}
+
+	AutoSaveCursor = (AutoSaveCursor % AutoSlotCount) + 1;
 
 	const FString PrimaryPath = MakeAutoSlotPath(AutoSaveCursor);
 	if (!SaveToPath(PrimaryPath, OutError))
@@ -369,8 +522,25 @@ bool UTCSaveSubsystem::AutoSave(FString& OutError)
 		return false;
 	}
 
+	if (UWorld* SavedWorld = GetWorld())
+	{
+		LastAutoSaveTime = SavedWorld->GetTimeSeconds();
+	}
+
 	UE_LOG(LogTCWorld, Log, TEXT("[Save] 自动存档写入槽 %d"), AutoSaveCursor);
 	return true;
+}
+
+bool UTCSaveSubsystem::IsAutoSaveOnCooldown(float MinIntervalSeconds) const
+{
+	if (MinIntervalSeconds <= 0.f || LastAutoSaveTime < 0.f)
+	{
+		return false;
+	}
+
+	const UWorld* CooldownWorld = GetWorld();
+	const float Now = CooldownWorld ? CooldownWorld->GetTimeSeconds() : 0.f;
+	return Now - LastAutoSaveTime < MinIntervalSeconds;
 }
 
 bool UTCSaveSubsystem::VerifyPayloadChecksum(const FString& Payload, const FString& ExpectedChecksum, FString& OutError)

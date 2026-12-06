@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Engine/TimerHandle.h"
 #include "TCCoreTypes.h"
 #include "TCInterfaces.h"
 #include "TCTurnManagerSubsystem.generated.h"
@@ -67,6 +68,9 @@ public:
 
 	int32 GetRoundNumber() const { return RoundNumber; }
 
+	/** 本回合动作序号（只读，供回归校验"被拒提案不推进序号"） */
+	int32 GetTurnActionSequence() const { return TurnActionSequence; }
+
 	/** 客户端行动提案入口：校验归属 + 预算 + 路径 */
 	bool SubmitProposal(const FTCCombatActionProposal& Proposal, int32 CallerPlayerIndex);
 
@@ -90,6 +94,9 @@ public:
 
 	/** 强制结束当前回合（AI 超时/无合法行动兜底） */
 	void ForceEndActiveTurn();
+
+	/** 中止当前战斗并回到探索态（读档前调用；不判胜负、不发奖励） */
+	void AbortCombat();
 
 	bool IsEntityInCombat(const FTCEntityId& EntityId) const;
 
@@ -136,7 +143,23 @@ private:
 
 	void BeginTurnAtIndex(int32 Index);
 
+	/** 推进到下一个可行动单位（带重入锁）；跳过受惊/阵亡单位时内部走 AdvanceTurnLocked */
 	void AdvanceTurn();
+
+	/** AdvanceTurn 的无锁实现：仅供已持锁的调用链（BeginTurnAtIndex 跳人）使用 */
+	void AdvanceTurnLocked();
+
+	/**
+	 * 同步参战单位的存活标记（由 WorldEvent.EntityDied 驱动）。
+	 * 阵亡者让出占格；若阵亡的正是当前行动者且没有移动在途，下一帧自动结束其回合。
+	 */
+	void SyncCombatantAlive(const FTCEntityId& EntityId);
+
+	/** 参战单位阵亡后的下一帧收尾：战斗是否结束 / 当前行动者是否需要让出回合（见 SyncCombatantAlive） */
+	void OnCombatantDeathDeferred();
+
+	/** 世界事件的战斗逻辑侧处理（与纯表现层的 HandleWorldEventFeedback 分离，无头下也执行） */
+	void HandleWorldEventCombat(const FTCWorldEvent& Event);
 
 	int32 FindEntryIndex(const FTCEntityId& EntityId) const;
 
@@ -192,6 +215,9 @@ private:
 
 	/** 推进回合的重入锁（同帧重复 AdvanceTurn 会重复扣减状态轮数） */
 	bool bAdvancingTurn = false;
+
+	/** 当前行动者阵亡后的"下一帧推进"定时器；任何一次正常推进都应取消它，避免双重推进 */
+	FTimerHandle DeadActiveTurnTimer;
 
 	/** 本回合内的动作序号（每次 BeginTurn 归零），参与确定性种子派生 */
 	int32 TurnActionSequence = 0;

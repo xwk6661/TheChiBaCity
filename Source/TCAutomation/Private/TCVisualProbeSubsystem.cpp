@@ -15,6 +15,13 @@
 #include "RenderingThread.h"
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/DateTime.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "Policies/PrettyJsonPrintPolicy.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "TimerManager.h"
@@ -75,6 +82,10 @@ void UTCVisualProbeSubsystem::StartProbes(bool bInUseSceneCapture, bool bInUseWo
 	OutputDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), World->GetMapName());
 	IFileManager::Get().MakeDirectory(*OutputDir, true);
 
+	ShotResults.Reset();
+	FParse::Value(FCommandLine::Get(), TEXT("TCProbeMinLuma="), MinMeanLuma);
+	FParse::Value(FCommandLine::Get(), TEXT("TCProbeMaxLuma="), MaxMeanLuma);
+
 	bRunning = true;
 	CurrentIndex = 0;
 
@@ -91,6 +102,8 @@ void UTCVisualProbeSubsystem::StartProbes(bool bInUseSceneCapture, bool bInUseWo
 
 	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 场景静态网格 Actor=%d（有资产 %d）；机位 %d；输出 %s"),
 		MeshActorCount, MeshWithAssetCount, ProbeCameras.Num(), *OutputDir);
+	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 亮度门禁 [%.0f, %.0f]（-TCProbeMinLuma= / -TCProbeMaxLuma= 可覆盖）"),
+		MinMeanLuma, MaxMeanLuma);
 
 	// 首次 D3D12 运行需要 PSO 预热，过早截图会拿到全黑帧
 	if (bUseSceneCapture)
@@ -159,6 +172,15 @@ void UTCVisualProbeSubsystem::CaptureCurrent()
 	}
 
 	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 截图 %s"), *ShotPath);
+
+	// 视口截图通道拿不到像素，不做亮度判定；只记录成图
+	FTCProbeShotResult Shot;
+	Shot.Name = ShotName;
+	Shot.Path = ShotPath;
+	Shot.bCaptured = true;
+	Shot.bPassed = true;
+	Shot.Reason = TEXT("视口截图通道，未分析亮度");
+	ShotResults.Add(Shot);
 
 	++CurrentIndex;
 	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::SetNextViewTarget, 0.4f, false);
@@ -250,52 +272,154 @@ void UTCVisualProbeSubsystem::ReadCurrentSceneCapture()
 
 	FlushRenderingCommands();
 
+	FTCProbeShotResult Shot;
+	Shot.Name = PendingShotName;
+	Shot.Path = FPaths::Combine(OutputDir, PendingShotName + TEXT(".png"));
+
 	FTextureRenderTargetResource* Resource = CaptureTarget ? CaptureTarget->GameThread_GetRenderTargetResource() : nullptr;
-	if (Resource)
+	TArray<FColor> Pixels;
+	if (Resource && Resource->ReadPixels(Pixels, FReadSurfaceDataFlags(), FIntRect(0, 0, 1280, 720)) && Pixels.Num() == 1280 * 720)
 	{
-		TArray<FColor> Pixels;
-		if (Resource->ReadPixels(Pixels, FReadSurfaceDataFlags(), FIntRect(0, 0, 1280, 720)) && Pixels.Num() == 1280 * 720)
+		constexpr int32 SampleStride = 97;
+		int64 LumaSum = 0;
+		int64 SampleCount = 0;
+		for (int32 Index = 0; Index < Pixels.Num(); Index += SampleStride)
 		{
-			int64 LumaSum = 0;
-			for (int32 Index = 0; Index < Pixels.Num(); Index += 97)
-			{
-				LumaSum += Pixels[Index].R + Pixels[Index].G + Pixels[Index].B;
-			}
-			const int32 SampleCount = FMath::Max(1, Pixels.Num() / 97);
-			const float MeanLuma = static_cast<float>(LumaSum) / (3.f * SampleCount);
+			LumaSum += Pixels[Index].R + Pixels[Index].G + Pixels[Index].B;
+			++SampleCount;
+		}
+		const float MeanLuma = SampleCount > 0 ? static_cast<float>(LumaSum) / (3.f * SampleCount) : 0.f;
 
-			// ReadPixels 已是自上而下，不能再翻行（翻行会导致画面上下颠倒）
-			TArray64<uint8> Compressed;
-			FImageUtils::PNGCompressImageArray(1280, 720, TArrayView64<const FColor>(Pixels.GetData(), Pixels.Num()), Compressed);
+		// ReadPixels 已是自上而下，不能再翻行（翻行会导致画面上下颠倒）
+		TArray64<uint8> Compressed;
+		FImageUtils::PNGCompressImageArray(1280, 720, TArrayView64<const FColor>(Pixels.GetData(), Pixels.Num()), Compressed);
+		FFileHelper::SaveArrayToFile(Compressed, *Shot.Path);
 
-			const FString ShotPath = FPaths::Combine(OutputDir, PendingShotName + TEXT(".png"));
-			FFileHelper::SaveArrayToFile(Compressed, *ShotPath);
-			UE_LOG(LogTCAutomation, Log, TEXT("[Probe] %s 平均亮度 %.1f -> %s"), *PendingShotName, MeanLuma, *ShotPath);
+		Shot.bCaptured = true;
+		Shot.MeanLuma = MeanLuma;
+
+		// 亮度门禁：近黑帧（PSO 未预热 / 捕获失败 / 灯光丢失）与近白帧（过曝）都判失败，不能只写一行日志就算通过
+		if (MeanLuma < MinMeanLuma)
+		{
+			Shot.Reason = FString::Printf(TEXT("画面过暗：平均亮度 %.1f 低于下限 %.1f"), MeanLuma, MinMeanLuma);
+		}
+		else if (MeanLuma > MaxMeanLuma)
+		{
+			Shot.Reason = FString::Printf(TEXT("画面过曝：平均亮度 %.1f 高于上限 %.1f"), MeanLuma, MaxMeanLuma);
+		}
+		else
+		{
+			Shot.bPassed = true;
+		}
+
+		if (Shot.bPassed)
+		{
+			UE_LOG(LogTCAutomation, Log, TEXT("[Probe] %s 平均亮度 %.1f -> %s"), *PendingShotName, MeanLuma, *Shot.Path);
+		}
+		else
+		{
+			UE_LOG(LogTCAutomation, Error, TEXT("[Probe] %s 平均亮度 %.1f -> %s  [失败] %s"),
+				*PendingShotName, MeanLuma, *Shot.Path, *Shot.Reason);
 		}
 	}
+	else
+	{
+		Shot.Reason = TEXT("RenderTarget 读回失败，未生成截图");
+		UE_LOG(LogTCAutomation, Error, TEXT("[Probe] %s RenderTarget 读回失败，未生成截图"), *PendingShotName);
+	}
+
+	ShotResults.Add(Shot);
 
 	++CurrentIndex;
 	World->GetTimerManager().SetTimer(StepTimer, this, &UTCVisualProbeSubsystem::CaptureCurrentViaSceneCapture, 0.1f, false);
+}
+
+bool UTCVisualProbeSubsystem::WriteSummaryJson(int32 FailedShots) const
+{
+	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetStringField(TEXT("Status"), FailedShots == 0 ? TEXT("PASS") : TEXT("FAIL"));
+	Root->SetStringField(TEXT("Timestamp"), FDateTime::Now().ToIso8601());
+	Root->SetNumberField(TEXT("ShotCount"), ShotResults.Num());
+	Root->SetNumberField(TEXT("FailureCount"), FailedShots);
+	Root->SetNumberField(TEXT("MinMeanLuma"), MinMeanLuma);
+	Root->SetNumberField(TEXT("MaxMeanLuma"), MaxMeanLuma);
+	Root->SetStringField(TEXT("OutputDir"), OutputDir);
+
+	TArray<TSharedPtr<FJsonValue>> Shots;
+	for (const FTCProbeShotResult& Shot : ShotResults)
+	{
+		TSharedPtr<FJsonObject> Item = MakeShared<FJsonObject>();
+		Item->SetStringField(TEXT("Name"), Shot.Name);
+		Item->SetStringField(TEXT("Path"), Shot.Path);
+		Item->SetNumberField(TEXT("MeanLuma"), Shot.MeanLuma);
+		Item->SetBoolField(TEXT("Captured"), Shot.bCaptured);
+		Item->SetBoolField(TEXT("Passed"), Shot.bPassed);
+		Item->SetStringField(TEXT("Reason"), Shot.Reason);
+		Shots.Add(MakeShared<FJsonValueObject>(Item));
+	}
+	Root->SetArrayField(TEXT("Shots"), Shots);
+
+	FString Payload;
+	const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&Payload);
+	if (!FJsonSerializer::Serialize(Root.ToSharedRef(), Writer))
+	{
+		return false;
+	}
+
+	const FString SummaryPath = FPaths::Combine(OutputDir, TEXT("Probe_Summary.json"));
+	return FFileHelper::SaveStringToFile(Payload, *SummaryPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
 void UTCVisualProbeSubsystem::FinishProbes()
 {
 	bRunning = false;
 
-	UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 完成：%d 张截图写入 %s"), CurrentIndex, *OutputDir);
+	int32 FailedShots = 0;
+	for (const FTCProbeShotResult& Shot : ShotResults)
+	{
+		FailedShots += Shot.bPassed ? 0 : 1;
+	}
+
+	const FString SummaryPath = FPaths::Combine(OutputDir, TEXT("Probe_Summary.json"));
+	const bool bSummaryWritten = WriteSummaryJson(FailedShots);
+
+	// 亮度门禁：有截图过暗 / 过曝 / 读回失败就按失败退出（退出码 4），CI 才拦得住黑帧
+	const int32 ExitCode = FailedShots > 0 ? 4 : 0;
+	if (FailedShots == 0)
+	{
+		UE_LOG(LogTCAutomation, Log, TEXT("[Probe] 完成：%d 张截图全部通过亮度门禁 [%.0f, %.0f]，摘要 %s"),
+			ShotResults.Num(), MinMeanLuma, MaxMeanLuma, *SummaryPath);
+	}
+	else
+	{
+		UE_LOG(LogTCAutomation, Error, TEXT("[Probe] 完成：%d 张截图，失败 %d（亮度门禁 [%.0f, %.0f] / 读回失败），将以退出码 4 结束，摘要 %s"),
+			ShotResults.Num(), FailedShots, MinMeanLuma, MaxMeanLuma, *SummaryPath);
+		for (const FTCProbeShotResult& Shot : ShotResults)
+		{
+			if (!Shot.bPassed)
+			{
+				UE_LOG(LogTCAutomation, Error, TEXT("[Probe]   %s：%s"), *Shot.Name, *Shot.Reason);
+			}
+		}
+	}
+	if (!bSummaryWritten)
+	{
+		UE_LOG(LogTCAutomation, Warning, TEXT("[Probe] 摘要写入失败：%s"), *SummaryPath);
+	}
 
 	// 留出写盘时间后退出，避免最后一张丢失
 	UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 	if (World)
 	{
 		FTimerHandle ExitTimer;
-		World->GetTimerManager().SetTimer(ExitTimer, []()
+		World->GetTimerManager().SetTimer(ExitTimer, [ExitCode]()
 		{
-			FPlatformMisc::RequestExitWithStatus(false, 0);
+			FPlatformMisc::RequestExitWithStatus(false, ExitCode);
 		}, 0.8f, false);
 	}
 	else
 	{
-		FPlatformMisc::RequestExitWithStatus(false, 0);
+		FPlatformMisc::RequestExitWithStatus(false, ExitCode);
 	}
 }

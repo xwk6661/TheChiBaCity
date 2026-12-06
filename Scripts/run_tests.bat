@@ -23,6 +23,20 @@ if "%ENGINE_ROOT%"=="" (
 set "EDITOR_CMD=%ENGINE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 
 echo [INFO] RUN TC REGRESSION + SUDSTest
+
+rem 关卡 / 对话烘焙之后、启动引擎之前先过一遍 .sud 对话脚本 Lint（毫秒级）：剧本里的坏跳转 / 坏检定不用等进游戏才发现
+where python >nul 2>nul
+if errorlevel 1 (
+    echo [WARN] 未找到 python，跳过 .sud 对话脚本 Lint
+) else (
+    python "%PROJECT_ROOT%\Scripts\lint_suds.py"
+    if errorlevel 1 (
+        echo [FAIL] .sud 对话脚本 Lint 未通过，回归中止
+        if /I "%~1"=="-pause" pause
+        exit /b 5
+    )
+)
+
 "%EDITOR_CMD%" "%PROJECT_FILE%" -game -nullrhi -unattended -nosplash -stdout -TCRunRegression
 set "RESULT=%ERRORLEVEL%"
 

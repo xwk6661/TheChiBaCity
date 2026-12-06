@@ -112,9 +112,9 @@ int32 UTCRuleQuerySubsystem::GetEffectiveArmorClass(const FTCEntityId& EntityId,
 		return 10 + UTCDnDRuleLibrary::GetCoverACBonus(Cover);
 	}
 
-	const int32 BaseFallbackAC = FMath::RoundToInt(ASC->GetNumericAttribute(UTCAttributeSet::GetArmorClassAttribute()));
 	const int32 DexMod = UTCRuleResolver::GetAbilityModifierFromASC(ASC, TCTags::Ability::Dexterity);
-	return UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, BaseFallbackAC, Cover, &OutBreakdown);
+	// 未穿护甲按天然 AC（10 + 敏捷）计算，不拿 AC 属性兜底，避免读到卸甲前的陈旧值
+	return UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, INDEX_NONE, Cover, &OutBreakdown);
 }
 
 bool UTCRuleQuerySubsystem::HasGameplayTag(const FTCEntityId& EntityId, FGameplayTag Tag) const
@@ -141,7 +141,7 @@ FTCRollResult UTCRuleQuerySubsystem::ExecuteDeterministicRoll(const FTCRollReque
 	const UTCAbilitySystemComponent* ASC = ResolveASC(Request.RollerId);
 	UTCRuleResolver::ComputeCheckModifiers(ASC, Request.CheckOrSkillTag, Breakdown, TotalBonus, AdvMode);
 
-	// 显式请求的优势模式优先（例如 Help/Guidance 只加骰不加优势时仍保持 Normal）
+	// 请求里的优/劣势（Help 等）与 ASC 状态来源合并后的最终模式，供 RollCheck 取高/取低，并回传给 UI 展示
 	FTCRollRequest EffectiveRequest = Request;
 	EffectiveRequest.BaseAdvMode = AdvMode;
 

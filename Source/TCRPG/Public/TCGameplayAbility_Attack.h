@@ -33,4 +33,10 @@ public:
 	/** 最近一次攻击是否命中（供调用方/日志读取） */
 	UPROPERTY(BlueprintReadOnly, Category = "TC|Attack")
 	bool bLastAttackHit = false;
+
+	/**
+	 * 攻击骰种子（确定性口径 docs/03 §5）：存档种子 + 攻击者 GUID + 动作上下文 + 目标 GUID。
+	 * 公开为静态函数供回归直接校验"同轮两名攻击者对同一目标不会取到同一骰面"。
+	 */
+	static int64 ComputeAttackSeed(int64 SaveSeed, const FTCEntityId& AttackerId, const FTCEntityId& TargetId, FName AttackContext);
 };

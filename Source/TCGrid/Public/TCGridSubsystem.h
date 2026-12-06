@@ -11,6 +11,7 @@
 #include "TCGridSubsystem.generated.h"
 
 class ATCGridVolume;
+class ATCDifficultTerrainZone;
 class UTCGridPathfinder;
 class UTCTacticalVisionService;
 
@@ -34,6 +35,19 @@ public:
 	void RebuildFromVolumes();
 
 	void BuildCellsInBounds(const FBox& Bounds, float CellSizeCm);
+
+	/**
+	 * 困难地形标记区：区域在世界空间描述一块盒体，格子归属由烘焙后反查决定。
+	 * 注册顺序无关——区先注册、格后烘焙，或格先烘焙、区后注册，都会重算一遍标记。
+	 */
+	void RegisterDifficultZone(ATCDifficultTerrainZone* Zone);
+
+	void UnregisterDifficultZone(ATCDifficultTerrainZone* Zone);
+
+	/** 按当前所有困难地形区重算单元的 bDifficultTerrain（不会翻转 bWalkable） */
+	void ApplyDifficultTerrainZones();
+
+	int32 GetDifficultCellCount() const;
 
 	void ClearAllCells();
 
@@ -108,6 +122,12 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<ATCGridVolume>> Volumes;
+
+	UPROPERTY()
+	TArray<TObjectPtr<ATCDifficultTerrainZone>> DifficultZones;
+
+	/** 上一轮由困难地形区打上的格（重算时只回滚这些，避免抹掉 AddCell 显式指定的困难格） */
+	TSet<FTCCellCoord> ZoneMarkedCells;
 
 	UPROPERTY()
 	TObjectPtr<UTCGridPathfinder> Pathfinder;

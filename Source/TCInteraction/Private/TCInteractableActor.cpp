@@ -2,7 +2,11 @@
 
 #include "TCInteractableActor.h"
 #include "TCCharacterBase.h"
+#include "TCCharacterRegistrySubsystem.h"
+#include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
+#include "TCGridSubsystem.h"
+#include "TCTurnManagerSubsystem.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCServiceRegistry.h"
@@ -12,6 +16,7 @@
 #include "TCGameplayTags.h"
 #include "TCLog.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
@@ -128,15 +133,32 @@ TArray<FTCAffordanceOption> ATCInteractableActor::GetAffordanceOptions(const FTC
 			Options.Add(OpenWithKey);
 		}
 
+		// 已获通行授权（如守卫放行）：直接可开，不需要钥匙
+		if (HasAnyAdditionalUnlockFact())
+		{
+			FTCAffordanceOption OpenAuthorized;
+			OpenAuthorized.VerbId = VerbOpen;
+			OpenAuthorized.DisplayLabel = NSLOCTEXT("TC", "VerbOpenAuthorized", "开启（已获放行）");
+			OpenAuthorized.bEnabled = true;
+			Options.Add(OpenAuthorized);
+		}
+
+		// 撬锁需要盗贼工具（5e：无工具不能施放"开锁"熟练加值以外的操作）
+		const bool bHasTools = InteractorHasItem(InteractorId, FName(TEXT("Tool_ThievesTools")));
 		FTCAffordanceOption Lockpick;
 		Lockpick.VerbId = VerbLockpick;
 		Lockpick.DisplayLabel = NSLOCTEXT("TC", "VerbLockpick", "撬锁");
 		Lockpick.SkillTag = LockSkillTag;
 		Lockpick.DC = LockDC;
-		Lockpick.bEnabled = bAllowLockpick;
+		Lockpick.RequiredToolOrKey = FName(TEXT("Tool_ThievesTools"));
+		Lockpick.bEnabled = bAllowLockpick && bHasTools;
 		if (!bAllowLockpick)
 		{
 			Lockpick.DisabledReason = NSLOCTEXT("TC", "LockpickForbidden", "主线门禁：不可撬锁");
+		}
+		else if (!bHasTools)
+		{
+			Lockpick.DisabledReason = NSLOCTEXT("TC", "LockpickNoTools", "需要盗贼工具");
 		}
 		Options.Add(Lockpick);
 
@@ -229,10 +251,135 @@ bool ATCInteractableActor::Unlock(const FTCEntityId& InteractorId, FName SourceV
 	return true;
 }
 
+bool ATCInteractableActor::IsInteractorInRange(const FTCEntityId& InteractorId) const
+{
+	UWorld* World = GetWorld();
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	AActor* Interactor = Registry ? Registry->FindCharacter(InteractorId) : nullptr;
+	if (!Interactor)
+	{
+		return false;
+	}
+
+	if (FVector::Dist2D(GetActorLocation(), Interactor->GetActorLocation()) > InteractReachCm)
+	{
+		return false;
+	}
+
+	// 多层网格：水平距离达标但处在不同层（楼下 vs 高台）同样够不着
+	const UTCGridSubsystem* Grid = World->GetSubsystem<UTCGridSubsystem>();
+	if (Grid && Grid->GetCellCount() > 0)
+	{
+		const FVector SelfFoot = GetActorLocation();
+		const FVector InteractorFoot = Interactor->GetActorLocation() - FVector(0.f, 0.f, 96.f);
+		const FTCCellCoord SelfCell = Grid->WorldToCell(SelfFoot);
+		const FTCCellCoord InteractorCell = Grid->WorldToCell(InteractorFoot);
+		if (SelfCell.IsValid() && InteractorCell.IsValid() && SelfCell.Layer != InteractorCell.Layer)
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool ATCInteractableActor::InteractorHasItem(const FTCEntityId& InteractorId, FName ItemId) const
+{
+	const UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger || ItemId.IsNone())
+	{
+		return false;
+	}
+
+	// 小队共享背包优先；敌方/独立角色用自己的容器
+	if (Ledger->GetItemCount(FName(TEXT("Player_Inventory")), ItemId) > 0)
+	{
+		return true;
+	}
+	const FName OwnContainer(*FString::Printf(TEXT("Container_%s"), *InteractorId.Id.ToString()));
+	return Ledger->GetItemCount(OwnContainer, ItemId) > 0;
+}
+
+bool ATCInteractableActor::HasAnyAdditionalUnlockFact() const
+{
+	if (AdditionalUnlockFacts.Num() == 0)
+	{
+		return false;
+	}
+
+	const UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!Ledger)
+	{
+		return false;
+	}
+
+	for (const FName& Fact : AdditionalUnlockFacts)
+	{
+		if (!Fact.IsNone() && Ledger->GetFact(Fact) > 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool ATCInteractableActor::TryConsumeCombatAction(const FTCEntityId& InteractorId, const FText& ActionLabel) const
+{
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (!TurnManager || !TurnManager->IsInCombat())
+	{
+		return true; // 战外交互不受行动经济限制
+	}
+
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	UTCAttributeSet* Attrs = Registry ? Registry->FindAttributeSet(InteractorId) : nullptr;
+
+	FText BlockReason;
+	if (TurnManager->GetActiveEntityId() != InteractorId)
+	{
+		BlockReason = FText::Format(NSLOCTEXT("TC", "InteractNotYourTurn", "战斗中{0}需要轮到该角色行动"),
+			ActionLabel);
+	}
+	else if (!Attrs || Attrs->GetActionPoints() < 1.f)
+	{
+		BlockReason = FText::Format(NSLOCTEXT("TC", "InteractNoAction", "战斗中{0}需要主行动，当前主行动已用尽"),
+			ActionLabel);
+	}
+
+	if (!BlockReason.IsEmpty())
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s"), *BlockReason.ToString());
+		if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(World))
+		{
+			Sink->PushCombatFeedback(BlockReason, true);
+		}
+		return false;
+	}
+
+	Attrs->SetActionPoints(0.f);
+	return true;
+}
+
 bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& InteractorId, FName VerbId)
 {
 	if (!HasAuthority())
 	{
+		return false;
+	}
+
+	// 服务端距离校验：所有动词都要求交互者在可达距离内（客户端只表达意图，不能隔空执行）
+	if (!IsInteractorInRange(InteractorId))
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s 距离 %s 过远，拒绝执行 %s"),
+			*InteractorId.ToString(), *EntityId.ToString(), *VerbId.ToString());
+		if (UWorld* FeedbackWorld = GetWorld())
+		{
+			if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(FeedbackWorld))
+			{
+				Sink->PushCombatFeedback(NSLOCTEXT("TC", "InteractOutOfRange", "距离太远，无法交互（需在 1 格内）"), true);
+			}
+		}
 		return false;
 	}
 
@@ -241,6 +388,11 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 	if (VerbId == VerbIgnite)
 	{
 		if (ObjectHP <= 0)
+		{
+			return false;
+		}
+		// 战斗中引爆是攻击性行为：消耗主行动且必须轮到交互者行动（战外免费）
+		if (!TryConsumeCombatAction(InteractorId, NSLOCTEXT("TC", "IgniteLabel", "引爆")))
 		{
 			return false;
 		}
@@ -282,6 +434,18 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 			return false;
 		}
 
+		// 撬锁必须有盗贼工具（与 GetAffordanceOptions 的禁用原因保持一致）
+		if (!InteractorHasItem(InteractorId, FName(TEXT("Tool_ThievesTools"))))
+		{
+			UE_LOG(LogTCInteraction, Log, TEXT("[Interact] %s 没有盗贼工具，无法撬开 %s"),
+				*InteractorId.ToString(), *EntityId.ToString());
+			if (ITCCombatFeedbackSink* ToolSink = TCGetCombatFeedbackSink(this))
+			{
+				ToolSink->PushCombatFeedback(NSLOCTEXT("TC", "LockpickNoToolsServer", "需要盗贼工具才能撬锁"), true);
+			}
+			return false;
+		}
+
 		if (TryCheck(InteractorId, LockSkillTag, LockDC, FName(*ContextKey)))
 		{
 			return Unlock(InteractorId, VerbId);
@@ -303,6 +467,13 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 	if (VerbId == VerbForce)
 	{
 		if (!bIsLocked && EntityId.Id != FName(TEXT("Prop_OilBarrel_01")))
+		{
+			return false;
+		}
+
+		// 战斗中砸爆油桶同样消耗主行动
+		if (EntityId.Id == FName(TEXT("Prop_OilBarrel_01"))
+			&& !TryConsumeCombatAction(InteractorId, NSLOCTEXT("TC", "BreakBarrelLabel", "砸爆油桶")))
 		{
 			return false;
 		}
@@ -339,6 +510,12 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 						return Unlock(InteractorId, VerbId);
 					}
 				}
+			}
+
+			// 社交路线：已获通行授权（AdditionalUnlockFacts）时无需钥匙
+			if (HasAnyAdditionalUnlockFact())
+			{
+				return Unlock(InteractorId, VerbId);
 			}
 			return false;
 		}
@@ -404,11 +581,28 @@ bool ATCInteractableActor::Server_ExecuteAffordance(const FTCEntityId& Interacto
 	return false;
 }
 
+bool ATCInteractableActor::ApplyEnvironmentalEffect(FName VerbId, const FTCEntityId& InstigatorId)
+{
+	// 目前只有"引燃油桶"支持被法术 / 环境效果触发；不做距离与行动经济校验（见 ITCInteractable 注释）
+	if (!HasAuthority() || VerbId != VerbIgnite || ObjectHP <= 0)
+	{
+		return false;
+	}
+	if (EntityId.Id != FName(TEXT("Prop_OilBarrel_01")))
+	{
+		return false;
+	}
+
+	DetonateBarrel(InstigatorId);
+	OnAffordanceExecuted(VerbId, true);
+	return true;
+}
+
 void ATCInteractableActor::DetonateBarrel(const FTCEntityId& InstigatorId)
 {
-	if (!HasAuthority() || ObjectHP <= 0)
+	if (!HasAuthority())
 	{
-		ObjectHP = 0;
+		return;
 	}
 	ObjectHP = 0;
 
@@ -453,6 +647,11 @@ void ATCInteractableActor::DetonateBarrel(const FTCEntityId& InstigatorId)
 
 	constexpr float BlastRadiusCm = 360.f;
 	UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
+
+	// 分层判定：爆炸只波及与油桶同层的单位（高台上的不会被楼下爆炸波及）
+	const UTCGridSubsystem* BlastGrid = World->GetSubsystem<UTCGridSubsystem>();
+	const FTCCellCoord BlastCell = BlastGrid ? BlastGrid->WorldToCell(ExplosionPos) : FTCCellCoord::Invalid();
+
 	for (TActorIterator<ATCCharacterBase> It(World); It; ++It)
 	{
 		ATCCharacterBase* Char = *It;
@@ -460,7 +659,16 @@ void ATCInteractableActor::DetonateBarrel(const FTCEntityId& InstigatorId)
 		{
 			continue;
 		}
-		if (FVector::Dist2D(ExplosionPos, Char->GetActorLocation()) <= BlastRadiusCm)
+		if (BlastGrid && BlastCell.IsValid())
+		{
+			const float CharHalfHeight = Char->GetCapsuleComponent() ? Char->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 96.f;
+			const FTCCellCoord CharCell = BlastGrid->WorldToCell(Char->GetActorLocation() - FVector(0.f, 0.f, CharHalfHeight));
+			if (CharCell.IsValid() && CharCell.Layer != BlastCell.Layer)
+			{
+				continue;
+			}
+		}
+		if (FVector::Dist(ExplosionPos, Char->GetActorLocation()) <= BlastRadiusCm)
 		{
 			if (UTCAttributeSet* Attrs = Char->GetAttributeSet())
 			{

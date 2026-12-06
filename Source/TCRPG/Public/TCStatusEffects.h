@@ -102,26 +102,6 @@ public:
 	UTCGE_Action_Disengage();
 };
 
-/** 半身掩体：Infinite，ArmorClass +2 */
-UCLASS()
-class TCRPG_API UTCGE_Cover_Half : public UGameplayEffect
-{
-	GENERATED_BODY()
-
-public:
-	UTCGE_Cover_Half();
-};
-
-/** 四分之三掩体：Infinite，ArmorClass +5 */
-UCLASS()
-class TCRPG_API UTCGE_Cover_ThreeQuarters : public UGameplayEffect
-{
-	GENERATED_BODY()
-
-public:
-	UTCGE_Cover_ThreeQuarters();
-};
-
 /** 高地远程：Infinite，命中加值以标签形式挂载 */
 UCLASS()
 class TCRPG_API UTCGE_HighGround_Ranged : public UGameplayEffect

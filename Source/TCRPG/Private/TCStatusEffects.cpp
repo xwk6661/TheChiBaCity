@@ -7,15 +7,6 @@
 
 namespace
 {
-	void AddArmorClassModifier(UGameplayEffect& Effect, float Amount)
-	{
-		FGameplayModifierInfo Modifier;
-		Modifier.Attribute = UTCAttributeSet::GetArmorClassAttribute();
-		Modifier.ModifierOp = EGameplayModOp::Additive;
-		Modifier.ModifierMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(Amount));
-		Effect.Modifiers.Add(Modifier);
-	}
-
 	void SetupGrantedTargetTag(UGameplayEffect* Effect, TArray<TObjectPtr<UGameplayEffectComponent>>& GEComponents, const FGameplayTag& Tag, const TCHAR* CompName = TEXT("TargetTagsComp"))
 	{
 		if (!Effect || !Tag.IsValid())
@@ -113,18 +104,6 @@ UTCGE_Action_Disengage::UTCGE_Action_Disengage()
 		Comp->SetAndApplyTargetTagChanges(TagMods);
 		GEComponents.Add(Comp);
 	}
-}
-
-UTCGE_Cover_Half::UTCGE_Cover_Half()
-{
-	DurationPolicy = EGameplayEffectDurationType::Infinite;
-	AddArmorClassModifier(*this, 2.f);
-}
-
-UTCGE_Cover_ThreeQuarters::UTCGE_Cover_ThreeQuarters()
-{
-	DurationPolicy = EGameplayEffectDurationType::Infinite;
-	AddArmorClassModifier(*this, 5.f);
 }
 
 UTCGE_HighGround_Ranged::UTCGE_HighGround_Ranged()

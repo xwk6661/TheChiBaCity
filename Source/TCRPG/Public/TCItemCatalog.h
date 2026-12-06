@@ -97,7 +97,10 @@ public:
 	/** 界面/日志用的简写徽标字；由种子表决定，不再硬编码守卫前缀 */
 	static FString GetCharacterBadgeChar(const FTCEntityId& EntityId);
 
-	/** 由装备栏（护甲/盾牌/饰品）与敏捷调整值计算最终 AC；未穿护甲时沿用 BaseFallbackAC */
+	/**
+	 * 由装备栏（护甲/盾牌/饰品）与敏捷调整值计算最终 AC。
+	 * @param BaseFallbackAC 未穿护甲时使用的 AC；传 INDEX_NONE 表示天然 AC（10 + 敏捷修正）。
+	 */
 	static int32 ComputeArmorClassWithEquipment(
 		const UObject* WorldContext,
 		const FTCEntityId& EntityId,

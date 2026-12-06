@@ -432,21 +432,40 @@ void ATCGameMode::BeginPlay()
 						}
 					});
 
-					UIManager->OnQuickSaveRequested.RemoveAll(this);
-					UIManager->OnQuickSaveRequested.AddWeakLambda(this, [WeakPC]()
+					// 暂停菜单存档位：手动位保存 / 读取 / 删除，自动存档位只读
+					UIManager->OnSaveSlotRequested.RemoveAll(this);
+					UIManager->OnSaveSlotRequested.AddWeakLambda(this, [WeakPC](int32 SlotIndex)
 					{
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
-							PC->Server_QuickSave();
+							PC->Server_SaveToSlot(SlotIndex);
 						}
 					});
 
-					UIManager->OnQuickLoadRequested.RemoveAll(this);
-					UIManager->OnQuickLoadRequested.AddWeakLambda(this, [WeakPC]()
+					UIManager->OnLoadSlotRequested.RemoveAll(this);
+					UIManager->OnLoadSlotRequested.AddWeakLambda(this, [WeakPC](int32 SlotIndex)
 					{
 						if (ATCPlayerController* PC = WeakPC.Get())
 						{
-							PC->Server_QuickLoad();
+							PC->Server_LoadFromSlot(SlotIndex);
+						}
+					});
+
+					UIManager->OnLoadAutoSlotRequested.RemoveAll(this);
+					UIManager->OnLoadAutoSlotRequested.AddWeakLambda(this, [WeakPC](int32 AutoSlotIndex)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_LoadFromAutoSlot(AutoSlotIndex);
+						}
+					});
+
+					UIManager->OnDeleteSlotRequested.RemoveAll(this);
+					UIManager->OnDeleteSlotRequested.AddWeakLambda(this, [WeakPC](int32 SlotIndex)
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_DeleteSlot(SlotIndex);
 						}
 					});
 

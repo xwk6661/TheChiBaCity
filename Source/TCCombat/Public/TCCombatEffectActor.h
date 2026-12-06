@@ -124,6 +124,9 @@ namespace TCCombatVFX
 	/** 炼金烈火瓶：抛射球 + 火焰拖尾 + 落点爆炸（0.35s） */
 	TCCOMBAT_API void PlayFireBombThrow(const UObject* WorldContext, const FVector& From, const FVector& To);
 
+	/** 蛇涎毒瓶：与烈火瓶同一条抛掷管线，只换成毒绿拖尾，落点小范围爆点 */
+	TCCOMBAT_API void PlayPoisonVialThrow(const UObject* WorldContext, const FVector& From, const FVector& To);
+
 	/** 远程弩矢：短促直线飞行（0.12s）后命中火花 */
 	TCCOMBAT_API void PlayRangedBolt(const UObject* WorldContext, const FVector& From, const FVector& To, bool bCritical);
 

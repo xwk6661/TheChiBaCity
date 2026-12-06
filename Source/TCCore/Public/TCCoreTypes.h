@@ -557,9 +557,6 @@ struct TCCORE_API FTCGridPathFilter
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	bool bAllowDifficultTerrain = true;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC")
-	bool bAllowFall = false;
 };
 
 /** 网格寻路结果（含触发借机攻击的威胁离开格） */
@@ -573,9 +570,6 @@ struct TCCORE_API FTCGridPathResult
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	TArray<FTCCellCoord> Path;
-
-	UPROPERTY(BlueprintReadOnly, Category = "TC")
-	TArray<FTCCellCoord> OpportunityAttackCells;
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 TotalCostUnits = 0;
@@ -654,6 +648,13 @@ namespace TCGridConstants
 
 	/** 回合默认移动预算（60 单位 = 30ft） */
 	static constexpr int32 DefaultMovementBudget = 60;
+
+	/**
+	 * 困难地形（泥泞/积水/碎石）步进代价倍率：进入该格消耗双倍移动力（5e 规则）。
+	 * 只在"进入"方向翻倍，爬坡附加代价不翻倍；来源是 UTCGridSubsystem::GetNeighbors，
+	 * 寻路与可达查询共用同一边权，避免两条路径各算一套。
+	 */
+	static constexpr int32 DifficultTerrainCostMultiplier = 2;
 }
 
 /** 战斗技能/动作目标类型 */

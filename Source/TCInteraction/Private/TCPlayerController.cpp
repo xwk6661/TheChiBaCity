@@ -109,6 +109,12 @@ void ATCPlayerController::BeginPlay()
 				DialogueManager->OnViewUpdated.AddUObject(this, &ATCPlayerController::HandleDialogueViewUpdated);
 			}
 
+			// 检查点自动存档：战斗胜利 / 门解锁 / 任务推进时滚动写一档
+			if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+			{
+				Ledger->OnWorldEventEmitted.AddUObject(this, &ATCPlayerController::HandleCheckpointWorldEvent);
+			}
+
 			World->GetTimerManager().SetTimer(
 				StealthPollTimer,
 				this,
@@ -124,6 +130,10 @@ void ATCPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(StealthPollTimer);
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			Ledger->OnWorldEventEmitted.RemoveAll(this);
+		}
 		if (UTCDialogueManagerSubsystem* DialogueManager = World->GetSubsystem<UTCDialogueManagerSubsystem>())
 		{
 			DialogueManager->OnViewUpdated.RemoveAll(this);
@@ -195,12 +205,14 @@ void ATCPlayerController::EnsureInputAssets()
 	RotateRightAction = MakeBoolAction(TEXT("IA_TC_RotateRight"));
 	OrbitHoldAction = MakeBoolAction(TEXT("IA_TC_OrbitHold"));
 
-	const FKey HotkeyKeys[9] = {
+	// 技能栏热键 1-9 + 0：动作表随系统扩张会超过 9 个（2026-12-06 加入毒瓶后调查员为 10 个），
+	// 第 10 个槽位固定映射到 `0`，与 HUD 徽标 `[0]` 同口径。
+	const FKey HotkeyKeys[10] = {
 		EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
-		EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine
+		EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero
 	};
 	HotkeyActions.Reset();
-	for (int32 i = 0; i < 9; ++i)
+	for (int32 i = 0; i < 10; ++i)
 	{
 		HotkeyActions.Add(MakeBoolAction(*FString::Printf(TEXT("IA_TC_Hotkey%d"), i + 1)));
 	}
@@ -327,6 +339,51 @@ bool ATCPlayerController::ResolveControlledCharacter(ATCCharacterBase*& OutChara
 	}
 
 	return true;
+}
+
+bool ATCPlayerController::CanControlCharacter(const FTCEntityId& CharacterId) const
+{
+	const UWorld* World = GetWorld();
+	const UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	const ATCCharacterBase* TargetChar = Registry ? Cast<ATCCharacterBase>(Registry->FindCharacter(CharacterId)) : nullptr;
+	if (!TargetChar)
+	{
+		return false;
+	}
+
+	const int32 OwnerIndex = TargetChar->GetAssignedPlayerIndex();
+	const bool bStandalonePartyControl = (World->GetNetMode() == NM_Standalone && PlayerIndex == 0 && OwnerIndex >= 0);
+	return OwnerIndex == PlayerIndex || bStandalonePartyControl;
+}
+
+bool ATCPlayerController::IsPartyInventoryOperator() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	if (World->GetNetMode() == NM_Standalone && PlayerIndex == 0)
+	{
+		return true;
+	}
+
+	const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	return Registry && Registry->GetAllEntityIds().ContainsByPredicate([this](const FTCEntityId& Id)
+	{
+		return CanControlCharacter(Id);
+	});
+}
+
+bool ATCPlayerController::HasSaveAuthority() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	// 远程客户端无权存读档；Host（ListenServer）与单机可以
+	return World->GetNetMode() != NM_Client;
 }
 
 void ATCPlayerController::SetSelectedCombatAbility(FName NewAbilityId)
@@ -1056,6 +1113,11 @@ void ATCPlayerController::Server_SelectDialogueChoice_Implementation(int32 Choic
 
 	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
+		// 归属校验：只有对话决策者的操控者可以选择（联机下观战队友不能替别人做决定）
+		if (!DialogueManager->IsDecisionOwner(ControlledChar->GetEntityId()))
+		{
+			return;
+		}
 		DialogueManager->SelectChoice(ChoiceIndex, ControlledChar->GetEntityId());
 	}
 }
@@ -1070,6 +1132,10 @@ void ATCPlayerController::Server_ContinueDialogue_Implementation()
 
 	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
+		if (!DialogueManager->IsDecisionOwner(ControlledChar->GetEntityId()))
+		{
+			return;
+		}
 		DialogueManager->ContinueDialogue(ControlledChar->GetEntityId());
 	}
 }
@@ -1085,7 +1151,7 @@ void ATCPlayerController::Server_EndDialogue_Implementation()
 
 	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
-		if (!DialogueManager->IsDialogueActive())
+		if (!DialogueManager->IsDialogueActive() || !DialogueManager->IsDecisionOwner(ControlledChar->GetEntityId()))
 		{
 			return;
 		}
@@ -1094,7 +1160,8 @@ void ATCPlayerController::Server_EndDialogue_Implementation()
 }
 
 void ATCPlayerController::Server_ToggleDialogueAssist_Implementation(FName AssistId)
-{	ATCCharacterBase* ControlledChar = nullptr;
+{
+	ATCCharacterBase* ControlledChar = nullptr;
 	if (!ResolveControlledCharacter(ControlledChar))
 	{
 		return;
@@ -1102,6 +1169,10 @@ void ATCPlayerController::Server_ToggleDialogueAssist_Implementation(FName Assis
 
 	if (UTCDialogueManagerSubsystem* DialogueManager = GetWorld() ? GetWorld()->GetSubsystem<UTCDialogueManagerSubsystem>() : nullptr)
 	{
+		if (!DialogueManager->IsDecisionOwner(ControlledChar->GetEntityId()))
+		{
+			return;
+		}
 		DialogueManager->ToggleAssist(AssistId, ControlledChar->GetEntityId());
 	}
 }
@@ -1216,6 +1287,23 @@ void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
 	}
 
 	ControlledChar->SetStealthMode(bCrouch);
+
+	// 单人下潜行是全队姿态：否则队友大摇大摆跟在身后，"潜行"只是主角一个人蹲着走。
+	// 联机时每个玩家只管自己名下的角色，这里不再连带切换。
+	if (GetWorld() && GetWorld()->GetNetMode() == NM_Standalone)
+	{
+		if (UTCCharacterRegistrySubsystem* Registry = GetWorld()->GetSubsystem<UTCCharacterRegistrySubsystem>())
+		{
+			for (const FTCEntityId& MemberId : Registry->GetAllEntityIds())
+			{
+				ATCCharacterBase* Member = Cast<ATCCharacterBase>(Registry->FindCharacter(MemberId));
+				if (Member && Member != ControlledChar && Member->GetAssignedPlayerIndex() >= 0 && Member->IsCombatAlive())
+				{
+					Member->SetStealthMode(bCrouch);
+				}
+			}
+		}
+	}
 	OnPlayerHUDDirty.Broadcast();
 }
 
@@ -1309,6 +1397,13 @@ void ATCPlayerController::Server_UnequipSlot_Implementation(const FTCEntityId& C
 
 void ATCPlayerController::Server_UseConsumableItem_Implementation(const FTCEntityId& CharacterId, FName ItemId)
 {
+	// 归属校验：只能给自己可操控的小队角色使用消耗品
+	if (!CanControlCharacter(CharacterId))
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权使用消耗品：玩家 %d 试图操作 %s"), PlayerIndex, *CharacterId.ToString());
+		return;
+	}
+
 	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
 	{
 		if (TurnManager->UseConsumableItem(CharacterId, ItemId))
@@ -1320,6 +1415,13 @@ void ATCPlayerController::Server_UseConsumableItem_Implementation(const FTCEntit
 
 void ATCPlayerController::Server_TakeItemFromContainer_Implementation(FName ContainerId, FName ItemId, int32 Count)
 {
+	// 共享背包权限：只有操控着小队成员的玩家可以搬动 Player_Inventory
+	if (!IsPartyInventoryOperator())
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权取物：玩家 %d 没有小队背包权限"), PlayerIndex);
+		return;
+	}
+
 	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
 	{
 		if (Ledger->MoveItem(ContainerId, FName(TEXT("Player_Inventory")), ItemId, FMath::Max(1, Count)))
@@ -1335,6 +1437,12 @@ void ATCPlayerController::Server_TakeItemFromContainer_Implementation(FName Cont
 
 void ATCPlayerController::Server_LootAllFromContainer_Implementation(FName ContainerId)
 {
+	if (!IsPartyInventoryOperator())
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权搜刮：玩家 %d 没有小队背包权限"), PlayerIndex);
+		return;
+	}
+
 	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
 	{
 		if (Ledger->LootAllItems(ContainerId, FName(TEXT("Player_Inventory"))) > 0)
@@ -1350,6 +1458,12 @@ void ATCPlayerController::Server_LootAllFromContainer_Implementation(FName Conta
 
 void ATCPlayerController::Server_DropItem_Implementation(FName ItemId, int32 Count)
 {
+	if (!IsPartyInventoryOperator())
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权丢弃：玩家 %d 没有小队背包权限"), PlayerIndex);
+		return;
+	}
+
 	if (UTCWorldLedgerSubsystem* Ledger = GetWorld() ? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr)
 	{
 		if (Ledger->ConsumeItem(FName(TEXT("Player_Inventory")), ItemId, FMath::Max(1, Count)))
@@ -1361,6 +1475,12 @@ void ATCPlayerController::Server_DropItem_Implementation(FName ItemId, int32 Cou
 
 void ATCPlayerController::Server_CancelConcentration_Implementation(const FTCEntityId& CharacterId)
 {
+	if (!CanControlCharacter(CharacterId))
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[RPC] 越权取消专注：玩家 %d 试图操作 %s"), PlayerIndex, *CharacterId.ToString());
+		return;
+	}
+
 	if (UTCTurnManagerSubsystem* TurnManager = GetWorld() ? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr)
 	{
 		if (TurnManager->CancelConcentration(CharacterId))
@@ -1370,47 +1490,209 @@ void ATCPlayerController::Server_CancelConcentration_Implementation(const FTCEnt
 	}
 }
 
-void ATCPlayerController::Server_QuickSave_Implementation()
+void ATCPlayerController::Server_SaveToSlot_Implementation(int32 SlotIndex)
 {
 	UWorld* World = GetWorld();
 	UTCSaveSubsystem* SaveSys = (World && World->GetGameInstance()) ? World->GetGameInstance()->GetSubsystem<UTCSaveSubsystem>() : nullptr;
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
-	if (!SaveSys)
+	if (!SaveSys || !HasSaveAuthority())
 	{
 		return;
 	}
 
+	if (SlotIndex < 0 || SlotIndex >= UTCSaveSubsystem::ManualSlotCount)
+	{
+		if (TurnManager)
+		{
+			TurnManager->EmitFeedback(NSLOCTEXT("TC", "SlotIndexInvalid", "存档位无效"), true);
+		}
+		return;
+	}
+
+	// 战斗中不允许存档：先攻队列、回合与回合内状态不在存档范围内，战时存档读回必然状态错乱
+	if (TurnManager && TurnManager->IsInCombat())
+	{
+		TurnManager->EmitFeedback(NSLOCTEXT("TC", "QuickSaveBlockedInCombat", "战斗中无法存档，请先结束战斗"), true);
+		return;
+	}
+
 	FString Error;
-	const bool bSaved = SaveSys->SaveToSlot(0, Error);
+	const bool bSaved = SaveSys->SaveToSlot(SlotIndex, Error);
 	if (TurnManager)
 	{
 		TurnManager->EmitFeedback(
-			bSaved ? NSLOCTEXT("TC", "QuickSaveOK", "快速存档完成（槽位 0）")
-			       : FText::Format(NSLOCTEXT("TC", "QuickSaveFail", "存档失败：{0}"), FText::FromString(Error)),
+			bSaved
+				? FText::Format(NSLOCTEXT("TC", "SlotSaveOK", "存档完成（存档位 {0}）"), FText::AsNumber(SlotIndex + 1))
+				: FText::Format(NSLOCTEXT("TC", "QuickSaveFail", "存档失败：{0}"), FText::FromString(Error)),
 			!bSaved);
 	}
 }
 
-void ATCPlayerController::Server_QuickLoad_Implementation()
+void ATCPlayerController::Server_LoadFromSlot_Implementation(int32 SlotIndex)
+{
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (SlotIndex < 0 || SlotIndex >= UTCSaveSubsystem::ManualSlotCount)
+	{
+		if (TurnManager)
+		{
+			TurnManager->EmitFeedback(NSLOCTEXT("TC", "SlotIndexInvalid", "存档位无效"), true);
+		}
+		return;
+	}
+
+	LoadFromSlotInternal(SlotIndex);
+}
+
+void ATCPlayerController::Server_LoadFromAutoSlot_Implementation(int32 AutoSlotIndex)
+{
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (AutoSlotIndex < 1 || AutoSlotIndex > UTCSaveSubsystem::AutoSlotCount)
+	{
+		if (TurnManager)
+		{
+			TurnManager->EmitFeedback(NSLOCTEXT("TC", "SlotIndexInvalid", "存档位无效"), true);
+		}
+		return;
+	}
+
+	LoadFromSlotInternal(-AutoSlotIndex);
+}
+
+void ATCPlayerController::Server_DeleteSlot_Implementation(int32 SlotIndex)
+{
+	UWorld* World = GetWorld();
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	if (!World || !HasSaveAuthority())
+	{
+		return;
+	}
+
+	const bool bDeleted = UTCSaveSubsystem::DeleteManualSlot(SlotIndex);
+	if (TurnManager)
+	{
+		TurnManager->EmitFeedback(
+			bDeleted
+				? FText::Format(NSLOCTEXT("TC", "SlotDeleteOK", "已删除存档位 {0}"), FText::AsNumber(SlotIndex + 1))
+				: NSLOCTEXT("TC", "SlotIndexInvalid", "存档位无效"),
+			!bDeleted);
+	}
+	OnPlayerHUDDirty.Broadcast();
+}
+
+void ATCPlayerController::LoadFromSlotInternal(int32 SlotId)
 {
 	UWorld* World = GetWorld();
 	UTCSaveSubsystem* SaveSys = (World && World->GetGameInstance()) ? World->GetGameInstance()->GetSubsystem<UTCSaveSubsystem>() : nullptr;
 	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
-	if (!SaveSys)
+	if (!SaveSys || !HasSaveAuthority())
+	{
+		return;
+	}
+
+	// 读档前先中止当前战斗：战斗过程不入档，读回的一定是探索态存档
+	if (TurnManager && TurnManager->IsInCombat())
+	{
+		TurnManager->AbortCombat();
+	}
+
+	const bool bIsAuto = SlotId < 0;
+	const int32 FileIndex = bIsAuto ? -SlotId : SlotId;
+
+	FString Error;
+	const bool bLoaded = bIsAuto ? SaveSys->LoadFromAutoSlot(FileIndex, Error) : SaveSys->LoadFromSlot(FileIndex, Error);
+	if (TurnManager)
+	{
+		const FText SlotLabel = bIsAuto
+			? FText::Format(NSLOCTEXT("TC", "AutoSlotLabel", "自动存档 {0}"), FText::AsNumber(FileIndex))
+			: FText::Format(NSLOCTEXT("TC", "ManualSlotLabel", "存档位 {0}"), FText::AsNumber(FileIndex + 1));
+		TurnManager->EmitFeedback(
+			bLoaded
+				? FText::Format(NSLOCTEXT("TC", "QuickLoadOK", "读档成功（{0}）"), SlotLabel)
+				: FText::Format(NSLOCTEXT("TC", "QuickLoadFail", "读档失败：{0}"), FText::FromString(Error)),
+			!bLoaded);
+	}
+	OnPlayerHUDDirty.Broadcast();
+}
+
+void ATCPlayerController::HandleCheckpointWorldEvent(const FTCWorldEvent& Event)
+{
+	const bool bCombatVictory = Event.EventTag == TCTags::WorldEvent::CombatEnded && Event.PayloadInt == 1;
+	const bool bDoorUnlocked = Event.EventTag == TCTags::WorldEvent::DoorUnlocked;
+	const bool bQuestAdvanced = Event.EventTag == TCTags::WorldEvent::QuestAdvanced;
+	if (!bCombatVictory && !bDoorUnlocked && !bQuestAdvanced)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 延后一拍：等本次事件的所有监听方（尸体转换 / 掉落 / 日志）处理完再落盘
+	const FString Reason = bCombatVictory ? FString(TEXT("战斗胜利"))
+		: (bDoorUnlocked ? FString(TEXT("门已解锁")) : FString(TEXT("任务推进")));
+	World->GetTimerManager().SetTimerForNextTick([WeakThis = TWeakObjectPtr<ATCPlayerController>(this), Reason]()
+	{
+		if (ATCPlayerController* Controller = WeakThis.Get())
+		{
+			Controller->PerformCheckpointAutoSave(Reason);
+		}
+	});
+}
+
+void ATCPlayerController::PerformCheckpointAutoSave(const FString& Reason)
+{
+	UWorld* World = GetWorld();
+	UTCSaveSubsystem* SaveSys = (World && World->GetGameInstance()) ? World->GetGameInstance()->GetSubsystem<UTCSaveSubsystem>() : nullptr;
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	if (!World || !SaveSys || !Registry || !HasSaveAuthority())
+	{
+		return;
+	}
+
+	// 战斗过程不入档：战时写出的档读回必然状态错乱
+	if (TurnManager && TurnManager->IsInCombat())
+	{
+		return;
+	}
+
+	// 小队有人阵亡时不写检查点：项目没有复活机制，别让最近的自动档把减员固化下来（手动存档不受限）
+	for (const FTCEntityId& EntityId : Registry->GetAllEntityIds())
+	{
+		const ATCCharacterBase* Unit = Cast<ATCCharacterBase>(Registry->FindCharacter(EntityId));
+		if (Unit && Unit->GetAssignedPlayerIndex() >= 0 && !Unit->IsCombatAlive())
+		{
+			UE_LOG(LogTCInteraction, Log, TEXT("[Save] 小队有成员阵亡，跳过检查点自动存档（%s）"), *Reason);
+			return;
+		}
+	}
+
+	// 同一段时间内多个检查点（通关结算 + 任务推进，或开门 + 任务推进）只落一档；
+	// 冷却计时记在存档子系统上，出口结算自己写的那一档同样计入
+	constexpr float CheckpointAutoSaveCooldownSeconds = 10.f;
+	if (SaveSys->IsAutoSaveOnCooldown(CheckpointAutoSaveCooldownSeconds))
 	{
 		return;
 	}
 
 	FString Error;
-	const bool bLoaded = SaveSys->LoadFromSlot(0, Error);
+	if (!SaveSys->AutoSave(Error, CheckpointAutoSaveCooldownSeconds))
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[Save] 检查点自动存档失败（%s）：%s"), *Reason, *Error);
+		return;
+	}
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Save] 检查点自动存档（%s）"), *Reason);
 	if (TurnManager)
 	{
 		TurnManager->EmitFeedback(
-			bLoaded ? NSLOCTEXT("TC", "QuickLoadOK", "快速读档成功（槽位 0）")
-			        : FText::Format(NSLOCTEXT("TC", "QuickLoadFail", "读档失败：{0}"), FText::FromString(Error)),
-			!bLoaded);
+			FText::Format(NSLOCTEXT("TC", "CheckpointAutoSave", "自动存档：{0}"), FText::FromString(Reason)), false);
 	}
-	OnPlayerHUDDirty.Broadcast();
 }
 
 void ATCPlayerController::Server_DebugAction_Implementation()
@@ -1706,6 +1988,7 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 	FTCCellCoord BestCell = SelfCell;
 	int32 BestCheb = Chebyshev;
 	int32 BestCost = MAX_int32;
+	const FVector TargetFoot = TargetActor->GetActorLocation() - FVector(0.f, 0.f, HalfHeight);
 	for (const FTCReachableCellInfo& Info : Reachable)
 	{
 		if (Info.Cell == SelfCell)
@@ -1713,7 +1996,24 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 			continue;
 		}
 		const int32 DistCheb = FMath::Max(FMath::Abs(Info.Cell.X - TargetCell.X), FMath::Abs(Info.Cell.Y - TargetCell.Y));
-		if (DistCheb < BestCheb || (DistCheb == BestCheb && Info.CostUnits < BestCost))
+
+		// 只接受"真正更接近目标"的格。旧实现在等距时也接受（代价比 MAX_int32 小即命中），
+		// 被障碍挡路时角色会横移到一样远的格子，白白耗掉移动力。
+		const bool bCloser = DistCheb < BestCheb;
+		const bool bSameBestDistance = (DistCheb == BestCheb) && (BestCheb < Chebyshev);
+		if (!bCloser && !bSameBestDistance)
+		{
+			continue;
+		}
+
+		// 走过去以后必须打得着：目标被全掩体挡住的格子不选（贴着墙绕过去也砍不到）
+		const FTCVisionResult ApproachVision = Grid->QueryVisionAndCover(Grid->CellToWorld(Info.Cell), TargetFoot);
+		if (!ApproachVision.bHasLineOfSight || ApproachVision.Cover == ETCCoverLevel::Total)
+		{
+			continue;
+		}
+
+		if (bCloser || Info.CostUnits < BestCost)
 		{
 			BestCell = Info.Cell;
 			BestCheb = DistCheb;
@@ -1800,11 +2100,18 @@ bool ATCPlayerController::TryOpenOrExecuteInteraction(AActor* HitActor, ATCChara
 	}
 
 	UWorld* World = GetWorld();
-	const UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
 	const bool bInCombat = TurnManager && TurnManager->IsInCombat();
 	const float Dist = FVector::Dist2D(ControlledChar->GetActorLocation(), HitActor->GetActorLocation());
-	if (Dist > 260.f && !bInCombat)
+	if (Dist > ATCInteractableActor::InteractReachCm)
 	{
+		if (bInCombat)
+		{
+			// 战斗中不替玩家移动（移动要走提案、耗移动力、可能触发借机攻击），只提示先靠近
+			TurnManager->EmitFeedback(NSLOCTEXT("TC", "InteractTooFarInCombat", "距离太远，无法交互：请先移动到目标旁边"), true);
+			return true;
+		}
+
 		PendingInteractActor = HitActor;
 		const FVector ApproachDir = (ControlledChar->GetActorLocation() - HitActor->GetActorLocation()).GetSafeNormal2D();
 		const FVector ApproachPos = HitActor->GetActorLocation() + ApproachDir * 140.f;
@@ -1873,48 +2180,117 @@ void ATCPlayerController::TickStealthDetection()
 		return;
 	}
 
-	ATCCharacterBase* ControlledChar = nullptr;
-	if (!ResolveControlledCharacter(ControlledChar) || !ControlledChar->IsStealthMode() || !ControlledChar->IsCombatAlive())
-	{
-		return;
-	}
-
 	ITCGridQueryService* Grid = TCGetGridQueryService(this);
 	UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>();
-	if (!Grid || !Ledger)
+	UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	ITCRuleQueryService* Rules = TCGetRuleQueryService(this);
+	if (!Grid || !Ledger || !Registry || !Rules)
 	{
 		return;
 	}
 
+	// 近距离必然暴露；超出该距离时，潜行者用一次隐匿检定对抗守卫的被动察觉。
+	// 旧实现是"蹲着进入 24m 视锥即被发现"，隐匿技能毫无作用。
+	constexpr float AutoDetectDistanceCm = 500.f;
+
+	TArray<ATCCharacterBase*> Sneakers;
+	TArray<ATCCharacterBase*> Observers;
 	for (TActorIterator<ATCCharacterBase> It(World); It; ++It)
 	{
-		ATCCharacterBase* Guard = *It;
-		if (!Guard || !Guard->IsCombatAlive() || Guard->GetFactionTag() == ControlledChar->GetFactionTag())
+		ATCCharacterBase* Unit = *It;
+		if (!Unit || !Unit->IsCombatAlive())
 		{
 			continue;
 		}
-
-		if (FVector::Dist2D(Guard->GetActorLocation(), ControlledChar->GetActorLocation()) > 1600.f)
+		if (Unit->GetAssignedPlayerIndex() >= 0)
 		{
-			continue;
+			// 公开行走不算潜行：守卫看得见也不构成敌意，只有处于潜行姿态的成员才参与察觉判定
+			if (Unit->IsStealthMode())
+			{
+				Sneakers.Add(Unit);
+			}
 		}
-
-		const FTCStealthVisionResult Stealth = Grid->QueryStealthDetection(
-			Guard->GetActorLocation(),
-			Guard->GetActorForwardVector(),
-			ControlledChar->GetActorLocation());
-
-		if (Stealth.bDetected)
+		else
 		{
-			ControlledChar->UnCrouch();
-			Ledger->SetNPCAlertLevel(Guard->GetEntityId(), ETCAlertLevel::Hostile);
+			Observers.Add(Unit);
+		}
+	}
+
+	for (ATCCharacterBase* Sneaker : Sneakers)
+	{
+		for (ATCCharacterBase* Observer : Observers)
+		{
+			if (Observer->GetFactionTag() == Sneaker->GetFactionTag())
+			{
+				continue;
+			}
+			if (FVector::Dist2D(Observer->GetActorLocation(), Sneaker->GetActorLocation()) > TCGridSamples::StealthMaxDistanceCm)
+			{
+				continue;
+			}
+
+			const FTCStealthVisionResult Stealth = Grid->QueryStealthDetection(
+				Observer->GetActorLocation(),
+				Observer->GetActorForwardVector(),
+				Sneaker->GetActorLocation());
+
+			const FString PairKey = Observer->GetEntityId().Id.ToString() + TEXT("|") + Sneaker->GetEntityId().Id.ToString();
+			if (!Stealth.bInsideCone || Stealth.bOccluded)
+			{
+				// 脱离视线：本次暴露结束，下次再进入视锥需要重新掷骰
+				StealthSightings.Remove(PairKey);
+				continue;
+			}
+
+			bool bDetectedNow = true;
+			if (Stealth.DistanceCm > AutoDetectDistanceCm)
+			{
+				FTCStealthSighting& Sighting = StealthSightings.FindOrAdd(PairKey);
+				if (!Sighting.bActive)
+				{
+					// 同一次"持续可见"只掷一次；每次新的暴露序号递增，既不重复刷骰也不给读档刷骰留口子
+					const int32 ExposureIndex = StealthExposureCounts.FindOrAdd(PairKey);
+					FTCRollRequest Request;
+					Request.RollerId = Sneaker->GetEntityId();
+					Request.CheckOrSkillTag = TCTags::Skill::Stealth;
+					Request.DC = FMath::Max(10, Rules->GetPassiveSkillScore(Observer->GetEntityId(), TCTags::Skill::Perception));
+					Request.ContextSeedKey = FName(*FString::Printf(TEXT("Stealth:%s:%d"), *PairKey, ExposureIndex));
+
+					const FTCRollResult Roll = Rules->ExecuteDeterministicRoll(Request);
+					Sighting.bActive = true;
+					Sighting.bUnnoticed = Roll.bSuccess;
+					++StealthExposureCounts.FindOrAdd(PairKey);
+
+					UE_LOG(LogTCInteraction, Log, TEXT("[Stealth] %s 对 %s 隐匿检定 %s（骰 %d + %d = %d vs 被动察觉 DC %d）"),
+						*Sneaker->GetEntityId().ToString(), *Observer->GetEntityId().ToString(),
+						Roll.bSuccess ? TEXT("成功") : TEXT("失败"), Roll.ChosenDie, Roll.TotalBonus, Roll.FinalTotal, Roll.DC);
+				}
+				bDetectedNow = !Sighting.bUnnoticed;
+			}
+
+			if (!bDetectedNow)
+			{
+				continue;
+			}
+
+			StealthSightings.Remove(PairKey);
+			// 用 SetStealthMode 退出姿态：旧实现直接 UnCrouch，胶囊起来了但潜行标志还挂着
+			Sneaker->SetStealthMode(false);
+			Ledger->SetNPCAlertLevel(Observer->GetEntityId(), ETCAlertLevel::Hostile);
 			UE_LOG(LogTCInteraction, Log, TEXT("[Stealth] %s 潜行被 %s 发觉，触发遭遇战"),
-				*ControlledChar->GetEntityId().ToString(), *Guard->GetEntityId().ToString());
+				*Sneaker->GetEntityId().ToString(), *Observer->GetEntityId().ToString());
+			if (TurnManager)
+			{
+				TurnManager->EmitFeedback(FText::Format(
+					NSLOCTEXT("TC", "StealthSpotted", "{0} 的潜行被 {1} 察觉！"),
+					FText::FromString(UTCItemCatalog::GetCharacterProfile(Sneaker->GetEntityId()).DisplayName),
+					FText::FromString(UTCItemCatalog::GetCharacterProfile(Observer->GetEntityId()).DisplayName)), true);
+			}
 			if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
 			{
-				CombatTrigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), Guard->GetEntityId(), false);
+				CombatTrigger->TriggerEncounter(FName(TEXT("Enc_VS_DockGate")), Observer->GetEntityId(), false);
 			}
-			break;
+			return;
 		}
 	}
 }

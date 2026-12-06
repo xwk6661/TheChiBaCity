@@ -165,10 +165,16 @@ bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 	}
 	Check(TalkReadyCount >= 1, TEXT("没有任何 NPC 提供可用的 Talk 动词（检查 DialogueScriptPath 与 GetAffordanceOptions）"));
 
+	// 困难地形接线：铁门前泥泞洼地的标记区必须真的落到格子上，
+	// 否则 bake 快照里会出现"脚本摆了水片、寻路却当平地走"的静默不一致。
+	const int32 DifficultCells = Grid->GetDifficultCellCount();
+	Check(DifficultCells >= 6, FString::Printf(
+		TEXT("困难地形格过少：%d（期望 >= 6，检查 ATCDifficultTerrainZone 是否随关卡烘焙注册）"), DifficultCells));
+
 	if (Failures.Num() == 0)
 	{
-		OutDetails = FString::Printf(TEXT("网格 %d 格；实体 %d 个（0 重复）；出生点 %d；探针机位 %d；可对话 NPC %d"),
-			CellCount, EntityCount, CoopStartCount, CameraCount, TalkReadyCount);
+		OutDetails = FString::Printf(TEXT("网格 %d 格（困难 %d 格）；实体 %d 个（0 重复）；出生点 %d；探针机位 %d；可对话 NPC %d"),
+			CellCount, DifficultCells, EntityCount, CoopStartCount, CameraCount, TalkReadyCount);
 		return true;
 	}
 

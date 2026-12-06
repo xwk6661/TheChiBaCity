@@ -22,7 +22,25 @@ enum class ETCModalType : uint8
 	Journal,
 	Loot,
 	Pause,
-	UnitInspect
+	UnitInspect,
+	/** 关卡 / 垂直切片通关结算卡（由 WorldEvent.LevelCompleted 打开） */
+	LevelComplete
+};
+
+/** 通关结算卡 ViewModel：只读快照，由账本事实汇总 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCLevelCompleteView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FName ExitId;
+	UPROPERTY(BlueprintReadOnly) FString Title;
+	UPROPERTY(BlueprintReadOnly) FString Subtitle;
+	/** 本次通关走的路线（社交 / 战斗 / 潜行巧手），以及途中解锁的分支 */
+	UPROPERTY(BlueprintReadOnly) FString RouteLine;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> BranchLines;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> StatLines;
+	UPROPERTY(BlueprintReadOnly) FString FooterHint;
 };
 
 /** 角色状态列表条目（仅渲染用只读快照） */
@@ -264,6 +282,24 @@ struct TCUI_API FTCLootPanelView
 	UPROPERTY(BlueprintReadOnly) TArray<FTCInventoryEntryVM> Items;
 };
 
+/** 暂停菜单存档位 ViewModel */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCSaveSlotVM
+{
+	GENERATED_BODY()
+
+	/** 手动位从 0 起；自动位 0 起（对应文件 Auto_01 ~ Auto_03） */
+	UPROPERTY(BlueprintReadOnly) int32 SlotIndex = 0;
+	UPROPERTY(BlueprintReadOnly) bool bIsAuto = false;
+	UPROPERTY(BlueprintReadOnly) bool bExists = false;
+	UPROPERTY(BlueprintReadOnly) FText Label;
+	/** 本地时间 · 地图名；空位显示"— 空 —" */
+	UPROPERTY(BlueprintReadOnly) FText InfoText;
+	/** 已有存档的位：覆盖 / 删除需要二次确认 */
+	UPROPERTY(BlueprintReadOnly) bool bConfirmSave = false;
+	UPROPERTY(BlueprintReadOnly) bool bConfirmDelete = false;
+};
+
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnModalStackChanged, ETCModalType /*Top*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIDialogueChoiceSelected, int32 /*ChoiceIndex*/);
 DECLARE_MULTICAST_DELEGATE(FTCOnUIDialogueContinued);
@@ -280,6 +316,10 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIDropItemRequested, FName /*ItemId*/,
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnUILootTakeRequested, FName /*ContainerId*/, FName /*ItemId*/, int32 /*Count*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUILootAllRequested, FName /*ContainerId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUICancelConcRequested, FTCEntityId /*CharId*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUISaveSlotRequested, int32 /*SlotIndex*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUILoadSlotRequested, int32 /*SlotIndex*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUILoadAutoSlotRequested, int32 /*AutoSlotIndex 1-3*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIDeleteSlotRequested, int32 /*SlotIndex*/);
 
 UCLASS()
 class TCUI_API UTCUIManagerSubsystem : public ULocalPlayerSubsystem
@@ -306,6 +346,30 @@ public:
 	const FTCUnitInspectView& GetUnitInspectView() const { return UnitInspectView; }
 
 	FTCUnitInspectView BuildUnitInspectView(const FTCEntityId& TargetId) const;
+
+	/** 通关结算卡：由账本事实汇总路线与统计（服务端广播 LevelCompleted 后调用） */
+	bool OpenLevelComplete(FName ExitId);
+	void CloseLevelComplete() { CloseModal(ETCModalType::LevelComplete); }
+	const FTCLevelCompleteView& GetLevelCompleteView() const { return LevelCompleteView; }
+
+	/** 暂停菜单存档位列表：3 个手动位在前、3 个自动存档位在后 */
+	TArray<FTCSaveSlotVM> BuildSaveSlotViews() const;
+
+	/**
+	 * 存档位操作入口（两段式确认）：空位立即发起；已有存档的位先进入确认态，
+	 * 再点一次才真正覆盖 / 删除。暂停菜单关闭即取消确认。
+	 */
+	void RequestSaveToSlot(int32 SlotIndex);
+	void RequestLoadSlot(int32 SlotIndex);
+	void RequestLoadAutoSlot(int32 AutoSlotIndex);
+	void RequestDeleteSlot(int32 SlotIndex);
+
+	/** 取消全部覆盖 / 删除确认态（面板关闭或切换面板时自动调用） */
+	void CancelSaveSlotConfirm()
+	{
+		PendingSaveConfirmSlot = INDEX_NONE;
+		PendingDeleteConfirmSlot = INDEX_NONE;
+	}
 
 	/** 状态短名（日志/状态条共用） */
 	static FString FormatStatusShortName(FName StatusId);
@@ -398,8 +462,10 @@ public:
 	FTCOnUILootTakeRequested OnLootTakeRequested;
 	FTCOnUILootAllRequested OnLootAllRequested;
 	FTCOnUICancelConcRequested OnCancelConcentrationRequested;
-	FTCOnUIActionRequested OnQuickSaveRequested;
-	FTCOnUIActionRequested OnQuickLoadRequested;
+	FTCOnUISaveSlotRequested OnSaveSlotRequested;
+	FTCOnUILoadSlotRequested OnLoadSlotRequested;
+	FTCOnUILoadAutoSlotRequested OnLoadAutoSlotRequested;
+	FTCOnUIDeleteSlotRequested OnDeleteSlotRequested;
 	FTCOnUIActionRequested OnQuitGameRequested;
 
 private:
@@ -414,6 +480,13 @@ private:
 
 	/** 当前观察面板快照 */
 	FTCUnitInspectView UnitInspectView;
+
+	/** 当前通关结算卡快照 */
+	FTCLevelCompleteView LevelCompleteView;
+
+	/** 等待二次确认的覆盖 / 删除存档位（INDEX_NONE = 无） */
+	int32 PendingSaveConfirmSlot = INDEX_NONE;
+	int32 PendingDeleteConfirmSlot = INDEX_NONE;
 
 	bool bVerbMenuOpen = false;
 	FTCEntityId VerbMenuTargetId;

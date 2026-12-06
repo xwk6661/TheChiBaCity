@@ -62,12 +62,30 @@ bool UTCCombatHeightLOSOASuite::RunSuite(UWorld* World, FString& OutDetails)
 		Check(!MainGate->Server_ExecuteAffordance(Investigator, FName(TEXT("Lockpick"))),
 			TEXT("主线防逃课铁门允许了撬锁"));
 
+		AActor* InvestigatorActor = CharRegistry->FindCharacter(Investigator);
+		const FTransform SavedInvestigatorTransform = InvestigatorActor ? InvestigatorActor->GetTransform() : FTransform::Identity;
+
 		Ledger->AddItemToContainer(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate")), 1);
+
+		// 服务端距离校验：交互者还站在出生点（远离铁门）时，持有钥匙也必须被拒绝——不能隔空开门
+		Check(!MainGate->Server_ExecuteAffordance(Investigator, FName(TEXT("Open"))),
+			TEXT("距离校验失效：隔着半张地图也能打开 Gate_Dock_01"));
+
+		// 走到门边（真实流程由控制器的接近移动完成）后再开门
+		if (InvestigatorActor)
+		{
+			InvestigatorActor->SetActorLocation(MainGate->GetActorLocation() + FVector(-150.f, 0.f, 0.f),
+				false, nullptr, ETeleportType::TeleportPhysics);
+		}
 		Check(MainGate->Server_ExecuteAffordance(Investigator, FName(TEXT("Open"))),
-			TEXT("持有 Key_DockGate 无法打开 Gate_Dock_01"));
+			TEXT("贴近后持有 Key_DockGate 无法打开 Gate_Dock_01"));
 		Check(!MainGate->bIsLocked && MainGate->IsOpen(), TEXT("Gate_Dock_01 解锁状态未更新"));
 		// 还原门锁态以便其他流程干净
 		MainGate->ResetDoorState(true, false);
+		if (InvestigatorActor)
+		{
+			InvestigatorActor->SetActorTransform(SavedInvestigatorTransform, false, nullptr, ETeleportType::TeleportPhysics);
+		}
 	}
 
 	// 4. 借机攻击反应窗口断点：到达威胁格后必须挂起，调用 ResumeAfterReactionWindow 后恢复

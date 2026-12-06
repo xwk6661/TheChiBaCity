@@ -9,6 +9,7 @@
 #include "TCDialogueManagerSubsystem.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCGameplayAbility_Attack.h"
+#include "TCInteractableActor.h"
 #include "TCItemCatalog.h"
 #include "TCRuleResolver.h"
 #include "TCServiceRegistry.h"
@@ -163,6 +164,11 @@ void ATCCharacterBase::BeginPlay()
 			TCTags::State::Prone, EGameplayTagEventType::NewOrRemoved)
 			.AddUObject(this, &ATCCharacterBase::HandleProneTagChanged);
 
+		// 死亡表现同样由 State.Dead 标签驱动：读档移除标签（复活）时自动恢复移动 / 碰撞 / 动画
+		DeadTagDelegateHandle = AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Dead, EGameplayTagEventType::NewOrRemoved)
+			.AddUObject(this, &ATCCharacterBase::HandleDeadTagChanged);
+
 		// 头顶血条必须跟着"任何来源"的生命变化刷新：旧实现只挂了受击回调，
 		// 治疗/临时生命/复活的数值改了但铭牌不动（客户端也有同样问题）。
 		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(UTCAttributeSet::GetHealthAttribute())
@@ -300,6 +306,13 @@ void ATCCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		AbilitySystemComponent->RegisterGameplayTagEvent(
 			TCTags::State::Prone, EGameplayTagEventType::NewOrRemoved).Remove(ProneTagDelegateHandle);
 		ProneTagDelegateHandle.Reset();
+	}
+
+	if (AbilitySystemComponent && DeadTagDelegateHandle.IsValid())
+	{
+		AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Dead, EGameplayTagEventType::NewOrRemoved).Remove(DeadTagDelegateHandle);
+		DeadTagDelegateHandle.Reset();
 	}
 
 	if (UWorld* World = GetWorld())
@@ -583,6 +596,60 @@ void ATCCharacterBase::HandleProneTagChanged(FGameplayTag Tag, int32 NewCount)
 	ApplyKnockedDownPose(NewCount > 0);
 }
 
+void ATCCharacterBase::HandleDeadTagChanged(FGameplayTag Tag, int32 NewCount)
+{
+	ApplyDeadState(NewCount > 0);
+}
+
+void ATCCharacterBase::ApplyDeadState(bool bDead)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		if (bDead)
+		{
+			Movement->StopMovementImmediately();
+			Movement->DisableMovement();
+		}
+		else
+		{
+			// 复活 / 读档回滚：恢复站立移动（若悬空会自然落地）
+			Movement->SetMovementMode(MOVE_Walking);
+		}
+	}
+
+	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		Capsule->SetCollisionResponseToChannel(ECC_Pawn, bDead ? ECR_Ignore : ECR_Block);
+	}
+
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (SkelMesh && SkelMesh->GetSkeletalMeshAsset() && !IsRunningDedicatedServer())
+	{
+		if (bDead)
+		{
+			// 倒地姿态交给死亡动画接管
+			ApplyKnockedDownPose(false);
+			PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01"), true);
+		}
+		else if (SkelMesh->GetAnimationMode() == EAnimationMode::AnimationSingleNode)
+		{
+			// 死亡动画是单节点冻结播放；复活时切回移动动画蓝图
+			SkelMesh->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+			ApplyKnockedDownPose(AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Prone));
+		}
+	}
+
+	RefreshOverheadPlate();
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s %s"),
+		*EntityId.ToString(), bDead ? TEXT("进入死亡状态") : TEXT("恢复存活状态"));
+}
+
 void ATCCharacterBase::ApplyKnockedDownPose(bool bKnockedDown)
 {
 	if (bKnockedDown == bKnockedDownVisual)
@@ -760,9 +827,14 @@ void ATCCharacterBase::PlayStanceTransition(bool bToCrouch)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(StanceTransitionTimer);
-		World->GetTimerManager().SetTimer(StanceTransitionTimer, [this]()
+		// docs/02 §3.3：订阅与定时器一律弱引用，禁止裸 lambda 捕获 this（角色在过渡期内被销毁会悬垂）
+		TWeakObjectPtr<ATCCharacterBase> WeakThis(this);
+		World->GetTimerManager().SetTimer(StanceTransitionTimer, [WeakThis]()
 		{
-			bIsStanceTransitioning = false;
+			if (ATCCharacterBase* Self = WeakThis.Get())
+			{
+				Self->bIsStanceTransitioning = false;
+			}
 		}, TransDuration, false);
 	}
 	else
@@ -780,22 +852,17 @@ void ATCCharacterBase::HandleDeath()
 
 	if (AbilitySystemComponent)
 	{
+		// 已处于死亡状态则不重复处理：尸体掉落只允许入账一次
+		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead))
+		{
+			return;
+		}
+
+		// 施法者阵亡：其施加在队友身上的专注效果一并结束
 		AbilitySystemComponent->RemoveAllConcentrationEffects();
+		// 标签变化 → HandleDeadTagChanged → ApplyDeadState(true)（移动 / 胶囊 / 死亡动画）
 		AbilitySystemComponent->AddLooseGameplayTag(TCTags::State::Dead);
 	}
-
-	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
-	{
-		Movement->StopMovementImmediately();
-		Movement->DisableMovement();
-	}
-
-	if (UCapsuleComponent* Capsule = GetCapsuleComponent())
-	{
-		Capsule->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	}
-
-	PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01"), true);
 
 	if (UWorld* World = GetWorld())
 	{
@@ -890,14 +957,11 @@ void ATCCharacterBase::SyncArmorClassFromEquipment()
 	const FTCEquipmentLoadout Loadout = GetWorld() && GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>()
 		? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>()->GetEquipmentLoadout(EntityId)
 		: FTCEquipmentLoadout();
-	if (Loadout.Slots.Num() == 0)
-	{
-		return;
-	}
 
+	// 装备栏清空（卸光装备）时也要回落到天然 AC，不能提前返回保留穿甲值；
+	// 兜底值同样不能用"当前 AC"，那是上一次穿甲计算的结果，会导致卸甲后 AC 卡住、盾/饰品加值重复叠加。
 	const int32 DexMod = UTCRuleResolver::GetAbilityModifierFromASC(AbilitySystemComponent, TCTags::Ability::Dexterity);
-	const int32 BaseFallback = FMath::RoundToInt(AttributeSet->GetArmorClass());
-	const int32 ComputedAC = UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, BaseFallback, ETCCoverLevel::None, nullptr);
+	const int32 ComputedAC = UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, INDEX_NONE, ETCCoverLevel::None, nullptr);
 	AttributeSet->SetArmorClass(static_cast<float>(ComputedAC));
 }
 
@@ -1102,6 +1166,27 @@ bool ATCCharacterBase::Server_ExecuteAffordance(const FTCEntityId& InteractorId,
 		return false;
 	}
 
+	// 服务端距离校验：搜刮 / 交谈 / 扒窃都要求交互者贴身（约 1 格内），客户端只表达意图
+	const bool bNeedsReach = VerbId == FName(TEXT("Loot")) || VerbId == FName(TEXT("Talk")) || VerbId == FName(TEXT("Pickpocket"));
+	if (bNeedsReach)
+	{
+		ATCCharacterBase* Interactor = nullptr;
+		if (UTCCharacterRegistrySubsystem* ReachRegistry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
+		{
+			Interactor = Cast<ATCCharacterBase>(ReachRegistry->FindCharacter(InteractorId));
+		}
+		if (!Interactor || FVector::Dist2D(GetActorLocation(), Interactor->GetActorLocation()) > ATCInteractableActor::InteractReachCm)
+		{
+			UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 距离过远，拒绝执行 %s 于 %s"),
+				*InteractorId.ToString(), *VerbId.ToString(), *EntityId.ToString());
+			if (ITCCombatFeedbackSink* ReachSink = TCGetCombatFeedbackSink(this))
+			{
+				ReachSink->PushCombatFeedback(NSLOCTEXT("TC", "InteractOutOfRangeCharacter", "距离太远，无法交互（需在 1 格内）"), true);
+			}
+			return false;
+		}
+	}
+
 	if (VerbId == FName(TEXT("Loot")) && !IsCombatAlive())
 	{
 		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
@@ -1132,11 +1217,24 @@ bool ATCCharacterBase::Server_ExecuteAffordance(const FTCEntityId& InteractorId,
 			Ledger->SetNPCAlertLevel(EntityId, ETCAlertLevel::Hostile);
 		}
 		bool bAmbushSurprise = false;
-		if (UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
+		if (UTCCharacterRegistrySubsystem* AmbushRegistry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
 		{
-			if (const ATCCharacterBase* Attacker = Cast<ATCCharacterBase>(Registry->FindCharacter(InteractorId)))
+			if (const ATCCharacterBase* Attacker = Cast<ATCCharacterBase>(AmbushRegistry->FindCharacter(InteractorId)))
 			{
+				// 偷袭成立需要"潜行姿态 + 目标此刻看不见攻击者"：蹲着当面动手不算偷袭
 				bAmbushSurprise = Attacker->IsStealthMode();
+				if (bAmbushSurprise)
+				{
+					if (ITCGridQueryService* StealthGrid = TCGetGridQueryService(this))
+					{
+						const FTCStealthVisionResult TargetVision = StealthGrid->QueryStealthDetection(
+							GetActorLocation(), GetActorForwardVector(), Attacker->GetActorLocation());
+						if (TargetVision.bDetected && TargetVision.DistanceCm <= 500.f)
+						{
+							bAmbushSurprise = false;
+						}
+					}
+				}
 			}
 		}
 		if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))

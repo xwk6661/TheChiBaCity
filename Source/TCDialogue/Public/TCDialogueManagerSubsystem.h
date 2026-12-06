@@ -50,6 +50,11 @@ public:
 
 	bool IsDialogueActive() const { return ClientView.bIsActive; }
 
+	/** 对话决策者（发起对话的小队角色）；选择 / 推进 / 结束 / 辅助只允许它的操控者执行 */
+	bool IsDecisionOwner(const FTCEntityId& CharacterId) const { return DecisionOwner.IsValid() && DecisionOwner == CharacterId; }
+
+	FTCEntityId GetDecisionOwner() const { return DecisionOwner; }
+
 	/** 仅 Server：开关检定前辅助（Help / Guidance） */
 	bool ToggleAssist(FName AssistId, const FTCEntityId& RequesterId);
 
@@ -106,4 +111,13 @@ private:
 
 	/** 各白色检定曾使用过的辅助（用于第 4 条解锁通道） */
 	TMap<FName, TSet<FName>> UsedAssistsByCheck;
+
+	/**
+	 * 读档恢复：存档保存于对话进行中时暂存的 SUDS 进度。
+	 * 读档时通常没有打开的对话，故先暂存，等同一段对话由同一发起者再次开始时跳回当时节点。
+	 */
+	bool bHasPendingRestore = false;
+	FName PendingRestoreDialogueId;
+	FTCEntityId PendingRestoreOwner;
+	TSharedPtr<struct FSUDSDialogueState> PendingRestoreState;
 };

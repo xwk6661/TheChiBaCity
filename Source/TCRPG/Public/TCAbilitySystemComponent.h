@@ -40,10 +40,23 @@ public:
 	/** 在指定相位结算；到期条目由服务端移除 Infinite GE 并自动复制到客户端 */
 	int32 TickTurnEffects(ETCTurnTickPhase Phase, const FTCEntityId& ActiveEntityId);
 
-	/** 专注被打断：移除全部 bIsConcentration 的 Active GE */
+	/**
+	 * 专注被打断/主动结束：移除本 ASC 上全部 bIsConcentration 的 Active GE，
+	 * 并以本实体为来源，清掉挂在其他 ASC 上的专注效果（如祝福术登记在每个队友 ASC 上）。
+	 */
 	int32 RemoveAllConcentrationEffects();
 
+	/** 移除由指定来源施加在本 ASC 上的专注效果 */
+	int32 RemoveConcentrationEffectsFrom(const FTCEntityId& InSourceId);
+
+	/** 清空本 ASC 登记的全部回合状态（专注 + 非专注），用于战斗结束/读档回滚 */
+	int32 RemoveAllTurnEffects();
+
 	int32 GetActiveTurnEffectCount() const { return TurnEffects.Num(); }
+
+	/** 本 ASC 所属实体（注册表登记时回填），用于跨 ASC 按来源清理专注 */
+	void SetOwnerEntityId(const FTCEntityId& InEntityId) { OwnerEntityId = InEntityId; }
+	const FTCEntityId& GetOwnerEntityId() const { return OwnerEntityId; }
 
 	const TArray<FTCRegisteredTurnEffect>& GetTurnEffects() const { return TurnEffects; }
 
@@ -90,9 +103,15 @@ public:
 	FName GetPendingActionContext() const { return PendingActionContext; }
 
 private:
+	/** 移除单条登记的回合状态：句柄 + 授予标签双保险，并广播 StatusChanged(0) */
+	void RemoveRegisteredTurnEffect(int32 Index);
+
 	FTCEntityId PendingCombatTarget;
 	FName PendingCombatAbilityId;
 	FName PendingActionContext;
+
+	UPROPERTY()
+	FTCEntityId OwnerEntityId;
 
 	UPROPERTY()
 	TArray<FTCRegisteredTurnEffect> TurnEffects;

@@ -7,6 +7,8 @@
 #include "TCGameplayTags.h"
 #include "TCCoreTypes.h"
 #include "TCLog.h"
+#include "TCSaveSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "GameplayEffectExtension.h"
 #include "Net/UnrealNetwork.h"
 
@@ -225,15 +227,27 @@ void UTCAttributeSet::CheckConcentrationSave(float Damage)
 
 	const int32 SaveDC = FMath::Max(10, FMath::FloorToInt(Damage / 2.f));
 	const int32 ConMod = UTCDnDRuleLibrary::GetAbilityModifier(FMath::RoundToInt(GetConstitution()));
+
+	// 确定性口径（docs/03 §5）：存档种子 + 受伤者 GUID +（受伤后 HP、DC）。
+	// 同档同状态结果可复现，换档换骰面；不再使用与存档无关的固定种子。
+	int64 SaveSeed = 0;
+	if (const UGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr)
+	{
+		if (const UTCSaveSubsystem* SaveSubsystem = GameInstance->GetSubsystem<UTCSaveSubsystem>())
+		{
+			SaveSeed = SaveSubsystem->GetSaveSeed();
+		}
+	}
+	const FName SaveContext(*FString::Printf(TEXT("ConcentrationSave:%d:%d"),
+		FMath::RoundToInt(GetHealth() * 100.f), SaveDC));
 	const int64 Seed = FTCDeterministicRandom::MakeSeed(
-		static_cast<int64>(FMath::RoundToInt(GetHealth() * 100.f)),
-		FGuid(0xC0C0, 0x1234, 0x5678, static_cast<uint32>(SaveDC)),
-		FName(TEXT("ConcentrationSave")));
+		SaveSeed ^ static_cast<int64>(SaveDC), ASC->GetOwnerEntityId().DeterministicGuid, SaveContext);
 	const int32 Roll = FTCDeterministicRandom::RollDie(20, Seed);
 	const int32 Total = Roll + ConMod;
 
 	if (Total < SaveDC)
 	{
+		// 跨 ASC 清理：祝福术等登记在队友 ASC 上的专注效果一并移除
 		const int32 Removed = ASC->RemoveAllConcentrationEffects();
 		if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration))
 		{

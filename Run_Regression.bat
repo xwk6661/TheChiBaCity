@@ -21,6 +21,18 @@ if not defined UE_ENGINE_ROOT (
 set "ENGINE_CMD=%UE_ENGINE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
 set "PROJECT_PATH=%~dp0TheChiBaCity.uproject"
 
+rem 先过 .sud 对话脚本 Lint（毫秒级），再启动引擎跑逻辑回归
+where python >nul 2>nul
+if errorlevel 1 (
+    echo [WARN] 未找到 python，跳过 .sud 对话脚本 Lint
+) else (
+    python "%~dp0Scripts\lint_suds.py"
+    if errorlevel 1 (
+        echo [FAIL] .sud 对话脚本 Lint 未通过，回归中止
+        exit /b 5
+    )
+)
+
 echo [运行] TC 回归套件（规则数学 / 吸格 / 存档 / 关卡烘焙）
 "%ENGINE_CMD%" "%PROJECT_PATH%" -game -nullrhi -unattended -nosplash -stdout -TCRunRegression
 set "RESULT=%ERRORLEVEL%"

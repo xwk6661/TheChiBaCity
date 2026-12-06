@@ -152,8 +152,15 @@ class TCCORE_API ITCInteractable
 public:
 	virtual TArray<FTCAffordanceOption> GetAffordanceOptions(const FTCEntityId& InteractorId) const = 0;
 
-	/** 仅 Server 校验合法性并执行 */
+	/** 仅 Server 校验合法性并执行（含交互距离与行动经济校验） */
 	virtual bool Server_ExecuteAffordance(const FTCEntityId& InteractorId, FName VerbId) = 0;
+
+	/**
+	 * 由法术 / 环境效果触发的动词（如烈火瓶引燃范围内的油桶）。
+	 * 与 Server_ExecuteAffordance 的区别：不做交互距离与行动经济校验——触发者已为法术付出代价，
+	 * 且效果来自世界而非角色亲手交互。默认不支持，返回 false。
+	 */
+	virtual bool ApplyEnvironmentalEffect(FName VerbId, const FTCEntityId& InstigatorId) { return false; }
 };
 
 /** 战斗参与者抽象（TCCombat 不反向依赖 TCInteraction，只依赖本接口 + IAbilitySystemInterface） */

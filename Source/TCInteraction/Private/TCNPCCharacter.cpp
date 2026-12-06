@@ -76,6 +76,13 @@ void ATCNPCCharacter::Tick(float DeltaSeconds)
 		}
 
 		const float DistSq = FVector::DistSquared2D(Candidate->GetActorLocation(), GetActorLocation());
+
+		// 守卫不会隔空盯着一个没被发现的潜行者：只有贴脸（CloseAwarenessCm 内）才会引起转身
+		if (Candidate->IsStealthMode() && DistSq > FMath::Square(CloseAwarenessCm))
+		{
+			continue;
+		}
+
 		if (DistSq < NearestDistSq)
 		{
 			NearestDistSq = DistSq;

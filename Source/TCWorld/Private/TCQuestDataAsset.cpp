@@ -14,3 +14,8 @@ FName UTCQuestDataAsset::GetFirstStageId() const
 {
 	return Stages.Num() > 0 ? Stages[0].StageId : NAME_None;
 }
+
+const FTCQuestStage* UTCQuestDataAsset::GetFinalStage() const
+{
+	return Stages.Num() > 0 ? &Stages.Last() : nullptr;
+}

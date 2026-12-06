@@ -96,8 +96,10 @@ def load_class(path):
 
 
 CLS_GRID_VOLUME = load_class("/Script/TCGrid.TCGridVolume")
+CLS_DIFFICULT_ZONE = load_class("/Script/TCGrid.TCDifficultTerrainZone")
 CLS_INTERACTABLE = load_class("/Script/TCInteraction.TCInteractableActor")
 CLS_DOOR = load_class("/Script/TCInteraction.TCDoorActor")
+CLS_EXIT_ZONE = load_class("/Script/TCInteraction.TCExitZone")
 CLS_PARTY = load_class("/Script/TCInteraction.TCPartyCharacter")
 CLS_NPC = load_class("/Script/TCInteraction.TCNPCCharacter")
 
@@ -281,6 +283,33 @@ def build_cover():
     log("掩体分级完成")
 
 
+def build_difficult_terrain():
+    """泥泞洼地：通往铁门的必经地面上的一处积水，进入该格消耗双倍移动力。
+
+    分两层实现，互不干扰：
+      1. 可视地表：4cm 厚的薄水片，NoCollision —— 只负责"看起来踩进了水里"，
+         不进碰撞、不影响 NavMesh，也不会被网格烘焙当成新的站立面。
+      2. 语义标记：ATCDifficultTerrainZone（盒体同样 NoCollision），由网格子系统在烘焙后
+         反查归属格并置 bDifficultTerrain，寻路与可达范围据此把进入代价 ×2。
+    """
+    puddle_center = unreal.Vector(600, 500, 0)
+    puddle_size = (450, 300)
+
+    spawn_box("Env_MudPuddle_00", unreal.Vector(puddle_center.x, puddle_center.y, 2),
+              (puddle_size[0], puddle_size[1], 4), "00_Terrain_And_Floors",
+              material=_mat_water, collision="NoCollision", affect_nav=False)
+
+    zone = actor_subsystem.spawn_actor_from_class(CLS_DIFFICULT_ZONE,
+                                                  unreal.Vector(puddle_center.x, puddle_center.y, 50),
+                                                  unreal.Rotator(0, 0, 0))
+    zone.set_actor_label("DifficultZone_MudPuddle")
+    zone.set_folder_path("03_Volumes_And_Lighting")
+    zone.set_editor_property("bMarkDifficult", True)
+    # 盒体默认半长 (225,150,100) = 450x300x200，正好盖住水片；Z 覆盖地面层
+    zone.set_actor_scale3d(unreal.Vector(1.0, 1.0, 1.0))
+    log("困难地形（泥泞洼地）完成：可视水片 + 语义标记区")
+
+
 def build_destructibles():
     # 可破坏油桶（交互物 + 锈蚀金属圆柱），落在地板内部避免边缘悬空
     barrel = spawn_entity(CLS_INTERACTABLE, "Prop_OilBarrel_01",
@@ -325,7 +354,7 @@ def build_doors():
         spawn_box("Env_SideDoorPost_%02d" % idx, unreal.Vector(-900, 700 + dy, 120), (35, 35, 240),
                   "04_Gameplay_Entities", material=_mat_brick, collision="NoCollision", affect_nav=False)
 
-    # 主线铁门（防逃课：禁撬，必须钥匙）
+    # 主线铁门（防逃课：禁撬，必须钥匙；或由守卫口头放行 DockGate_Passed 直接通行——社交路线）
     gate = spawn_entity(CLS_DOOR, "Gate_Dock_01",
                         ground(unreal.Vector(1000, 800, 0), 130.0), "04_Gameplay_Entities", "Gate_Dock_01")
     if _mat_steel:
@@ -335,13 +364,40 @@ def build_doors():
     gate.set_editor_property("bAllowLockpick", False)
     gate.set_editor_property("RequiredKeyId", unreal.Name("Key_DockGate"))
     gate.set_editor_property("UnlockFact", unreal.Name("DockGate_Open"))
+    gate.set_editor_property("AdditionalUnlockFacts", [unreal.Name("DockGate_Passed")])
     gate.set_editor_property("DisplayName", unreal.Text("码头铁门"))
 
     # 铁门门柱
     for idx, dy in enumerate((-135, 135)):
         spawn_box("Env_GatePillar_%02d" % idx, unreal.Vector(1000, 800 + dy, 145), (50, 50, 290),
                   "04_Gameplay_Entities", material=_mat_brick, collision="NoCollision", affect_nav=False)
-    log("门禁完成（侧门可撬 / 铁门禁撬）")
+    log("门禁完成（侧门可撬 / 铁门禁撬 / 放行可通行）")
+
+
+def build_exit():
+    """铁门东侧的角落围成"门内区域"，唯一入口是铁门本身；出口触发区给出切片真正的终点。
+
+    没有这一步时铁门只是敞开码头上的一个孤立道具，两侧都能绕行，开门后也没有任何后续。
+    """
+    # 南侧围栏：沿格线 Y=750 铺（不切入战斗格中心，烘焙格数保持不变），从门扇东沿接到地板东缘。
+    # 门扇南端（Y=700）到围栏（Y=740）之间留 40cm，窄于角色胶囊，NavMesh 也不会生成，实际不可通行。
+    spawn_box("Env_ExitFence_00", unreal.Vector(1105, 750, 130), (190, 20, 260),
+              "04_Gameplay_Entities", material=_mat_wood_oak)
+    # 门缝装饰柱（无碰撞）：补上视觉上的 40cm 缝，不让围栏看起来"漏了一截"
+    spawn_box("Env_ExitFencePost_00", unreal.Vector(1000, 720, 130), (40, 40, 260),
+              "04_Gameplay_Entities", material=_mat_wood_oak, collision="NoCollision", affect_nav=False)
+
+    # 出口触发区：小队成员进入且 DockGate_Open 成立即通关
+    exit_zone = spawn_entity(CLS_EXIT_ZONE, "Exit_DockGate",
+                             unreal.Vector(1100, 825, 90), "04_Gameplay_Entities", "Exit_DockGate")
+    exit_zone.set_editor_property("DisplayName", unreal.Text("码头闸口"))
+    exit_zone.set_editor_property("RequiredFact", unreal.Name("DockGate_Open"))
+    exit_zone.set_editor_property("CompletionFact", unreal.Name("VS_DockGate_Cleared"))
+    try:
+        exit_zone.trigger_box.set_box_extent(unreal.Vector(100.0, 75.0, 90.0))
+    except Exception as exc:  # noqa: BLE001
+        log("出口触发盒尺寸设置告警：%s" % exc)
+    log("出口区完成（围栏 + 触发区 Exit_DockGate）")
 
 
 def build_volumes_and_lighting():
@@ -487,8 +543,10 @@ def main():
     ensure_level()
     build_terrain()
     build_cover()
+    build_difficult_terrain()
     build_destructibles()
     build_doors()
+    build_exit()
     build_volumes_and_lighting()
     build_entities()
     build_probe_cameras()

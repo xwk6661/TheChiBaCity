@@ -3,6 +3,7 @@
 #include "TCGridSubsystem.h"
 #include "TCGridPathfinder.h"
 #include "TCGridVolume.h"
+#include "TCDifficultTerrainZone.h"
 #include "TCTacticalVisionService.h"
 #include "TCServiceRegistry.h"
 #include "TCLog.h"
@@ -96,6 +97,7 @@ void UTCGridSubsystem::ClearAllCells()
 	ColumnIndex.Reset();
 	ReservedCells.Reset();
 	GridLinks.Reset();
+	ZoneMarkedCells.Reset();
 	BakedCellCount = 0;
 }
 
@@ -219,6 +221,72 @@ void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm
 		Created, Cells.Num(), *Bounds.ToString());
 
 	BakedCellCount += Created;
+
+	// 区先注册、格后烘焙：这一步把先前登记的困难地形区补打到新格上
+	ApplyDifficultTerrainZones();
+}
+
+void UTCGridSubsystem::RegisterDifficultZone(ATCDifficultTerrainZone* Zone)
+{
+	if (!IsValid(Zone))
+	{
+		return;
+	}
+
+	DifficultZones.AddUnique(Zone);
+	ApplyDifficultTerrainZones();
+}
+
+void UTCGridSubsystem::UnregisterDifficultZone(ATCDifficultTerrainZone* Zone)
+{
+	DifficultZones.Remove(Zone);
+	ApplyDifficultTerrainZones();
+}
+
+void UTCGridSubsystem::ApplyDifficultTerrainZones()
+{
+	// 只清理"上一轮由区打上的标"，不碰 AddCell 显式指定的困难格（回归用例会自己造困难格）
+	for (const FTCCellCoord& Coord : ZoneMarkedCells)
+	{
+		if (FTCGridCellData* Cell = Cells.Find(Coord))
+		{
+			Cell->bDifficultTerrain = false;
+		}
+	}
+	ZoneMarkedCells.Reset();
+
+	for (TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
+	{
+		for (const TObjectPtr<ATCDifficultTerrainZone>& Zone : DifficultZones)
+		{
+			if (!IsValid(Zone) || !Zone->bMarkDifficult)
+			{
+				continue;
+			}
+
+			if (Zone->ContainsCellCenter(Pair.Value.Center, Pair.Value.FloorZ))
+			{
+				Pair.Value.bDifficultTerrain = true;
+				ZoneMarkedCells.Add(Pair.Key);
+				break;
+			}
+		}
+	}
+
+	UE_LOG(LogTCGrid, Log, TEXT("[Grid] 困难地形区 %d 个，标定格 %d 个"), DifficultZones.Num(), ZoneMarkedCells.Num());
+}
+
+int32 UTCGridSubsystem::GetDifficultCellCount() const
+{
+	int32 Count = 0;
+	for (const TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
+	{
+		if (Pair.Value.bWalkable && Pair.Value.bDifficultTerrain)
+		{
+			++Count;
+		}
+	}
+	return Count;
 }
 
 const FTCGridCellData* UTCGridSubsystem::GetCell(const FTCCellCoord& Coord) const
@@ -362,7 +430,12 @@ void UTCGridSubsystem::GetNeighbors(const FTCCellCoord& Coord, TArray<FTCGridNei
 
 		FTCGridNeighbor Neighbor;
 		Neighbor.Coord = TargetCell->Coord;
-		Neighbor.CostUnits = bDiagonal ? TCGridConstants::StepCostDiagonal : TCGridConstants::StepCostOrthogonal;
+		// 困难地形：进入该格消耗双倍移动力（5e）。这里只翻倍"进入"的基础步距，
+		// 爬坡附加代价按原值叠加——否则爬一层泥坡会被罚两次。
+		const int32 BaseStepCost = bDiagonal ? TCGridConstants::StepCostDiagonal : TCGridConstants::StepCostOrthogonal;
+		Neighbor.CostUnits = TargetCell->bDifficultTerrain
+			? BaseStepCost * TCGridConstants::DifficultTerrainCostMultiplier
+			: BaseStepCost;
 		Neighbor.ClimbBonus = ClimbBonus;
 		OutNeighbors.Add(Neighbor);
 	}
@@ -747,6 +820,13 @@ TArray<FTCCellCoord> UTCGridSubsystem::QueryAoECells(const FTCCellCoord& Origin,
 	for (const TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
 	{
 		const FTCCellCoord& Coord = Pair.Key;
+
+		// AoE 只作用于目标格所在的层：楼下的爆炸不会波及头顶高台上的格子
+		if (Coord.Layer != Target.Layer)
+		{
+			continue;
+		}
+
 		const int32 Dx = Coord.X - Target.X;
 		const int32 Dy = Coord.Y - Target.Y;
 		const float DistanceCells = FMath::Sqrt(static_cast<float>(Dx * Dx + Dy * Dy));

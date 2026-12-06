@@ -521,6 +521,13 @@ namespace TCCombatVFX
 			0.35f, FLinearColor(1.f, 0.55f, 0.14f, 1.f), 235.f);
 	}
 
+	void PlayPoisonVialThrow(const UObject* WorldContext, const FVector& From, const FVector& To)
+	{
+		// 毒瓶更小更轻：飞行略短、爆点半径收一档，视觉上与烈火瓶区分开（不吃火焰色）
+		PlayProjectile(WorldContext, From + FVector(0.f, 0.f, 70.f), To + FVector(0.f, 0.f, 18.f),
+			0.3f, FLinearColor(0.35f, 0.95f, 0.45f, 1.f), 170.f);
+	}
+
 	void PlayRangedBolt(const UObject* WorldContext, const FVector& From, const FVector& To, bool bCritical)
 	{
 		(void)bCritical;

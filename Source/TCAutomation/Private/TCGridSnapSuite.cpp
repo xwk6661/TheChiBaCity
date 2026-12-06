@@ -108,9 +108,45 @@ bool UTCGridSnapSuite::RunSuite(UWorld* World, FString& OutDetails)
 
 	Grid->ReleaseCombatOccupancyForEncounter({ HighCandidate.EntityId });
 
+	// 困难地形：进入该格消耗双倍移动力（泥泞/积水）。用远端独立点阵，避开关卡真实烘焙格。
+	{
+		constexpr int32 DiffX = BaseX + 10;
+		const FTCCellCoord NormalCell(DiffX, BaseY, 0);
+		const FTCCellCoord MudCell(DiffX + 1, BaseY, 0);
+		Grid->AddCell(NormalCell,
+			FVector((DiffX + 0.5f) * TCGridConstants::CellSizeCm, (BaseY + 0.5f) * TCGridConstants::CellSizeCm, 0.f),
+			0.f, true, false);
+		Grid->AddCell(MudCell,
+			FVector((DiffX + 1 + 0.5f) * TCGridConstants::CellSizeCm, (BaseY + 0.5f) * TCGridConstants::CellSizeCm, 0.f),
+			0.f, true, true);
+
+		const FTCGridPathResult MudPath = Grid->FindPath(NormalCell, MudCell, 60, Filter);
+		Check(MudPath.bSuccess, TEXT("困难地形寻路失败"));
+		Check(MudPath.TotalCostUnits == 2 * TCGridConstants::StepCostOrthogonal,
+			FString::Printf(TEXT("进入困难格代价应为 %d，实际 %d"),
+				2 * TCGridConstants::StepCostOrthogonal, MudPath.TotalCostUnits));
+
+		// 可达范围同步收紧：15 单位预算走不进困难格，20 单位刚好够
+		const TArray<FTCReachableCellInfo> TightReach = Grid->QueryReachableCells(NormalCell, 15, Filter);
+		bool bTightContainsMud = false;
+		for (const FTCReachableCellInfo& Info : TightReach)
+		{
+			bTightContainsMud |= (Info.Cell == MudCell);
+		}
+		Check(!bTightContainsMud, TEXT("15 单位预算不应够到困难格（可达范围未吃双倍代价）"));
+
+		const TArray<FTCReachableCellInfo> LooseReach = Grid->QueryReachableCells(NormalCell, 20, Filter);
+		bool bLooseContainsMud = false;
+		for (const FTCReachableCellInfo& Info : LooseReach)
+		{
+			bLooseContainsMud |= (Info.Cell == MudCell);
+		}
+		Check(bLooseContainsMud, TEXT("20 单位预算应够到困难格"));
+	}
+
 	if (Failures.Num() == 0)
 	{
-		OutDetails = FString::Printf(TEXT("吸格互斥 3 人通过；对角路径 %d 段/代价 %d；跨层与不可通行反向拦截通过"),
+		OutDetails = FString::Printf(TEXT("吸格互斥 3 人通过；对角路径 %d 段/代价 %d；困难地形双倍代价与可达收紧通过；跨层与不可通行反向拦截通过"),
 			Path.Path.Num(), Path.TotalCostUnits);
 		return true;
 	}

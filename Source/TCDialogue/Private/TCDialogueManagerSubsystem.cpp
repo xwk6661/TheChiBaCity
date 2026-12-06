@@ -4,16 +4,17 @@
 #include "TCDialogueParticipantBridge.h"
 #include "TCDialogueCheckTable.h"
 #include "TCWorldLedgerSubsystem.h"
+#include "TCSaveSubsystem.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
 #include "TCDeterministicRandom.h"
 #include "TCLog.h"
+#include "Engine/GameInstance.h"
 #include "SUDSDialogue.h"
 #include "SUDSScript.h"
 #include "SUDSScriptEdge.h"
 #include "SUDSValue.h"
 #include "Dom/JsonObject.h"
-#include "JsonObjectConverter.h"
 #include "Engine/World.h"
 
 namespace
@@ -35,6 +36,185 @@ namespace
 		default:
 			return NAME_None;
 		}
+	}
+
+	// FSUDSValue 是 union + TOptional 的非反射结构：FJsonObjectConverter 导不出任何字段，
+	// 读回时整段 SudsState 解析失败、对话进度从未被恢复过。这里按类型显式展开。
+	TSharedRef<FJsonValue> SudsValueToJson(const FSUDSValue& Value)
+	{
+		TSharedRef<FJsonObject> ValueJson = MakeShared<FJsonObject>();
+		switch (Value.GetType())
+		{
+		case ESUDSValueType::Int:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Int"));
+			ValueJson->SetNumberField(TEXT("Value"), Value.GetIntValue());
+			break;
+		case ESUDSValueType::Float:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Float"));
+			ValueJson->SetNumberField(TEXT("Value"), Value.GetFloatValue());
+			break;
+		case ESUDSValueType::Boolean:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Boolean"));
+			ValueJson->SetBoolField(TEXT("Value"), Value.GetBooleanValue());
+			break;
+		case ESUDSValueType::Gender:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Gender"));
+			ValueJson->SetNumberField(TEXT("Value"), static_cast<int32>(Value.GetGenderValue()));
+			break;
+		case ESUDSValueType::Text:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Text"));
+			ValueJson->SetStringField(TEXT("Value"), Value.GetTextValue().ToString());
+			break;
+		case ESUDSValueType::Name:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Name"));
+			ValueJson->SetStringField(TEXT("Value"), Value.GetNameValue().ToString());
+			break;
+		case ESUDSValueType::Variable:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Variable"));
+			ValueJson->SetStringField(TEXT("Value"), Value.GetVariableNameValue().ToString());
+			break;
+		default:
+			ValueJson->SetStringField(TEXT("Type"), TEXT("Empty"));
+			break;
+		}
+		return MakeShared<FJsonValueObject>(ValueJson);
+	}
+
+	void JsonToSudsValue(const TSharedPtr<FJsonObject>& ValueJson, FSUDSValue& OutValue)
+	{
+		OutValue = FSUDSValue();
+		if (!ValueJson.IsValid())
+		{
+			return;
+		}
+
+		FString Type;
+		ValueJson->TryGetStringField(TEXT("Type"), Type);
+		double NumberValue = 0.0;
+		bool bBoolValue = false;
+		FString TextValue;
+		if (Type == TEXT("Int"))
+		{
+			ValueJson->TryGetNumberField(TEXT("Value"), NumberValue);
+			OutValue = FSUDSValue(static_cast<int32>(NumberValue));
+		}
+		else if (Type == TEXT("Float"))
+		{
+			ValueJson->TryGetNumberField(TEXT("Value"), NumberValue);
+			OutValue = FSUDSValue(static_cast<float>(NumberValue));
+		}
+		else if (Type == TEXT("Boolean"))
+		{
+			ValueJson->TryGetBoolField(TEXT("Value"), bBoolValue);
+			OutValue = FSUDSValue(bBoolValue);
+		}
+		else if (Type == TEXT("Gender"))
+		{
+			ValueJson->TryGetNumberField(TEXT("Value"), NumberValue);
+			OutValue = FSUDSValue(static_cast<ETextGender>(static_cast<int32>(NumberValue)));
+		}
+		else if (Type == TEXT("Text"))
+		{
+			ValueJson->TryGetStringField(TEXT("Value"), TextValue);
+			OutValue = FSUDSValue(FText::FromString(TextValue));
+		}
+		else if (Type == TEXT("Name"))
+		{
+			ValueJson->TryGetStringField(TEXT("Value"), TextValue);
+			OutValue = FSUDSValue(FName(*TextValue), false);
+		}
+		else if (Type == TEXT("Variable"))
+		{
+			ValueJson->TryGetStringField(TEXT("Value"), TextValue);
+			OutValue = FSUDSValue(FName(*TextValue), true);
+		}
+	}
+
+	TSharedRef<FJsonObject> SudsStateToJson(const FSUDSDialogueState& State)
+	{
+		TSharedRef<FJsonObject> StateJson = MakeShared<FJsonObject>();
+		StateJson->SetStringField(TEXT("TextNodeID"), State.GetTextNodeID());
+
+		TSharedRef<FJsonObject> VariablesJson = MakeShared<FJsonObject>();
+		for (const TPair<FName, FSUDSValue>& Pair : State.GetVariables())
+		{
+			VariablesJson->SetField(Pair.Key.ToString(), SudsValueToJson(Pair.Value));
+		}
+		StateJson->SetObjectField(TEXT("Variables"), VariablesJson);
+
+		TArray<TSharedPtr<FJsonValue>> ChoicesJson;
+		for (const FString& Choice : State.GetChoicesTaken())
+		{
+			ChoicesJson.Add(MakeShared<FJsonValueString>(Choice));
+		}
+		StateJson->SetArrayField(TEXT("ChoicesTaken"), ChoicesJson);
+
+		TArray<TSharedPtr<FJsonValue>> ReturnStackJson;
+		for (const FString& GosubId : State.GetReturnStack())
+		{
+			ReturnStackJson.Add(MakeShared<FJsonValueString>(GosubId));
+		}
+		StateJson->SetArrayField(TEXT("ReturnStack"), ReturnStackJson);
+
+		return StateJson;
+	}
+
+	TSharedPtr<FSUDSDialogueState> JsonToSudsState(const TSharedPtr<FJsonObject>& StateJson)
+	{
+		if (!StateJson.IsValid())
+		{
+			return nullptr;
+		}
+
+		FString NodeId;
+		StateJson->TryGetStringField(TEXT("TextNodeID"), NodeId);
+
+		TMap<FName, FSUDSValue> Variables;
+		const TSharedPtr<FJsonObject>* VariablesJson = nullptr;
+		if (StateJson->TryGetObjectField(TEXT("Variables"), VariablesJson) && VariablesJson && (*VariablesJson).IsValid())
+		{
+			for (TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*VariablesJson)->Values)
+			{
+				const TSharedPtr<FJsonObject>* ValueJson = nullptr;
+				FSUDSValue Parsed;
+				// 旧档里变量被导出成空字符串：按"未设置"处理，至少节点与已选项还能恢复
+				if (Pair.Value.IsValid() && Pair.Value->TryGetObject(ValueJson) && ValueJson)
+				{
+					JsonToSudsValue(*ValueJson, Parsed);
+				}
+				Variables.Add(FName(*Pair.Key), Parsed);
+			}
+		}
+
+		auto ReadStringArray = [&StateJson](const FString& FieldName, TArray<FString>& OutValues)
+		{
+			const TArray<TSharedPtr<FJsonValue>>* ArrayJson = nullptr;
+			if (!StateJson->TryGetArrayField(FieldName, ArrayJson) || !ArrayJson)
+			{
+				return;
+			}
+			for (const TSharedPtr<FJsonValue>& Item : *ArrayJson)
+			{
+				FString Text;
+				if (Item.IsValid() && Item->TryGetString(Text))
+				{
+					OutValues.Add(Text);
+				}
+			}
+		};
+
+		TArray<FString> ChoicesTaken;
+		ReadStringArray(TEXT("ChoicesTaken"), ChoicesTaken);
+		TArray<FString> ReturnStack;
+		ReadStringArray(TEXT("ReturnStack"), ReturnStack);
+
+		TSet<FString> ChoiceSet;
+		for (const FString& Choice : ChoicesTaken)
+		{
+			ChoiceSet.Add(Choice);
+		}
+
+		return MakeShared<FSUDSDialogueState>(NodeId, Variables, ChoiceSet, ReturnStack);
 	}
 }
 
@@ -157,6 +337,16 @@ bool UTCDialogueManagerSubsystem::StartDialogue(USUDSScript* Script, FName Dialo
 	ActiveAssists.Reset();
 
 	Dialogue->Start();
+
+	// 读档恢复：存档保存于本段对话进行中时，跳回保存时的节点（而不是从头开始）
+	if (bHasPendingRestore && Dialogue && PendingRestoreState.IsValid()
+		&& PendingRestoreDialogueId == DialogueId && PendingRestoreOwner.Id == InitiatorId.Id)
+	{
+		Dialogue->RestoreSavedState(*PendingRestoreState);
+		bHasPendingRestore = false;
+		PendingRestoreState.Reset();
+		UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 已恢复到存档时的对话节点：%s"), *DialogueId.ToString());
+	}
 
 	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 开始对话 %s（发起者 %s，说话者 %s）"),
 		*DialogueId.ToString(), *InitiatorId.ToString(), *SpeakerId.ToString());
@@ -488,7 +678,8 @@ void UTCDialogueManagerSubsystem::HandleDialogueEvent(FName EventName, const TAr
 		if (ITCCombatTriggerService* CombatTrigger = TCGetCombatTriggerService(this))
 		{
 			UE_LOG(LogTCDialogue, Log, TEXT("[DialogueEvent] TriggerEncounter %s"), *EncounterId.ToString());
-			CombatTrigger->TriggerEncounter(EncounterId, DecisionOwner, true);
+			// 由对话引发的遭遇不构成偷袭：双方都清楚要动手，任何一方都不受惊
+			CombatTrigger->TriggerEncounter(EncounterId, DecisionOwner, false);
 		}
 	}
 }
@@ -554,10 +745,21 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 
 			FTCRollResult Result = Rules->ExecuteDeterministicRoll(Request);
 
-			// Guidance 附加 1d4 独立确定性子骰
+			// Guidance 附加 1d4 独立确定性子骰（确定性口径：同样派生自存档种子，换档换骰）
 			if (Def->bAllowAssist && ActiveAssists.Contains(AssistGuidance))
 			{
-				const int64 BaseSeed = FTCDeterministicRandom::MakeSeed(0, RequesterId.DeterministicGuid, Request.ContextSeedKey);
+				int64 SaveSeed = 0;
+				if (const UWorld* SeedWorld = GetWorld())
+				{
+					if (const UGameInstance* GameInstance = SeedWorld->GetGameInstance())
+					{
+						if (const UTCSaveSubsystem* SaveSubsystem = GameInstance->GetSubsystem<UTCSaveSubsystem>())
+						{
+							SaveSeed = SaveSubsystem->GetSaveSeed();
+						}
+					}
+				}
+				const int64 BaseSeed = FTCDeterministicRandom::MakeSeed(SaveSeed, RequesterId.DeterministicGuid, Request.ContextSeedKey);
 				const int64 GuidanceSeed = FTCDeterministicRandom::DeriveSubSeed(BaseSeed, AssistGuidance);
 				const int32 GuidanceDie = FTCDeterministicRandom::RollDie(4, GuidanceSeed);
 				Result.BonusDieTotal += GuidanceDie;
@@ -604,7 +806,8 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 				{
 					if (!CombatTrigger->IsEntityInCombat(RequesterId))
 					{
-						CombatTrigger->TriggerEncounter(Def->FailureEncounterId, RequesterId, true);
+						// 红检定失败：守卫当面翻脸动手，不属于偷袭，任何一方都不受惊
+					CombatTrigger->TriggerEncounter(Def->FailureEncounterId, RequesterId, false);
 					}
 				}
 			}
@@ -747,11 +950,7 @@ bool UTCDialogueManagerSubsystem::ExportSaveSection(TSharedPtr<FJsonObject>& Out
 	if (Dialogue)
 	{
 		const FSUDSDialogueState State = Dialogue->GetSavedState();
-		TSharedRef<FJsonObject> StateJson = MakeShared<FJsonObject>();
-		if (FJsonObjectConverter::UStructToJsonObject(FSUDSDialogueState::StaticStruct(), &State, StateJson))
-		{
-			Section->SetObjectField(TEXT("SudsState"), StateJson);
-		}
+		Section->SetObjectField(TEXT("SudsState"), SudsStateToJson(State));
 	}
 
 	OutSection = Section;
@@ -767,22 +966,49 @@ bool UTCDialogueManagerSubsystem::ImportSaveSection(const TSharedPtr<FJsonObject
 
 	FString DialogueId;
 	FString DecisionOwnerString;
+	bool bWasActive = false;
 	InSection->TryGetStringField(TEXT("DialogueId"), DialogueId);
 	InSection->TryGetStringField(TEXT("DecisionOwner"), DecisionOwnerString);
+	InSection->TryGetBoolField(TEXT("bIsActive"), bWasActive);
 
-	CurrentDialogueId = FName(*DialogueId);
-	DecisionOwner = FTCEntityId(FName(*DecisionOwnerString));
+	const FName SavedDialogueId = FName(*DialogueId);
+	const FTCEntityId SavedOwner = FTCEntityId(FName(*DecisionOwnerString));
 
+	// 解析保存时的 SUDS 进度（只有保存于对话进行中才存在）
+	TSharedPtr<FSUDSDialogueState> SavedState;
 	const TSharedPtr<FJsonObject>* StateJson = nullptr;
-	if (Dialogue && InSection->TryGetObjectField(TEXT("SudsState"), StateJson) && StateJson && StateJson->IsValid())
+	if (InSection->TryGetObjectField(TEXT("SudsState"), StateJson) && StateJson && (*StateJson).IsValid())
 	{
-		FSUDSDialogueState State;
-		if (FJsonObjectConverter::JsonObjectToUStruct((*StateJson).ToSharedRef(), FSUDSDialogueState::StaticStruct(), &State))
-		{
-			Dialogue->RestoreSavedState(State);
-			RebuildView();
-		}
+		SavedState = JsonToSudsState(*StateJson);
 	}
 
+	// 存档里没有进行中的对话，而当前正开着一段（读的是对话开始前的档）：关闭它，避免对话与回滚后的账本对不上
+	if (!bWasActive || !SavedState.IsValid() || SavedDialogueId.IsNone())
+	{
+		bHasPendingRestore = false;
+		PendingRestoreState.Reset();
+		if (Dialogue)
+		{
+			EndDialogue();
+		}
+		return true;
+	}
+
+	if (Dialogue && CurrentDialogueId == SavedDialogueId)
+	{
+		// 同一段对话仍开着（同局读档）：直接恢复到保存时的节点
+		DecisionOwner = SavedOwner;
+		Dialogue->RestoreSavedState(*SavedState);
+		RebuildView();
+		return true;
+	}
+
+	// 读档时通常没有打开的对话：暂存进度，等同一段对话由同一发起者再次开始时跳回当时节点。
+	// 旧实现在这里要求 Dialogue 非空，而读档时它恒为空，SudsState 从未被恢复过。
+	bHasPendingRestore = true;
+	PendingRestoreDialogueId = SavedDialogueId;
+	PendingRestoreOwner = SavedOwner;
+	PendingRestoreState = SavedState;
+	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 读档暂存对话进度：%s（再次开始时恢复）"), *SavedDialogueId.ToString());
 	return true;
 }

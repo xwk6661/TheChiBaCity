@@ -61,6 +61,16 @@ UTCGameplayAbility_Attack::UTCGameplayAbility_Attack()
 	DamageDice.DamageTypeTag = TCTags::Damage::Slashing;
 }
 
+int64 UTCGameplayAbility_Attack::ComputeAttackSeed(int64 SaveSeed, const FTCEntityId& AttackerId, const FTCEntityId& TargetId, FName AttackContext)
+{
+	// 种子同时吃进攻击者与目标：动作序号按"每个单位回合"归零，只带目标的话，
+	// 同一轮里两名攻击者对同一目标的同序号同技能攻击会取到同一个 d20。
+	return FTCDeterministicRandom::MakeSeed(
+		FTCDeterministicRandom::MakeSeed(SaveSeed, AttackerId.DeterministicGuid, AttackContext),
+		TargetId.DeterministicGuid,
+		FName(TEXT("HitRoll")));
+}
+
 void UTCGameplayAbility_Attack::ActivateAbility(
 	const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo,
@@ -174,9 +184,7 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		? FName(*FString::Printf(TEXT("Attack:%s:%s:%s:%.2f"),
 			*EffectiveAbilityId.ToString(), *GetNameSafe(SourceActor), *TargetId.ToString(), World->GetTimeSeconds()))
 		: FName(*FString::Printf(TEXT("%s:%s"), *TurnActionContext.ToString(), *EffectiveAbilityId.ToString()));
-	const int64 AttackSeed = FTCDeterministicRandom::DeriveSubSeed(
-		FTCDeterministicRandom::MakeSeed(SaveSeed, TargetId.DeterministicGuid, AttackContext),
-		FName(TEXT("HitRoll")));
+	const int64 AttackSeed = ComputeAttackSeed(SaveSeed, AttackerId, TargetId, AttackContext);
 
 	const int32 Die1 = FTCDeterministicRandom::RollDie(20, AttackSeed);
 	const int32 Die2 = (Formula.AdvMode != ETCAdvantageMode::Normal)

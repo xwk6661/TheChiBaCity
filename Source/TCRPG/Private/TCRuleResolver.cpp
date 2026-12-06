@@ -98,15 +98,16 @@ void UTCRuleResolver::ComputeCheckModifiers(
 
 	if (!ASC)
 	{
-		OutAdvMode = ETCAdvantageMode::Normal;
+		// 没有 ASC 时保留调用方显式请求的优/劣势
 		return;
 	}
 
 	OutTotalBonus = GetSkillModifierFromASC(ASC, SkillTag, &OutBreakdown);
 
-	// 活跃状态 GE 带来的加值/优势（由 GameplayTag 数量粗略反映，具体数值仍以 GE Modifier 为准）
-	bool bAnyAdvantage = false;
-	bool bAnyDisadvantage = false;
+	// 调用方显式请求的优/劣势（如对话中的 Help）作为初值，再与 ASC 状态来源合并；
+	// 优势与劣势同时存在时由 CombineAdvantage 按 5e 规则抵消。
+	bool bAnyAdvantage = (OutAdvMode == ETCAdvantageMode::Advantage);
+	bool bAnyDisadvantage = (OutAdvMode == ETCAdvantageMode::Disadvantage);
 	for (const FTCModifierBreakdown& Entry : OutBreakdown)
 	{
 		bAnyAdvantage |= Entry.bGrantsAdvantage;

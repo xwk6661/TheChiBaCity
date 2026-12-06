@@ -8,6 +8,8 @@
 #include "TCDialogueClientEvents.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCWorldLedgerSubsystem.h"
+#include "TCSaveSubsystem.h"
+#include "TCQuestSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAttributeSet.h"
 #include "TCAbilitySystemComponent.h"
@@ -28,11 +30,34 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
+#include "Misc/DateTime.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "Widgets/SWeakWidget.h"
 
 namespace
 {
+	/** 存档头里的 ISO-8601 时间戳（FDateTime::Now 写入，已是本地时间）→ "MM-dd HH:mm"；解析不了就原样显示 */
+	FString FormatSaveTimestamp(const FString& IsoTimestamp)
+	{
+		FDateTime Parsed;
+		if (FDateTime::ParseIso8601(*IsoTimestamp, Parsed))
+		{
+			return Parsed.ToString(TEXT("%m-%d %H:%M"));
+		}
+		return IsoTimestamp;
+	}
+
+	FString FormatSaveSlotInfo(const FTCSaveSlotInfo& Info)
+	{
+		FString Text = FormatSaveTimestamp(Info.Timestamp);
+		if (!Info.MapName.IsEmpty())
+		{
+			Text += TEXT(" · ") + FPaths::GetBaseFilename(Info.MapName);
+		}
+		return Text;
+	}
+
 	FString AbilityTagToAbbrev(const FGameplayTag& Tag)
 	{
 		if (Tag == TCTags::Ability::Strength) return TEXT("STR");
@@ -280,10 +305,24 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	{
 		Entry = Event.PayloadInt == 1 ? TEXT("[战斗胜利] 可搜刮敌人尸体获取钥匙与装备") : TEXT("[战斗失利] 小队全灭");
 	}
+	else if (Event.EventTag == TCTags::WorldEvent::LevelCompleted)
+	{
+		Entry = FString::Printf(TEXT("[通关] %s 穿过出口 %s，码头封锁已突破"), *SrcName, *Event.PayloadName.ToString());
+	}
+	else if (Event.EventTag == TCTags::WorldEvent::SaveLoaded)
+	{
+		Entry = TEXT("[读档] 进度已恢复");
+	}
 	else
 	{
 		Entry = FString::Printf(TEXT("[%s] %s (%d)"),
 			*Event.EventTag.ToString(), *Event.PayloadName.ToString(), Event.PayloadInt);
+	}
+
+	// 通关结算卡：服务端只发一次 LevelCompleted，这里即时弹出
+	if (Event.EventTag == TCTags::WorldEvent::LevelCompleted)
+	{
+		OpenLevelComplete(Event.PayloadName);
 	}
 
 	RecentEventLogs.Add(Entry);
@@ -585,6 +624,8 @@ bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
 		ModalStack.Reset();
 	}
 
+	// 每次打开都从头开始：不继承上一次留下的覆盖 / 删除确认态
+	CancelSaveSlotConfirm();
 	CloseVerbMenu();
 	ModalStack.Add(Type);
 	OnModalStackChanged.Broadcast(GetTopModal());
@@ -596,6 +637,7 @@ bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
 void UTCUIManagerSubsystem::CloseModal(ETCModalType Type)
 {
 	ModalStack.Remove(Type);
+	CancelSaveSlotConfirm();
 	OnModalStackChanged.Broadcast(GetTopModal());
 	SyncInputBlockers();
 	RefreshHUD();
@@ -604,8 +646,113 @@ void UTCUIManagerSubsystem::CloseModal(ETCModalType Type)
 void UTCUIManagerSubsystem::CloseAllModals()
 {
 	ModalStack.Reset();
+	CancelSaveSlotConfirm();
 	OnModalStackChanged.Broadcast(ETCModalType::None);
 	SyncInputBlockers();
+	RefreshHUD();
+}
+
+TArray<FTCSaveSlotVM> UTCUIManagerSubsystem::BuildSaveSlotViews() const
+{
+	TArray<FTCSaveSlotVM> Views;
+	Views.Reserve(UTCSaveSubsystem::ManualSlotCount + UTCSaveSubsystem::AutoSlotCount);
+
+	auto AddSlot = [&Views](int32 SlotIndex, bool bIsAuto, const FTCSaveSlotInfo& Info, const FText& Label)
+	{
+		FTCSaveSlotVM VM;
+		VM.SlotIndex = SlotIndex;
+		VM.bIsAuto = bIsAuto;
+		VM.bExists = Info.bExists;
+		VM.Label = Label;
+		VM.InfoText = Info.bExists
+			? FText::FromString(FormatSaveSlotInfo(Info))
+			: FText::FromString(TEXT("— 空 —"));
+		Views.Add(VM);
+	};
+
+	for (int32 SlotIndex = 0; SlotIndex < UTCSaveSubsystem::ManualSlotCount; ++SlotIndex)
+	{
+		AddSlot(SlotIndex, false, UTCSaveSubsystem::GetManualSlotInfo(SlotIndex),
+			FText::Format(NSLOCTEXT("TC", "ManualSlotLabel", "存档位 {0}"), FText::AsNumber(SlotIndex + 1)));
+	}
+	for (int32 AutoIndex = 1; AutoIndex <= UTCSaveSubsystem::AutoSlotCount; ++AutoIndex)
+	{
+		AddSlot(AutoIndex - 1, true, UTCSaveSubsystem::GetAutoSlotInfo(AutoIndex),
+			FText::Format(NSLOCTEXT("TC", "AutoSlotLabel", "自动存档 {0}"), FText::AsNumber(AutoIndex)));
+	}
+
+	for (FTCSaveSlotVM& VM : Views)
+	{
+		VM.bConfirmSave = !VM.bIsAuto && VM.SlotIndex == PendingSaveConfirmSlot;
+		VM.bConfirmDelete = !VM.bIsAuto && VM.SlotIndex == PendingDeleteConfirmSlot;
+	}
+	return Views;
+}
+
+void UTCUIManagerSubsystem::RequestSaveToSlot(int32 SlotIndex)
+{
+	if (SlotIndex < 0 || SlotIndex >= UTCSaveSubsystem::ManualSlotCount)
+	{
+		return;
+	}
+
+	// 同一时间只保留一个确认态
+	PendingDeleteConfirmSlot = INDEX_NONE;
+	if (SlotIndex != PendingSaveConfirmSlot && UTCSaveSubsystem::GetManualSlotInfo(SlotIndex).bExists)
+	{
+		PendingSaveConfirmSlot = SlotIndex;
+		RefreshHUD();
+		return;
+	}
+
+	PendingSaveConfirmSlot = INDEX_NONE;
+	OnSaveSlotRequested.Broadcast(SlotIndex);
+	RefreshHUD();
+}
+
+void UTCUIManagerSubsystem::RequestLoadSlot(int32 SlotIndex)
+{
+	if (SlotIndex < 0 || SlotIndex >= UTCSaveSubsystem::ManualSlotCount
+		|| !UTCSaveSubsystem::GetManualSlotInfo(SlotIndex).bExists)
+	{
+		return;
+	}
+
+	CancelSaveSlotConfirm();
+	OnLoadSlotRequested.Broadcast(SlotIndex);
+	RefreshHUD();
+}
+
+void UTCUIManagerSubsystem::RequestLoadAutoSlot(int32 AutoSlotIndex)
+{
+	if (AutoSlotIndex < 1 || AutoSlotIndex > UTCSaveSubsystem::AutoSlotCount
+		|| !UTCSaveSubsystem::GetAutoSlotInfo(AutoSlotIndex).bExists)
+	{
+		return;
+	}
+
+	CancelSaveSlotConfirm();
+	OnLoadAutoSlotRequested.Broadcast(AutoSlotIndex);
+	RefreshHUD();
+}
+
+void UTCUIManagerSubsystem::RequestDeleteSlot(int32 SlotIndex)
+{
+	if (SlotIndex < 0 || SlotIndex >= UTCSaveSubsystem::ManualSlotCount)
+	{
+		return;
+	}
+
+	PendingSaveConfirmSlot = INDEX_NONE;
+	if (SlotIndex != PendingDeleteConfirmSlot)
+	{
+		PendingDeleteConfirmSlot = SlotIndex;
+		RefreshHUD();
+		return;
+	}
+
+	PendingDeleteConfirmSlot = INDEX_NONE;
+	OnDeleteSlotRequested.Broadcast(SlotIndex);
 	RefreshHUD();
 }
 
@@ -723,25 +870,37 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 			}
 		}
 
+		const bool bCleared = Ledger->GetFact(FName(TEXT("VS_DockGate_Cleared"))) > 0;
 		const bool bGateOpen = Ledger->GetFact(FName(TEXT("DockGate_Open"))) > 0;
+		const bool bGuardPassed = Ledger->GetFact(FName(TEXT("DockGate_Passed"))) > 0;
 		const bool bHasKey = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate"))) > 0;
 		const bool bGuardCorpse = Ledger->HasCorpse(FTCEntityId(FName(TEXT("NPC_DockGuard_01"))));
 		const bool bHasClue = Ledger->GetFact(FName(TEXT("Clue_DockLedger"))) > 0;
 
-		if (bGateOpen)
+		if (bCleared)
 		{
-			View.ObjectiveTitle = TEXT("任务完成 · 突破码头封锁");
-			View.ObjectiveHint = TEXT("已开启「码头铁门」，码头通道畅通无阻");
+			View.ObjectiveTitle = TEXT("任务完成 · 已突破码头封锁");
+			View.ObjectiveHint = TEXT("小队已穿过码头铁门；可继续自由探索码头");
+		}
+		else if (bGateOpen)
+		{
+			View.ObjectiveTitle = TEXT("铁门已开启");
+			View.ObjectiveHint = TEXT("穿过东北角铁门后的闸口，离开码头");
 		}
 		else if (bInCombat)
 		{
 			View.ObjectiveTitle = TEXT("遭遇战 · 码头警岗");
 			View.ObjectiveHint = TEXT("悬停敌人/地面可预览命中率与路径 · [1-9] 选用技能 · [Space] 结束回合");
 		}
+		else if (bGuardPassed)
+		{
+			View.ObjectiveTitle = TEXT("守卫已放行");
+			View.ObjectiveHint = TEXT("前往东北角点击「码头铁门」开启并通行");
+		}
 		else if (bHasKey)
 		{
 			View.ObjectiveTitle = TEXT("持有「码头铁门钥匙」");
-			View.ObjectiveHint = TEXT("前往东北方点击「码头铁门 (Gate_Dock_01)」开门通关");
+			View.ObjectiveHint = TEXT("前往东北角点击「码头铁门」开门通行");
 		}
 		else if (bGuardCorpse)
 		{
@@ -751,12 +910,12 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 		else if (bHasClue)
 		{
 			View.ObjectiveTitle = TEXT("账本线索已入手");
-			View.ObjectiveHint = TEXT("与守卫交谈说服放行（白检定已解锁），或右键开战");
+			View.ObjectiveHint = TEXT("与守卫交谈说服放行（白检定已解锁），或 [C] 潜行 / 扒窃另辟蹊径");
 		}
 		else
 		{
 			View.ObjectiveTitle = TEXT("目标：突破码头门禁");
-			View.ObjectiveHint = TEXT("点地寻路 · 点击守卫交谈/扒窃/开战 · [I] 背包 · [K] 角色属性");
+			View.ObjectiveHint = TEXT("点地寻路 · 点击守卫交谈/扒窃 · [C] 潜行 · [I] 背包 · [K] 角色属性");
 		}
 	}
 
@@ -1112,7 +1271,7 @@ FTCCharacterSheetView UTCUIManagerSubsystem::BuildCharacterSheetView() const
 
 		const int32 DexMod = UTCDnDRuleLibrary::GetAbilityModifier(View.Dexterity);
 		View.ArmorClass = UTCItemCatalog::ComputeArmorClassWithEquipment(
-			World, View.EntityId, DexMod, FMath::RoundToInt(Attrs->GetArmorClass()), ETCCoverLevel::None, &View.ACBreakdown);
+			World, View.EntityId, DexMod, INDEX_NONE, ETCCoverLevel::None, &View.ACBreakdown);
 	}
 
 	FTCDiceExpr WpnDice;
@@ -1194,26 +1353,25 @@ FTCJournalPanelView UTCUIManagerSubsystem::BuildJournalView() const
 	const bool bHasClue = Ledger->GetFact(FName(TEXT("Clue_DockLedger"))) > 0;
 	const bool bSideDoor = Ledger->GetFact(FName(TEXT("DockSideDoor_Open"))) > 0;
 	const bool bGatePassed = Ledger->GetFact(FName(TEXT("DockGate_Passed"))) > 0;
-	const bool bGateOpen = Ledger->GetFact(FName(TEXT("DockGate_Open"))) > 0;
 	const bool bHasKey = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate"))) > 0;
 
+	// 任务条目来自任务子系统（阶段机 + 入档），这里只负责排版
+	if (UTCQuestSubsystem* QuestSubsystem = World->GetSubsystem<UTCQuestSubsystem>())
 	{
-		FTCJournalFactVM Q;
-		Q.Title = TEXT("主线：突破赤巴港码头门禁");
-		Q.bCompleted = bGateOpen;
-		Q.Detail = bGateOpen
-			? TEXT("已成功开启码头铁门，突破税关封锁。")
-			: TEXT("需要想办法通过码头警岗：可搜寻账房凭证说服守卫、从侧门潜行迂回，或击败守卫夺取铁门钥匙。");
-		View.Quests.Add(Q);
-	}
-	{
-		FTCJournalFactVM Q;
-		Q.Title = TEXT("支线：调查补给箱中的夜间账本");
-		Q.bCompleted = bHasClue;
-		Q.Detail = bHasClue
-			? TEXT("已取得「夜班账房凭证」，与码头守卫的白色游说检定已解锁。")
-			: TEXT("守卫队长视线不时飘向西南侧的补给箱，那里或许藏着通行线索。");
-		View.Quests.Add(Q);
+		// 打开日志时按账本事实对一次账：事实变化本身不发事件，别让任务进度落后于玩家实际做到的事
+		QuestSubsystem->ReconcileWithLedger();
+
+		TArray<FTCQuestState> QuestStates;
+		QuestSubsystem->GetQuestStates(QuestStates);
+		for (const FTCQuestState& QuestState : QuestStates)
+		{
+			FTCJournalFactVM QuestEntry;
+			QuestEntry.Title = FString::Printf(TEXT("%s：%s"),
+				QuestState.bIsMainQuest ? TEXT("主线") : TEXT("支线"), *QuestState.Title.ToString());
+			QuestEntry.Detail = QuestState.Description.ToString();
+			QuestEntry.bCompleted = QuestState.bCompleted;
+			View.Quests.Add(QuestEntry);
+		}
 	}
 
 	if (bHasClue)
@@ -1222,15 +1380,15 @@ FTCJournalPanelView UTCUIManagerSubsystem::BuildJournalView() const
 	}
 	if (bSideDoor)
 	{
-		View.Clues.Add({ TEXT("码头侧门已开启"), TEXT("西北侧的木门已被撬开或破开，可绕过正面哨卡。"), true });
+		View.Clues.Add({ TEXT("码头侧门已开启"), TEXT("西北侧的木门已被撬开，门后堆着守卫换班用的杂物。"), true });
 	}
 	if (bGatePassed)
 	{
-		View.Clues.Add({ TEXT("哨卡口头放行"), TEXT("守卫队长已被你的交涉或威吓折服，允许通行。"), true });
+		View.Clues.Add({ TEXT("哨卡口头放行"), TEXT("守卫队长已被你的交涉或威吓折服——可直接开启码头铁门，无需钥匙。"), true });
 	}
 	if (bHasKey)
 	{
-		View.Clues.Add({ TEXT("持有「码头铁门钥匙」"), TEXT("可直接前往东北方开启「码头铁门」。"), true });
+		View.Clues.Add({ TEXT("持有「码头铁门钥匙」"), TEXT("可直接前往东北角开启「码头铁门」。"), true });
 	}
 	if (View.Clues.Num() == 0)
 	{
@@ -1313,6 +1471,79 @@ bool UTCUIManagerSubsystem::OpenUnitInspect(const FTCEntityId& TargetId)
 
 	UnitInspectView = BuildUnitInspectView(TargetId);
 	return OpenModal(ETCModalType::UnitInspect);
+}
+
+bool UTCUIManagerSubsystem::OpenLevelComplete(FName ExitId)
+{
+	FTCLevelCompleteView View;
+	View.ExitId = ExitId;
+	View.Title = TEXT("码头警岗 · 已通过");
+	View.Subtitle = TEXT("赤巴港夜班码头——税关封锁被突破，小队从铁门后的闸口离开。");
+
+	const UWorld* World = GetWorld();
+	const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (Ledger)
+	{
+		const bool bGuardPassed = Ledger->GetFact(FName(TEXT("DockGate_Passed"))) > 0;
+		const bool bGuardCorpse = Ledger->HasCorpse(FTCEntityId(FName(TEXT("NPC_DockGuard_01"))));
+		const bool bCrossbowCorpse = Ledger->HasCorpse(FTCEntityId(FName(TEXT("NPC_DockGuard_02"))));
+		const bool bHasKey = Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Key_DockGate"))) > 0;
+		const bool bHasClue = Ledger->GetFact(FName(TEXT("Clue_DockLedger"))) > 0;
+		const bool bSideDoor = Ledger->GetFact(FName(TEXT("DockSideDoor_Open"))) > 0;
+
+		// 主路线：按实际发生的关键事实归纳（社交 > 战斗 > 潜行巧手）
+		if (bGuardPassed)
+		{
+			View.RouteLine = TEXT("社交路线：说服 / 威吓守卫队长，获得口头放行后直接通行");
+		}
+		else if (bGuardCorpse)
+		{
+			View.RouteLine = TEXT("战斗路线：击败守卫队长，从尸体上取得铁门钥匙");
+		}
+		else if (bHasKey)
+		{
+			View.RouteLine = TEXT("潜行巧手路线：未经交战取得铁门钥匙（扒窃或搜刮）");
+		}
+		else
+		{
+			View.RouteLine = TEXT("其他路线：铁门已开，小队通过");
+		}
+
+		if (bHasClue)
+		{
+			View.BranchLines.Add(TEXT("找到了「夜班账房凭证」，白色游说检定解锁"));
+		}
+		if (bSideDoor)
+		{
+			View.BranchLines.Add(TEXT("撬开了西北侧的码头侧门"));
+		}
+		if (bCrossbowCorpse)
+		{
+			View.BranchLines.Add(TEXT("高台弩手一并被解决"));
+		}
+
+		int32 AliveCount = 0;
+		if (const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>())
+		{
+			for (const FTCEntityId& MemberId : Registry->GetAllEntityIds())
+			{
+				if (const ITCCombatant* Combatant = Cast<ITCCombatant>(Registry->FindCharacter(MemberId)))
+				{
+					if (Combatant->GetAssignedPlayerIndex() >= 0 && Combatant->IsCombatAlive())
+					{
+						++AliveCount;
+					}
+				}
+			}
+		}
+		View.StatLines.Add(FString::Printf(TEXT("小队存活：%d / 2"), AliveCount));
+		View.StatLines.Add(FString::Printf(TEXT("持有金币：%d GP"), Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")))));
+		View.StatLines.Add(FString::Printf(TEXT("铁门钥匙：%s"), bHasKey ? TEXT("已持有") : TEXT("未持有")));
+	}
+
+	View.FooterHint = TEXT("[Esc] 继续探索（通关进度已自动存档）");
+	LevelCompleteView = View;
+	return OpenModal(ETCModalType::LevelComplete);
 }
 
 FTCUnitInspectView UTCUIManagerSubsystem::BuildUnitInspectView(const FTCEntityId& TargetId) const

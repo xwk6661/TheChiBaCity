@@ -3,6 +3,7 @@
 #include "TCCharacterRegistrySubsystem.h"
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
+#include "TCGameplayTags.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "GameFramework/Actor.h"
@@ -46,6 +47,12 @@ bool UTCCharacterRegistrySubsystem::RegisterCharacter(AActor* Actor, const FTCEn
 	}
 
 	Characters.Add(EntityId, Actor);
+
+	// 回填归属实体：ASC 需要它来跨 ASC 按来源清理专注效果（祝福术挂在队友 ASC 上）
+	if (UTCAbilitySystemComponent* ASC = FindAbilitySystem(EntityId))
+	{
+		ASC->SetOwnerEntityId(EntityId);
+	}
 	return true;
 }
 
@@ -134,6 +141,8 @@ bool UTCCharacterRegistrySubsystem::ExportSaveSection(TSharedPtr<FJsonObject>& O
 			Item->SetNumberField(TEXT("SpellSlot_Lv1"), Attributes->GetSpellSlot_Lv1());
 			Item->SetNumberField(TEXT("SpellSlot_Lv2"), Attributes->GetSpellSlot_Lv2());
 			Item->SetNumberField(TEXT("SpellSlot_Lv3"), Attributes->GetSpellSlot_Lv3());
+			// 死亡是标签状态而非属性，必须显式入档：否则读档后角色会以 0 HP 的"活人"身份复活
+			Item->SetBoolField(TEXT("Dead"), ASC->HasMatchingGameplayTag(TCTags::State::Dead));
 		}
 
 		const FVector Location = Actor->GetActorLocation();
@@ -256,6 +265,26 @@ bool UTCCharacterRegistrySubsystem::ImportSaveSection(const TSharedPtr<FJsonObje
 		if ((*Item)->TryGetNumberField(TEXT("SpellSlot_Lv3"), Number))
 		{
 			Attributes->SetSpellSlot_Lv3(Number);
+		}
+
+		// 存活状态以存档为准。旧档没有 Dead 字段时按 HP <= 0 推断。
+		// 同局读档：阵亡角色若在存档里还活着，移除标签即可复活（角色侧监听标签变化恢复移动/碰撞/动画）。
+		bool bSavedDead = false;
+		if (!(*Item)->TryGetBoolField(TEXT("Dead"), bSavedDead))
+		{
+			bSavedDead = Attributes->GetHealth() <= 0.f;
+		}
+		const bool bIsDeadNow = ASC->HasMatchingGameplayTag(TCTags::State::Dead);
+		if (bSavedDead && !bIsDeadNow)
+		{
+			ASC->AddLooseGameplayTag(TCTags::State::Dead);
+		}
+		else if (!bSavedDead && bIsDeadNow)
+		{
+			// 回滚到死亡之前：同时清掉死亡期间残留的回合内状态
+			ASC->RemoveAllTurnEffects();
+			ASC->RemoveLooseGameplayTag(TCTags::State::Dead);
+			UE_LOG(LogTCRPG, Log, TEXT("[CharacterRegistry] 读档：%s 由死亡状态恢复为存活"), *EntityIdString);
 		}
 
 		const TSharedPtr<FJsonObject>* Transform = nullptr;

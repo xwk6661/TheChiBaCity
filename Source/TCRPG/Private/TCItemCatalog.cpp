@@ -113,6 +113,12 @@ const TArray<FTCItemDef>& UTCItemCatalog::GetAllItems()
 			TEXT("投掷炸弹：射程 6 格、半径 1 格 AoE，造成 1d6 火焰伤害并点燃目标。"),
 			ETCItemCategory::Consumable, 1.0f, 50, true, 0, 0, 0, FName(TEXT("FireBomb"))));
 
+		// 毒瓶：把 State.Condition.Poisoned 从"只有状态定义"变成玩家可主动制造的减益。
+		// 与烈火瓶同一条投掷管线（AoE 取格 + 落点表现），差别在"豁免失败才中毒"，所以对高体质目标收益递减。
+		Items.Add(MakeSimple(FName(TEXT("Bomb_PoisonVial")), TEXT("蛇涎毒瓶"), TEXT("毒"),
+			TEXT("投掷毒瓶：射程 6 格、半径 1 格 AoE。范围内单位进行 DC 13 体质豁免，失败受 1d4 毒素伤害并中毒 2 轮（攻击与检定劣势）。"),
+			ETCItemCategory::Consumable, 0.5f, 40, true, 0, 0, 0, FName(TEXT("PoisonBomb"))));
+
 		Items.Add(MakeSimple(FName(TEXT("Tool_ThievesTools")), TEXT("盗贼工具"), TEXT("具"),
 			TEXT("精密开锁拨片与弹簧钳，尝试撬开上锁门禁与箱柜时使用。"),
 			ETCItemCategory::Tool, 1.0f, 25));
@@ -195,6 +201,7 @@ const TArray<FTCCharacterSeed>& UTCItemCatalog::GetAllCharacterSeeds()
 			{ FName(TEXT("Weapon_LightCrossbow")), 1 },
 			{ FName(TEXT("Potion_Healing")), 2 },
 			{ FName(TEXT("Bomb_AlchemistFire")), 1 },
+			{ FName(TEXT("Bomb_PoisonVial")), 1 },
 			{ FName(TEXT("Tool_ThievesTools")), 1 },
 			{ FName(TEXT("Item_Gold")), 25 }
 		};
@@ -288,6 +295,13 @@ int32 UTCItemCatalog::ComputeArmorClassWithEquipment(
 {
 	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
 	const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+
+	// 未穿护甲时的天然 AC：调用方传 INDEX_NONE 表示按 5e 取 10 + 敏捷修正。
+	// 不能拿"当前 AC 属性"兜底——那是上一次穿甲计算的结果，卸甲后 AC 会卡住甚至叠加。
+	if (BaseFallbackAC < 0)
+	{
+		BaseFallbackAC = 10 + DexMod;
+	}
 
 	int32 AC = BaseFallbackAC;
 	bool bHasEquippedArmor = false;

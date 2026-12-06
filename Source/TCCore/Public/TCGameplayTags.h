@@ -168,6 +168,12 @@ namespace TCTags
 
 		/** 状态挂载/解除：PayloadName = 状态 Id，PayloadInt = 1 挂载 / 0 解除 */
 		TCCORE_API extern FNativeGameplayTag StatusChanged;
+
+		/** 关卡 / 垂直切片完成：PayloadName = ExitId（服务端一次性发出，驱动结算界面与自动存档） */
+		TCCORE_API extern FNativeGameplayTag LevelCompleted;
+
+		/** 读档完成：所有分片回灌之后发出，UI / 相机 / 跟随等派生状态据此重建 */
+		TCCORE_API extern FNativeGameplayTag SaveLoaded;
 	}
 
 	namespace Cue

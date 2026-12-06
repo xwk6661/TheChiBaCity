@@ -80,6 +80,12 @@ public:
 	/** HUD 调用：镜头立刻回中到当前操控角色 */
 	void FocusCameraOnControlled();
 
+	/**
+	 * 探索态检查点自动存档（滚动槽）。由账本事件（战斗胜利 / 门解锁 / 任务推进）触发，
+	 * 也可由回归直接调用。以下情况不写：无存档权限、战斗中、小队有成员阵亡、距上次检查点不足冷却时间。
+	 */
+	void PerformCheckpointAutoSave(const FString& Reason);
+
 	FName GetSelectedCombatAbilityId() const { return SelectedCombatAbilityId; }
 
 	// ---- Server RPC：客户端只表达意图 ----
@@ -149,11 +155,18 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_CancelConcentration(const FTCEntityId& CharacterId);
 
+	/** 暂停菜单存档位：保存 / 读取 / 删除手动位（0 ~ ManualSlotCount-1），读取自动存档位（1 ~ AutoSlotCount） */
 	UFUNCTION(Server, Reliable)
-	void Server_QuickSave();
+	void Server_SaveToSlot(int32 SlotIndex);
 
 	UFUNCTION(Server, Reliable)
-	void Server_QuickLoad();
+	void Server_LoadFromSlot(int32 SlotIndex);
+
+	UFUNCTION(Server, Reliable)
+	void Server_LoadFromAutoSlot(int32 AutoSlotIndex);
+
+	UFUNCTION(Server, Reliable)
+	void Server_DeleteSlot(int32 SlotIndex);
 
 	/** 单机调试入口：非战斗触发遭遇 / 战斗中攻击最近敌人 */
 	UFUNCTION(Server, Reliable)
@@ -169,6 +182,33 @@ protected:
 	void EnsureInputAssets();
 
 	bool ResolveControlledCharacter(ATCCharacterBase*& OutCharacter) const;
+
+	/**
+	 * 归属校验：该玩家能否操控指定小队角色（单人 Standalone 下 P0 代控全队，联机下只能操控自己名下角色）。
+	 * 所有"以某个角色为对象"的 Server RPC（消耗品 / 取消专注 / 换装 …）都必须先过这一关。
+	 */
+	bool CanControlCharacter(const FTCEntityId& CharacterId) const;
+
+	/** 该玩家是否操控着至少一名小队成员（共享背包 Player_Inventory 的操作权限） */
+	bool IsPartyInventoryOperator() const;
+
+	/** 该玩家是否有权存读档（Host / 单机） */
+	bool HasSaveAuthority() const;
+
+	/** 读档共用流程：SlotId >= 0 为手动位，< 0 为自动位（-1 = Auto_01，与 UTCSaveSubsystem::LastLoadedSlot 同一套编码） */
+	void LoadFromSlotInternal(int32 SlotId);
+
+	/** 潜行暴露状态：每个（守卫, 潜行者）组合在一次"持续可见"期间只掷一次潜行对抗 */
+	struct FTCStealthSighting
+	{
+		bool bActive = false;
+		bool bUnnoticed = false;
+	};
+
+	TMap<FString, FTCStealthSighting> StealthSightings;
+
+	/** 每个（守卫, 潜行者）组合累计暴露次数：作为隐匿检定的上下文序号，保证确定性的同时每次新暴露都换骰 */
+	TMap<FString, int32> StealthExposureCounts;
 
 	void SetSelectedCombatAbility(FName NewAbilityId);
 
@@ -266,4 +306,7 @@ private:
 
 	TWeakObjectPtr<AActor> PendingInteractActor;
 	FTimerHandle StealthPollTimer;
+
+	/** 账本事件 → 延后一拍的检查点自动存档（等本次事件的所有监听方处理完再落盘） */
+	void HandleCheckpointWorldEvent(const FTCWorldEvent& Event);
 };

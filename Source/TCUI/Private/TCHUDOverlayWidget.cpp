@@ -9,6 +9,7 @@
 #include "TCLootPanel.h"
 #include "TCPauseMenuPanel.h"
 #include "TCUnitInspectPanel.h"
+#include "TCLevelCompletePanel.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SOverlay.h"
@@ -738,7 +739,8 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 			// 4.3 动作热键栏 [1..9]（非战斗态追加潜行 / 回中）
 			TSharedRef<SHorizontalBox> BarRow = SNew(SHorizontalBox);
-			for (int32 SlotIdx = 0; SlotIdx < Combat.HotbarActions.Num() && SlotIdx < 9; ++SlotIdx)
+			// 槽位 1-9 对应热键 1-9，第 10 槽映射到 `0`（与 ATCPlayerController 的 HotkeyKeys 同口径）
+			for (int32 SlotIdx = 0; SlotIdx < Combat.HotbarActions.Num() && SlotIdx < 10; ++SlotIdx)
 			{
 				const FTCCombatActionDef& Act = Combat.HotbarActions[SlotIdx];
 				const bool bTargeted = (Combat.SelectedCombatAbilityId == Act.AbilityId);
@@ -785,7 +787,8 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(FString::Printf(TEXT("[%d] %s"), SlotIdx + 1, *Act.DisplayName.ToString())))
+							.Text(FText::FromString(FString::Printf(TEXT("[%d] %s"),
+								SlotIdx < 9 ? SlotIdx + 1 : 0, *Act.DisplayName.ToString())))
 							.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle : (bAvailable ? Palette::TextBody : Palette::TextDim)))
 						]
 						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 2.f, 0.f, 0.f))
@@ -917,6 +920,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				break;
 			case ETCModalType::UnitInspect:
 				ActiveModalWidget = SNew(STCUnitInspectPanel).UIManager(Manager);
+				break;
+			case ETCModalType::LevelComplete:
+				ActiveModalWidget = SNew(STCLevelCompletePanel).UIManager(Manager);
 				break;
 			default:
 				break;

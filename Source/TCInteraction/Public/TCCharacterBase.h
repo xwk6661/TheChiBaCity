@@ -199,10 +199,21 @@ protected:
 	/** State.Prone 标签变化回调（挂载 = 倒地，解除 = 起身） */
 	void HandleProneTagChanged(FGameplayTag Tag, int32 NewCount);
 
+	/** State.Dead 标签变化回调（挂载 = 死亡表现，解除 = 复活 / 读档回滚） */
+	void HandleDeadTagChanged(FGameplayTag Tag, int32 NewCount);
+
+	/**
+	 * 应用或解除死亡状态（移动、胶囊碰撞、动画表现）。
+	 * 账本侧的尸体转换与掉落仍只由 HandleDeath 执行一次，这里不做，避免读档回滚时重复发放掉落。
+	 */
+	void ApplyDeadState(bool bDead);
+
 	/** 生命/临时生命/上限变化（伤害、治疗、复活都走这里）→ 刷新头顶铭牌 */
 	void HandleHealthAttributeChanged(const FOnAttributeChangeData& Data);
 
 	FDelegateHandle ProneTagDelegateHandle;
+
+	FDelegateHandle DeadTagDelegateHandle;
 
 	TSharedPtr<SVerticalBox> OverheadPlateBox;
 

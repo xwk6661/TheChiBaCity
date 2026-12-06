@@ -87,6 +87,10 @@ const TArray<FTCCombatActionDef>& UTCCombatActionCatalog::GetAllActionDefs()
 			TEXT("投掷炼金烈火瓶：6 格射程，1 格半径 AoE 造成 1d6 火焰伤害并附加燃烧状态。"),
 			TEXT("火"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_AlchemistFire")), TEXT("AoE 1d6+燃烧")));
 
+		Defs.Add(MakeActionDef(FName(TEXT("PoisonBomb")), TEXT("蛇涎毒瓶"),
+			TEXT("投掷毒瓶：6 格射程，1 格半径 AoE。范围内单位 DC 13 体质豁免，失败受 1d4 毒素伤害并中毒 2 轮。"),
+			TEXT("毒"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_PoisonVial")), TEXT("AoE 1d4+中毒")));
+
 		Defs.Add(MakeActionDef(FName(TEXT("UsePotion")), TEXT("治疗药水"),
 			TEXT("消耗附赠动作饮用背包中的治疗药水，立即恢复 2d4 + 2 点生命值。"),
 			TEXT("药"), ETCActionCostType::BonusAction, 0, 0, 0, ETCCombatTargetMode::Self, false, true, FName(TEXT("Potion_Healing")), TEXT("治疗 2d4+2")));
@@ -162,6 +166,7 @@ TArray<FTCCombatActionDef> UTCCombatActionCatalog::GetActionsForEntity(const UOb
 		AddId(FName(TEXT("PowerStrike")));
 		AddId(FName(TEXT("Shove")));
 		AddId(FName(TEXT("FireBomb")));
+		AddId(FName(TEXT("PoisonBomb")));
 		AddId(FName(TEXT("UsePotion")));
 		AddId(FName(TEXT("Dash")));
 		AddId(FName(TEXT("Disengage")));
@@ -183,7 +188,6 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 	const UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
 	const UTCAbilitySystemComponent* SourceASC = Registry ? Registry->FindAbilitySystem(AttackerId) : nullptr;
 	const UTCAbilitySystemComponent* TargetASC = Registry ? Registry->FindAbilitySystem(TargetId) : nullptr;
-	const UTCAttributeSet* TargetAttrs = Registry ? Registry->FindAttributeSet(TargetId) : nullptr;
 
 	const bool bRequestRanged = (AbilityId == FName(TEXT("RangedAttack")));
 	bool bFinesse = false;
@@ -219,10 +223,9 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 		Out.Modifiers.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "BlessMod", "祝福术 (+1d4)"), 2));
 	}
 
-	// 目标有效 AC（装备护甲 + 盾牌 + 饰品 + 掩体）
-	const int32 TargetFallbackAC = TargetAttrs ? FMath::RoundToInt(TargetAttrs->GetArmorClass()) : 10;
+	// 目标有效 AC（装备护甲 + 盾牌 + 饰品 + 掩体）；未穿护甲走天然 AC
 	const int32 TargetDexMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, TCTags::Ability::Dexterity);
-	Out.TargetAC = UTCItemCatalog::ComputeArmorClassWithEquipment(WorldContext, TargetId, TargetDexMod, TargetFallbackAC, Vision.Cover, nullptr);
+	Out.TargetAC = UTCItemCatalog::ComputeArmorClassWithEquipment(WorldContext, TargetId, TargetDexMod, INDEX_NONE, Vision.Cover, nullptr);
 
 	// 优劣势汇总（严格 5e 抵消）
 	bool bAdv = false;

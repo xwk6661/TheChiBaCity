@@ -31,5 +31,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "TC|NPC")
 	float WarnVoiceRadiusCm = 900.f;
 
+	/** 潜行姿态的角色只有进入该半径才会引起守卫转身（否则潜行毫无意义） */
+	UPROPERTY(EditAnywhere, Category = "TC|NPC")
+	float CloseAwarenessCm = 300.f;
+
 	bool bHasWarnedIntruder = false;
 };

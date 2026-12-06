@@ -159,6 +159,8 @@ namespace TCTags
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(DoorUnlocked, "WorldEvent.DoorUnlocked", "门禁解锁");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(CombatAction, "WorldEvent.CombatAction", "战斗动作声明");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(StatusChanged, "WorldEvent.StatusChanged", "状态挂载/解除");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(LevelCompleted, "WorldEvent.LevelCompleted", "关卡/切片完成（PayloadName = ExitId）");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(SaveLoaded, "WorldEvent.SaveLoaded", "读档完成");
 	}
 
 	namespace Cue
