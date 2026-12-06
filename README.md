@@ -21,6 +21,7 @@
 | **04** | [docs/04_场景设计与Agent关卡开发指南.md](docs/04_场景设计与Agent关卡开发指南.md) | 网格对齐空间规范、高低差/掩体/屋顶遮挡、多人出生点、Agent Editor Python 烘焙流水线与一致性巡检 | 关卡 Agent、策划、QA |
 | **05** | [docs/05_工程规范与避坑检查清单.md](docs/05_工程规范与避坑检查清单.md) | 本地环境 Gate 0–4 检查单、C++/输入/UI/动画/脚本/双闭环测试规范、症状速查与代码评审红线 | 全员、Code Reviewer |
 | **06** | [docs/06_里程碑Roadmap与Agent分发规约.md](docs/06_里程碑Roadmap与Agent分发规约.md) | M0→M5 里程碑路线（先垂直切片后横向铺系统）、可验证验收标准、下级 Agent 任务分发包模板 | 指挥者、QA |
+| **M2** | [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md) | 5 分钟双路线手玩检查单：准备 → 车卡 → 社交路线 → 战斗路线 → 面板走查 → 日志回收（含判废条件） | 指挥者、QA |
 | **Z** | [docs/Z_参考归档/CausalWorld复盘_UE工程开发与本地环境经验.md](docs/Z_参考归档/CausalWorld复盘_UE工程开发与本地环境经验.md) | 历史参考归档：仅用于查证本机环境踩坑根因；其中 CausalWorld 专属业务方案（如单写者反 GAS、7-Slot、纯徒手等）**不适用本项目** | 仅故障溯源查阅 |
 
 ---
@@ -298,6 +299,12 @@ TheChiBaCity/
 > `-TCDemoFireBomb` 直接播一次「抛掷 → 落点爆炸」并分别抓 `FireBombFlight.png`（2.55s，飞行帧）与 `FireBombCheck.png`（3.05s，爆炸帧）；
 > `-TCTurnDiag` 打印玩家回合的网格诊断（所在格 / 预算 / 可达格数 / 8 向邻格 `walkable·occupant·代价` / 不可走格的阻挡 Actor），默认关闭。
 > 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
+
+### 6.0.1 手玩验收（M2 收口）
+
+1. 跑 `Run_Playable_Demo.bat`，对照 [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md) 逐项勾选（车卡 / 社交路线 / 战斗路线 / 面板走查）。
+2. 退出后跑 `Scripts/collect_playtest_log.bat`：把 `Saved/Logs`、回归/探针摘要与探针图收进 `Saved/Playtest_<日期_时间>/`。
+3. 把该目录与勾选结果一起回传；日志按「代码 / 内容 / 手感」三类归因。
 
 ### 6.1 已通过的门禁证据
 
