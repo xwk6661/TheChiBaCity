@@ -1,6 +1,6 @@
 # 06 里程碑 Roadmap 与 Agent 分发规约
 
-> **状态**：`执行中（M0 已交付；M1 骨架与数据资产已落地、仅待联机冒烟；M2 仅待 —game 5 分钟手玩复核；M3 核心战斗 / 粒子化表现层 / 模块化 UI / 单位观察已落地，单人优先）`（2026-12-05） | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
+> **状态**：`执行中（M0 已交付；M1 骨架与数据资产已落地、仅待联机冒烟；M2 仅待 —game 5 分钟手玩复核（检查单与证据回收脚本已交付）；M3 核心战斗 / 粒子化表现层 / 模块化 UI / 单位观察已落地，单人优先）`（2026-12-06） | **上游总览**：[01_总体架构与技术决策.md](01_总体架构与技术决策.md) | **工程红线**：[05_工程规范与避坑检查清单.md](05_工程规范与避坑检查清单.md)
 
 ---
 
@@ -44,7 +44,7 @@
   - [x] **吸格与联机基线测试 PASS（单机部分）**：3 人同点互斥吸格、跨层 `ΔZ>120cm` 不误吸、不可通行目标拒绝寻路全部 PASS。
   - [ ] ListenServer + 1 Client PIE 联机冒烟 —— **按当前优先级暂缓（先保单人可玩）**；`.umap` 与 Pawn 已就位，随时可补。
 
-### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人闭环与 `ExecCalc` 已落地，仅待独立 `-game` 5 分钟实机手玩复核
+### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人闭环与 `ExecCalc` 已落地，仅待独立 `-game` 5 分钟实机手玩（[检查单](M2_手玩检查单.md) 与 `Scripts/collect_playtest_log.bat` 已就绪）
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
   * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、7 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
@@ -57,7 +57,7 @@
   - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 14 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
-  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已升级为 1080 宽（历史滚动 + 检定拆解 + 6 选项 + 离开入口，见 2026-12-03 增补项）；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验。
+  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已于 12-06 重做为 **1480 双栏**（左叙事+检定拆带 / 右回应列表，行级悬停；旧 1080 版式作废）；战斗操作浮动提示。已用 `-TCHudShot` + `-TCHudShotDelay` 实机截图核验。
   - [x] **潜行姿态动画**：`ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（资产移植自 CausalWorld），过渡期锁速。
   - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
   - [x] **战斗视线误判闭环（2026-12-03）**：采样射线命中目标自身胶囊导致攻击恒判「全掩体」→ 角色胶囊忽略 `ECC_TC_CombatLOS`；实跑确认反馈恢复为正常射程提示。
@@ -68,7 +68,7 @@
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
   - [x] **7 张探针图人工核验**：已完成 7 机位审图（新增 `Probe_07_ExitGate` 覆盖门扇/门柱/围栏/门后空地）（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
   - [x] **表现层占位特效（2026-12-03 夜间增补）**：`ATCCombatEffectActor` + `TCCombatVFX` 覆盖「烈火瓶抛掷→落点爆炸 / 命中火花 / 未命中灰点 / 治疗光团」，由世界事件驱动（ADR-07），`-TCDemoFireBomb` 飞行帧与爆炸帧核验；正式 `GameplayCue` 资产仍为 ⏳。
-  - [x] **对话与背包交互完善（2026-12-03 夜间增补）**：对话 1080 宽 + 历史 3 句 + 检定拆解（d20/加值/辅助骰/优劣势/DC/构成）+ 6 选项 + `Server_EndDialogue`；背包已装备标记 / 负重条 / 「将替换」对比 / 页脚提示；四组 1600×900 截图核验。
+  - [x] **对话与背包交互完善（2026-12-03 夜间增补）**：对话双栏控制台（1480，原 1080 版式作废）+ 检定拆解横带 + 6 选项 + `Server_EndDialogue`；背包三栏（装备槽 / 物品表 / 详情动作）；存档卡片、搜刮表格、观察面板、通关结算同骨架；**8 面板 + 战斗 HUD 全部 1600×900 截图核验**。
   - [x] **实机反馈修复（2026-12-05）**：远程不自动前移、动画禁根运动 + 格心锚定、UI 输入闸门与模态遮罩、右键单位观察面板、粒子 LifeSpan 回收、倒地姿态与跳字、战况日志记录具体动作、敌我角色种子表统一（`FTCCharacterSeed`）
   - [x] **二轮实机修复（2026-12-05）**：借机攻击三处根因（单格移动/重复前进索引/距离基准）已修并补回归断言；倒地等状态按 `OnTargetTurnEnd` 正常到期（含标签兜底清除与 `AdvanceTurn` 重入锁）；受击/爆炸粒子强制回收（残留审计 0）；头顶血条订阅属性变化；观察面板去除实现说明文案
   - [x] **表现层与战术层质感（2026-12-05）**：战术覆盖层加描边、爆炸/火花规模上调、弩矢不再产生火焰爆炸
@@ -78,9 +78,9 @@
   - [x] **规则与回合机缺陷闭环（2026-12-05~06）**：优势生效、攻击骰含攻击者、专注跨 ASC 清理、卸甲 AC 回落、三处漏网种子归口；被拒提案不推进骰面序号、奇袭按阵营、阵亡让出回合、`AdvanceTurn` 重入锁、AoE 按层过滤、战后清全部回合状态
   - [x] **困难地形与中毒来源（2026-12-06）**：进入困难格代价 ×2（`GetNeighbors` 唯一边权 + `ATCDifficultTerrainZone` 区域标记 + 关卡泥泞洼地 9 格）；新增投掷毒瓶 `PoisonBomb`（DC 13 体质豁免、失败 `1d4` 毒素 + 中毒 2 轮），使 `Poisoned` 首次具备玩家可达来源
   - [x] **对话优先交互（2026-12-06）**：左键 NPC 直接开对话；扒窃改为对话内选项（`TC_Pickpocket`，复用角色扒窃规则与距离校验）；开战仍由红色威胁检定承载；无对话对象保留动词菜单兜底
-  - [x] **开场车卡（2026-12-06）**：`STCCharacterCreationPanel` 三职业 + 姓名 → `UTCItemCatalog::MakePlayerCardFromClass` → 覆盖角色卡 → `ATCCharacterBase::FinalizeDeferredInitialization` 补属性/装备/AC；车卡结果随存档持久化（`PlayerCard`），`-TCDemoCreate=<ClassId>` 自动确认供截图核验
+  - [x] **开场车卡（2026-12-06）**：`STCCharacterCreationPanel` **按数据条数铺职业卡 + 4 点六维加点 + 名牌字 + 开局技能栏实时预览** → `UTCItemCatalog::MakePlayerCardFromClass` → 覆盖角色卡 → `ATCCharacterBase::FinalizeDeferredInitialization` 补属性/装备/AC；车卡结果随存档持久化（`PlayerCard`），`-TCDemoCreate=<ClassId>` 自动确认供截图核验
   - [x] **验收工具链（2026-12-06）**：回归套件 9 → **11**（新增 `VS_RulesIntegrity` / `VS_SaveAndTurnIntegrity`）、探针亮度门禁 `[12,210]`、`Scripts/lint_suds.py`（`.sud` 静态检查，已作为回归前置步）、回归存档目录隔离 `SaveGames_Regression`
-  - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖四组 `-TCDemo*` 探针，但"人类连续 5 分钟双路线"仍未跑）。
+  - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖 12 组 `-TCDemo*` 探针（含 8 个全屏面板的布局核验）；[检查单](M2_手玩检查单.md) + `Scripts/collect_playtest_log.bat` 已就绪，"人类连续 5 分钟双路线"仍未跑）。
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
 ### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作、装备 AC、模块化 UI 与表现层占位特效已落地
