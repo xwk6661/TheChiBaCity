@@ -49,6 +49,12 @@ public:
 
 	int32 GetDifficultCellCount() const;
 
+	/**
+	 * 网格审计导出（`-TCGridAudit` 时在烘焙末尾自动调用）：
+	 * 每格一行 CSV（坐标/层/格面/可走/困难/占格/阻挡 Actor），供离线核对"场景摆放 ↔ 格子覆盖"。
+	 */
+	void DumpGridAudit() const;
+
 	void ClearAllCells();
 
 	int32 GetCellCount() const { return Cells.Num(); }

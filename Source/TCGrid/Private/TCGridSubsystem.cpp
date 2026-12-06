@@ -9,7 +9,11 @@
 #include "TCLog.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
+#include "EngineUtils.h"
 #include "CollisionQueryParams.h"
+#include "Misc/FileHelper.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
 
 namespace
 {
@@ -131,7 +135,21 @@ bool UTCGridSubsystem::IsCellBlockedByObstacle(const FVector& FloorCenter) const
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByObjectType(Overlaps, BoxCenter, FQuat::Identity, ObjectParams, Shape, Params);
 
-	return Overlaps.Num() > 0;
+	// 只有"真的会挡住角色"的几何才算障碍。
+	// 历史坑（2026-12-06 实测）：ATCExitZone 是 QueryOnly + WorldDynamic 的触发盒，按对象类型
+	// 查询会和箱子一样被命中，于是出口把自己脚下 2 格烘成不可走 —— 出口永远进不去，而回归
+	// 用的是合成用例，看不出这个坑。现在按"对 Pawn 通道是否 Block"过滤：
+	// 触发器/纯查询体积（Overlap/Ignore）不再参与可通行性判定。
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const UPrimitiveComponent* Component = Overlap.GetComponent();
+		if (Component && Component->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block)
+		{
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm)
@@ -154,6 +172,19 @@ void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TCGridBake), false);
 
+	// 道具（`TCNoWalkSurface`）不参与"地面"探测。
+	// 两个坑叠在一起：① 道具顶面不该成为战斗格；② `LineTraceMultiByChannel` **遇到第一个
+	// blocking hit 就结束**——如果只在命中回调里 `continue` 跳过道具，箱子底下那格会直接
+	// 消失（实测少 8 格，掩体位置变成空洞），而不是变成"不可走"。必须在射线参数里忽略它们，
+	// 让射线打到真正的地面，再由 IsCellBlockedByObstacle 的重叠查询把该格判为不可走。
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->ActorHasTag(FName(TEXT("TCNoWalkSurface"))))
+		{
+			Params.AddIgnoredActor(*It);
+		}
+	}
+
 	int32 Created = 0;
 	for (int32 X = MinX; X <= MaxX; ++X)
 	{
@@ -172,6 +203,18 @@ void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm
 				if (Hit.ImpactNormal.Z < 0.7f)
 				{
 					continue;
+				}
+
+				// 占格契约：只有地形/建筑面能成为战斗格，道具（箱/桶/掩体墙）的顶面不算。
+				// 否则把 120cm 掩体对齐格心后，它会给自己头顶造一格"可站立的箱子顶"——
+				// 实测会出现 100/155/240cm 的孤立高格，角色能爬上箱子/墙头。道具应由
+				// "脚下那格被判为不可走"来表达，而不是"多出一格地板"。
+				if (const AActor* HitActor = Hit.GetActor())
+				{
+					if (HitActor->ActorHasTag(FName(TEXT("TCNoWalkSurface"))))
+					{
+						continue;
+					}
 				}
 
 				const float FloorZ = static_cast<float>(Hit.ImpactPoint.Z);
@@ -224,6 +267,58 @@ void UTCGridSubsystem::BuildCellsInBounds(const FBox& Bounds, float InCellSizeCm
 
 	// 区先注册、格后烘焙：这一步把先前登记的困难地形区补打到新格上
 	ApplyDifficultTerrainZones();
+
+	// 场景摆放 ↔ 格子覆盖的离线核对通道（默认关闭，仅 -TCGridAudit 时导出）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCGridAudit")))
+	{
+		DumpGridAudit();
+	}
+}
+
+void UTCGridSubsystem::DumpGridAudit() const
+{
+	const FString CsvPath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("GridAudit.csv"));
+	UWorld* World = GetWorld();
+
+	FString Out = TEXT("X,Y,Layer,FloorZ,Walkable,Difficult,Occupant,Blockers\n");
+	for (const TPair<FTCCellCoord, FTCGridCellData>& Pair : Cells)
+	{
+		const FTCGridCellData& Cell = Pair.Value;
+		FString Blockers;
+
+		if (!Cell.bWalkable && World)
+		{
+			// 与 IsCellBlockedByObstacle 同一探测盒，只为把"谁把它烘死的"记下来
+			FCollisionObjectQueryParams ObjectParams;
+			ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
+			ObjectParams.AddObjectTypesToQuery(ECC_WorldDynamic);
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(TCGridAuditCell), false);
+			const FCollisionShape Shape = FCollisionShape::MakeBox(
+				FVector(CellSizeCm * 0.4f, CellSizeCm * 0.4f, 90.f));
+
+			TArray<FOverlapResult> Overlaps;
+			World->OverlapMultiByObjectType(Overlaps, Cell.Center + FVector(0.f, 0.f, 95.f),
+				FQuat::Identity, ObjectParams, Shape, Params);
+
+			TArray<FString> Names;
+			for (const FOverlapResult& Overlap : Overlaps)
+			{
+				if (const AActor* Blocker = Overlap.GetActor())
+				{
+					Names.AddUnique(Blocker->GetActorNameOrLabel());
+				}
+			}
+			Blockers = FString::Join(Names, TEXT("|"));
+		}
+
+		Out += FString::Printf(TEXT("%d,%d,%d,%.1f,%d,%d,%s,%s\n"),
+			Cell.Coord.X, Cell.Coord.Y, Cell.Coord.Layer, Cell.FloorZ,
+			Cell.bWalkable ? 1 : 0, Cell.bDifficultTerrain ? 1 : 0,
+			*Cell.OccupantId.ToString(), *Blockers);
+	}
+
+	FFileHelper::SaveStringToFile(Out, *CsvPath);
+	UE_LOG(LogTCGrid, Log, TEXT("[GridAudit] 已导出 %d 格 -> %s"), Cells.Num(), *CsvPath);
 }
 
 void UTCGridSubsystem::RegisterDifficultZone(ATCDifficultTerrainZone* Zone)

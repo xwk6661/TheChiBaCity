@@ -167,12 +167,37 @@ def spawn_prop(name, mesh, location, rotation, scale, folder, collision="BlockAl
     return actor
 
 
+def mark_no_walk_surface(actor, label=""):
+    """给道具打 `TCNoWalkSurface`：它的顶面不得被烘焙成战斗格（只有地形/建筑面才算地板）。
+
+    不这么做的话，一个对齐到格心的 120cm 掩体会在 100cm 高度给自己造一格"可站立的箱顶"，
+    角色能爬到箱子上甚至墙头上——实测会多出 100/155/240cm 的孤立高格。
+    """
+    if not actor:
+        return
+    actor.set_editor_property("tags", [unreal.Name("TCNoWalkSurface")])
+
+
 def spawn_entity(actor_class, entity_id, location, folder, label=None):
     actor = actor_subsystem.spawn_actor_from_class(actor_class, location, unreal.Rotator(0, 0, 0))
     actor.set_actor_label(label if label else entity_id)
     actor.set_folder_path(folder)
     actor.set_entity_id_from_string(entity_id)
     return actor
+
+
+CELL_SIZE_CM = 150.0
+
+
+def snap_cell_center(value):
+    """把世界坐标吸附到最近的格心：格心 = (n + 0.5) * 150。
+
+    为什么必须吸附：网格烘焙用「格心 ±60cm」探测盒判可走。120cm 的箱子若正好压在格线上，
+    离四个格心都只有 75cm，探测盒会同时盖到 2×2 个格心 —— 一个箱子把 4 格烘成不可走，
+    这就是「箱子附近一大片空白」的根因。占格物中心必须落在格心，尺寸 ≤ 一格。
+    """
+    index = round(value / CELL_SIZE_CM - 0.5)
+    return (index + 0.5) * CELL_SIZE_CM
 
 
 def make_rot(pitch=0.0, yaw=0.0, roll=0.0):
@@ -235,11 +260,13 @@ def build_terrain():
         spawn_box("Env_HighGroundPiling_%02d" % idx, unreal.Vector(px, py, 50), (40, 40, 100),
                   "01_Elevation_And_Links", mesh=_cylinder, material=_mat_wood_oak, affect_nav=False)
 
-    # 4 级木质台阶（每级 45cm，NavMesh 可攀爬），从 X=360 接至高台西沿 X=600，不与高台重叠
-    step_x = [390, 450, 510, 570]
-    for index, x in enumerate(step_x):
+    # 4 级木质台阶：一阶占一格，踏面 150×300cm，阶高 45cm（<= MaxStepUpCm 60，直接跨步不需爬坡代价）。
+    # 旧实现是 4 级 60cm 宽的台阶（X=390/450/510/570）：60cm 与 150cm 网格不同拍，只有 2 个踏面
+    # 落在格心（Z=45/135），Z=90/180 两阶在格子世界里根本不存在，且台阶自身还会把邻格烘死。
+    # 现在按格心布置：X=75/225/375/525（每格一个踏面），第 4 阶 Z=180 与高台 Z=200 只差 20cm。
+    for index, step_center_x in enumerate([75.0, 225.0, 375.0, 525.0]):
         top_z = 45 * (index + 1)
-        spawn_box("Stair_Step_%02d" % index, unreal.Vector(x, 0, top_z / 2.0), (60, 300, top_z),
+        spawn_box("Stair_Step_%02d" % index, unreal.Vector(step_center_x, 0, top_z / 2.0), (150, 300, top_z),
                   "01_Elevation_And_Links", material=_mat_wood_deck)
 
     # 北侧海关仓库外墙（使用标准 400x300 砖墙段避免拉伸，沿 Y=1040 在网格外缘）
@@ -270,17 +297,20 @@ def build_terrain():
 
 
 def build_cover():
-    # 半身掩体（顶面 100cm，落在 95~110 区间 -> Half Cover +2 AC）-> 橡木货箱
-    for index, y in enumerate([-450, 450]):
-        spawn_box("Cover_Half_%02d" % index, unreal.Vector(-300, y, 50), (120, 120, 100),
-                  "02_Cover_And_Destructibles", material=_mat_wood_oak)
+    # 占格契约：掩体中心必须落在格心、足迹 <= 150cm，一个掩体只占一格。
+    # 旧摆法（X=-300 / 150 / -750 等）正好压在格线上，120cm 的箱子把周围 2×2 共 4 格都烘成
+    # 不可走（实测 4 格/个），玩家看到的是"箱子旁边一大片走不了的空地"。
+    for index, y in enumerate([-525.0, 525.0]):
+        mark_no_walk_surface(spawn_box("Cover_Half_%02d" % index, unreal.Vector(-225, y, 50), (120, 120, 100),
+                                       "02_Cover_And_Destructibles", material=_mat_wood_oak), "Cover_Half")
     # 四分之三掩体（顶面 155cm）-> 松木叠箱
-    spawn_box("Cover_ThreeQuarter_00", unreal.Vector(150, -600, 77.5), (120, 120, 155),
-              "02_Cover_And_Destructibles", material=_mat_wood_pine)
-    # 全掩体石砖墙（>=220cm）-> 石砌隔墙
-    spawn_box("Cover_Full_Wall_00", unreal.Vector(-750, 0, 120), (40, 600, 240),
-              "02_Cover_And_Destructibles", material=_mat_brick)
-    log("掩体分级完成")
+    mark_no_walk_surface(spawn_box("Cover_ThreeQuarter_00", unreal.Vector(75, -525, 77.5), (120, 120, 155),
+                                   "02_Cover_And_Destructibles", material=_mat_wood_pine), "Cover_ThreeQuarter")
+    # 全掩体石砖墙（>=220cm）：厚 120cm（<= 一格），长 600cm 恰好 4 格，只占一整列 4 格，
+    # 不再像旧版 40cm 薄墙那样跨在格线上、把两侧各一列都判死。
+    mark_no_walk_surface(spawn_box("Cover_Full_Wall_00", unreal.Vector(-675, 0, 120), (120, 600, 240),
+                                   "02_Cover_And_Destructibles", material=_mat_brick), "Cover_Full_Wall")
+    log("掩体分级完成（按格心对齐，1 掩体 = 1 格）")
 
 
 def build_difficult_terrain():
@@ -311,24 +341,26 @@ def build_difficult_terrain():
 
 
 def build_destructibles():
-    # 可破坏油桶（交互物 + 锈蚀金属圆柱），落在地板内部避免边缘悬空
+    # 可破坏油桶（交互物 + 锈蚀金属圆柱），落在格心，占地 1 格
     barrel = spawn_entity(CLS_INTERACTABLE, "Prop_OilBarrel_01",
-                          ground(unreal.Vector(300, -600, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
+                          ground(unreal.Vector(375, -525, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
     barrel.mesh_component.set_static_mesh(_cylinder)
     barrel.mesh_component.set_collision_profile_name("BlockAll")
     if _mat_rust:
         barrel.mesh_component.set_material(0, _mat_rust)
     barrel.set_actor_scale3d(unreal.Vector(0.8, 0.8, 1.1))
+    mark_no_walk_surface(barrel, "Prop_OilBarrel")
     barrel.set_editor_property("bIsLocked", False)
     barrel.set_editor_property("ObjectHP", 12)
     barrel.set_editor_property("DisplayName", unreal.Text("生锈的油桶"))
 
-    # 补给箱（可搜刮容器 Cont_Supply_01，位于 -300, -750 避开 Y=-900 地板边缘）
+    # 补给箱（可搜刮容器 Cont_Supply_01），格心对齐并避开 Y=-900 地板边缘
     crate = spawn_entity(CLS_INTERACTABLE, "Cont_Supply_01",
-                         ground(unreal.Vector(-300, -750, 0), 50.0), "04_Gameplay_Entities", "Cont_Supply_01")
+                         ground(unreal.Vector(-225, -675, 0), 50.0), "04_Gameplay_Entities", "Cont_Supply_01")
     if _mat_wood_pine:
         crate.mesh_component.set_material(0, _mat_wood_pine)
     crate.set_actor_scale3d(unreal.Vector(1.1, 1.1, 1.0))
+    mark_no_walk_surface(crate, "Cont_Supply")
     crate.set_editor_property("bIsLocked", False)
     crate.set_editor_property("LootContainerId", unreal.Name("Cont_Supply_01"))
     crate.set_editor_property("DisplayName", unreal.Text("补给箱"))

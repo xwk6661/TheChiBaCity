@@ -166,6 +166,12 @@
   * **死代码清理（G7-e）**：删除从未被施加的 `UTCGE_Cover_Half` / `UTCGE_Cover_ThreeQuarters`、零引用的 `UTCPassiveDirector`、`FTCGridPathFilter::bAllowFall`、`FTCGridPathResult::OpportunityAttackCells`；**`OnPlayerHUDDirty` 经核实仍被 `ATCGameMode` 订阅，保留**（审计清单里的这条是误判）。
   * **全量复验（G7-f）**：`Scripts/build.bat` → `Result: Succeeded`；`Run_Regression.bat` → SUDS Lint **0 错误 0 警告**、`Status=PASS` / `SuiteCount=11` / `FailureCount=0`；`Run_Visual_Probes.bat` → 退出码 0、`ShotCount=6`、均值 **157.8~190.7** 全部过门禁；`Saved/TheChiBaCity/SaveGames` 无测试残留。
   * **出口区视觉盲区补位（2026-12-06 晚）**：旧 6 机位全对着码头中央/高台，出口与围栏从未入镜。新增 `Probe_07_ExitGate`——门扇是"X 向 20cm 厚、Y 向 200cm 宽"的板、正面朝西，斜角只能看到 20cm 侧边（第一版栽在这），最终改为从西侧正面平视，一帧内同时读到门扇、双侧门柱、门后围栏与出口空地；烘焙机位断言同步提到 **≥ 7**，实测 `ShotCount=7`、均值 **154~191** 全过门禁。
+  * **网格/场景搭建模式整改（2026-12-06）**：新增 `-TCGridAudit` 审计通道（导出 `Saved/GridAudit.csv`：每格坐标/层/格面/可走/困难/占格/阻挡 Actor），用真实数据定位出三类"摆放与网格不同拍"的问题并修正：
+    * **箱子附近一片空白**：旧掩体摆在格线交点（`-300,±450`），120cm 的箱子离四个格心都只有 75cm，「格心 ±60」探测盒同时盖住 2×2 格心 → 一箱判死 4 格；改为对齐格心（`-225,±525`）后一箱只占 1 格。
+    * **楼梯格子覆盖错乱**：旧台阶 60cm 宽 × 4 级，与 150cm 格不同拍，只有 2 个踏面落在格心（Z=45/135）、Z=90/180 不存在；改为「一格一阶」：踏面 150cm、阶高 45cm（≤60 直接跨步），四阶各 2 格，第 4 阶与高台 200cm 差 20cm。
+    * **出口进不去**：`ATCExitZone` 是 `QueryOnly + WorldDynamic` 的触发盒，被按对象类型查询当成实体障碍，把出口脚下 2 格烘成不可走；可通行判定改为「对 `Pawn` 是否 `Block`」过滤，触发器不再参与。
+    * **道具顶面不再生成格子**：新增 `TCNoWalkSurface` 契约（烘焙射线忽略这些 Actor），否则对齐后的掩体会在 100/155/240cm 高度长出"可站立的箱顶/墙头"。注意不能在命中回调里 `continue`——`LineTraceMultiByChannel` 遇首个 blocking hit 即终止，会连带让箱子脚下那格消失（实测少 8 格）。
+    * **结果**：200 格 → **192 可走 / 8 不可走**（1 掩体=1 格、四阶楼梯各 2 格、高台 24 格），回归 11/11、探针 7/7 全绿。契约已固化到 `docs/04 §3.3`。
   * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
@@ -275,6 +281,7 @@ TheChiBaCity/
 | 状态回合到期 | `-TCDemoCombat -TCDemoProne` + 日志 | AI 推倒调查员后，其回合结束打印 `[Pose] 起身` 与 `[ASC] 回合状态 Prone 到期移除（剩余标签=0）` |
 | 特效强制回收 | `-TCDemoImpact` / `-TCDemoFireBomb` | `[VFXAudit] 特效触发 3.6s 后，场上残留粒子宿主：0`；`FireBombCheck`（火焰）→ `FireBombGone`（6s 后无残留） |
 | 头顶血条跟随治疗 | 代码路径 | `Health/TempHealth/MaxHealth` 属性变化即刷新铭牌（伤害、治疗、复活同一入口） |
+| 网格审计 | `-TCGridAudit` + `Saved/GridAudit.csv` | 200 格 / 192 可走 / 8 不可走（1 掩体=1 格）/ 四阶楼梯各 2 格 / 无道具顶面格；修正前 28 格不可走、楼梯仅 2 个踏面、出口自挡 2 格 |
 | 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **154~191**（区间 `[12,210]`）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
 | 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
 | 中毒可玩来源（2026-12-06） | 回归 + 实机 | 调查员动作表含 `PoisonBomb`（需 `Bomb_PoisonVial`），投掷后扣 1 瓶 + 主行动；出射程被拒且不推进骰面序号；中毒 2 轮由回合效果表到期摘除 |
