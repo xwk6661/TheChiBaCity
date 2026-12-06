@@ -112,14 +112,25 @@
 - ⏳ 待微调：部分调色板木材偏浅粉（高台贴片与侧门）；HDRI 未接 SkyLight；Kenney FBX
   （Town_Fortifications / Town_Market_Buildings）因 UE 5.6 Interchange FBX commandlet 卡死未导入。
 - **用户约束（2026-12-06 晚）**：用户前台在打游戏，**禁止前台拉起编辑器/游戏窗口**。
-  - 视觉探针（`-game -windowed`）与需要 RHI 的编辑器脚本会弹窗，必须等用户空闲或改成隐藏桌面/后台方式；
-  - 无头回归 `-game -nullrhi -unattended` 无窗口，可偶尔后台跑；
-  - 批量导入/重烘尽量合并成一次后台任务，不要频繁启动。
+  - ✅ 已提供 `Scripts/tools/run_hidden.py`：CreateDesktop + `STARTUPINFO.lpDesktop` 把 UE 进程放到隐藏桌面；
+    实测 `-ExecutePythonScript` 重烘、`-game` 探针截图、`-TCHudShot` 均可后台运行且不抢前台焦点。
+  - 视觉探针（`-game -windowed`）与需要 RHI 的编辑器脚本仍尽量合并成一次后台任务；
+  - 无头回归 `-game -nullrhi -unattended` 无窗口，可直接后台跑。
+
+### 问题8（已修）：环境换装后的落地 / 战斗网格 / 战斗移动动画
+- **人物悬空 + 网格不可见**：地板/栈道贴片 `bottom_z` 误把 cm 当 m（-0.14 / 199.86），
+  贴片整体抬高 15cm；人物站在碰撞面（Z=0）而可见地面在 15cm，战斗网格画在 Z=1.5~4.5cm 被埋。
+  修正为地板 `-14.9`、栈道 `185.1`，贴片顶面与碰撞面齐平。
+- **战斗移动无动画**：`UTCCombatMovementComponent` 用 `SetActorLocation` 驱动并 `DisableMovement()`，
+  ABP 的 Walking locomotion 不播（角色滑步）。新增 `OnMoveAnimStateChanged` 动态委托，
+  `ATCCharacterBase` 收到后循环播放 `<Key>_MF_Unarmed_Walk_Fwd` 动态蒙太奇，停走/借机挂起时停止。
+- **验证**：隐藏桌面重烘 + 探针 7/7 PASS；`-TCHudShot -TCDemoCombat` 截图确认绿色可达格 /
+  蓝色当前格 / 红色威胁格全部可见；无头回归 11/11 PASS。提交 `04b1601`。
 
 ---
 
 ## 三、建议的续做顺序
-1. **提交环境替换**：`Content/Environment/CausalWorld` + umap + 脚本 + 文档（LFS）
+1. ✅ 环境替换已提交（`7c881c0` 接入 + `04b1601` 落地/网格/动画修复）
 2. 风格微调（可选）：木材调色板压暗/去粉、HDRI 接 SkyLight、远处海面/天空压暗
 3. 实机车卡换模 + 潜行 + 战斗动画走查（M2 检查单 `docs/M2_手玩检查单.md` 顺带过一遍）
 4. （可选）Blender 引入原生 Mixamo 动画
