@@ -10,6 +10,7 @@
 #include "TCPauseMenuPanel.h"
 #include "TCUnitInspectPanel.h"
 #include "TCLevelCompletePanel.h"
+#include "TCCharacterCreationPanel.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SOverlay.h"
@@ -923,6 +924,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				break;
 			case ETCModalType::LevelComplete:
 				ActiveModalWidget = SNew(STCLevelCompletePanel).UIManager(Manager);
+				break;
+			case ETCModalType::CharacterCreation:
+				ActiveModalWidget = SNew(STCCharacterCreationPanel).UIManager(Manager);
 				break;
 			default:
 				break;

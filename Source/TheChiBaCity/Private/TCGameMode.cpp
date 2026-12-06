@@ -3,6 +3,9 @@
 #include "TCGameMode.h"
 #include "TCPartyCharacter.h"
 #include "TCPlayerController.h"
+#include "TCCharacterCreationSubsystem.h"
+#include "TCCharacterRoster.h"
+#include "TCItemCatalog.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCCombatEffectActor.h"
@@ -182,6 +185,73 @@ void ATCGameMode::BeginPlay()
 				if (UTCUIManagerSubsystem* UIManager = LP->GetSubsystem<UTCUIManagerSubsystem>())
 				{
 					UIManager->AttachViewportHUD();
+
+					// 车卡自动化演示：-TCDemoCreate=Cleric 时不开面板，直接按该职业确认，
+					// 用于截图核验"确认后动作集/属性真的换了"，与面板共用同一条构造路径。
+					FString DemoCreateClass;
+					if (FParse::Value(FCommandLine::Get(), TEXT("TCDemoCreate="), DemoCreateClass))
+					{
+						FTimerHandle DemoCreateTimer;
+						World->GetTimerManager().SetTimer(DemoCreateTimer,
+							[WeakUI = TWeakObjectPtr<UTCUIManagerSubsystem>(UIManager), DemoCreateClass]()
+						{
+							const FTCClassCard* Class = UTCItemCatalog::FindClassCard(FName(*DemoCreateClass));
+							if (!Class)
+							{
+								return;
+							}
+							if (UTCUIManagerSubsystem* M = WeakUI.Get())
+							{
+								M->ConfirmCharacterCreation(UTCItemCatalog::MakePlayerCardFromClass(*Class, TEXT("调查员")));
+							}
+						}, 2.5f, false);
+					}
+
+					// ---- 开场车卡（无存档玩家卡时弹一次）----
+					// 角色那边的延后初始化只看 `IsCreationFlowActive()`（见 TCCharacterCreationSubsystem），
+					// 所以这里即使晚于角色 BeginPlay 也不影响；确认/跳过后统一补初始化。
+					if (UTCCharacterCreationSubsystem* Creation = World->GetGameInstance()
+						? World->GetGameInstance()->GetSubsystem<UTCCharacterCreationSubsystem>() : nullptr)
+					{
+						TWeakObjectPtr<UTCUIManagerSubsystem> WeakUI(UIManager);
+						TWeakObjectPtr<UTCCharacterCreationSubsystem> WeakCreation(Creation);
+
+						UIManager->OnCharacterCreationConfirmed.RemoveAll(this);
+						UIManager->OnCharacterCreationConfirmed.AddWeakLambda(this,
+							[WeakCreation](const FTCCharacterCard& Card)
+						{
+							if (UTCCharacterCreationSubsystem* C = WeakCreation.Get())
+							{
+								C->ConfirmWithCard(Card);
+							}
+						});
+
+						UIManager->OnCharacterCreationSkipped.RemoveAll(this);
+						UIManager->OnCharacterCreationSkipped.AddWeakLambda(this, [WeakCreation]()
+						{
+							if (UTCCharacterCreationSubsystem* C = WeakCreation.Get())
+							{
+								C->SkipWithDefault();
+							}
+						});
+
+						if (Creation->ShouldPromptAtStart() && DemoCreateClass.IsEmpty())
+						{
+							Creation->MarkPending();
+							World->GetTimerManager().SetTimerForNextTick([WeakUI]()
+							{
+								if (UTCUIManagerSubsystem* M = WeakUI.Get())
+								{
+									M->OpenCharacterCreation();
+								}
+							});
+						}
+						else if (DemoCreateClass.IsEmpty() && !Creation->HasCreatedThisSession() && !Creation->IsPending())
+						{
+							// 有 UI 但不该弹面板（例如已从存档带卡）：保证没人被永久卡在"延后初始化"
+							Creation->SkipWithDefault();
+						}
+					}
 
 					TWeakObjectPtr<ATCPlayerController> WeakPC(LocalPC);
 					UIManager->OnDialogueChoiceSelected.RemoveAll(this);

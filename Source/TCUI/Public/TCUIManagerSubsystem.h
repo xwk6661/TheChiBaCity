@@ -7,6 +7,7 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "TCCoreTypes.h"
 #include "TCDialogueTypes.h"
+#include "TCCharacterRoster.h"
 #include "TCUIManagerSubsystem.generated.h"
 
 class STCHUDOverlayWidget;
@@ -24,7 +25,9 @@ enum class ETCModalType : uint8
 	Pause,
 	UnitInspect,
 	/** 关卡 / 垂直切片通关结算卡（由 WorldEvent.LevelCompleted 打开） */
-	LevelComplete
+	LevelComplete,
+	/** 开场车卡（关卡开始前选职业/姓名，确认后关闭且不再打开） */
+	CharacterCreation
 };
 
 /** 通关结算卡 ViewModel：只读快照，由账本事实汇总 */
@@ -312,6 +315,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUICombatActionSelected, FName /*Ability
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnUIEquipItemRequested, FTCEntityId /*CharId*/, ETCEquipSlot /*Slot*/, FName /*ItemId*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIUnequipSlotRequested, FTCEntityId /*CharId*/, ETCEquipSlot /*Slot*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIUseItemRequested, FTCEntityId /*CharId*/, FName /*ItemId*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUICharacterCreationConfirmed, const FTCCharacterCard& /*Card*/);
+DECLARE_MULTICAST_DELEGATE(FTCOnUICharacterCreationSkipped);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIDropItemRequested, FName /*ItemId*/, int32 /*Count*/);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnUILootTakeRequested, FName /*ContainerId*/, FName /*ItemId*/, int32 /*Count*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUILootAllRequested, FName /*ContainerId*/);
@@ -349,6 +354,18 @@ public:
 
 	/** 通关结算卡：由账本事实汇总路线与统计（服务端广播 LevelCompleted 后调用） */
 	bool OpenLevelComplete(FName ExitId);
+
+	/** 开场车卡面板（只在关卡开始、无角色卡时打开一次） */
+	bool OpenCharacterCreation();
+
+	/** 面板确认：把车卡结果广播给 GameMode（真正写目录与补初始化在那边做） */
+	void ConfirmCharacterCreation(const FTCCharacterCard& Card);
+
+	/** 面板"沿用默认"：跳过车卡 */
+	void SkipCharacterCreation();
+
+	FTCOnUICharacterCreationConfirmed OnCharacterCreationConfirmed;
+	FTCOnUICharacterCreationSkipped OnCharacterCreationSkipped;
 	void CloseLevelComplete() { CloseModal(ETCModalType::LevelComplete); }
 	const FTCLevelCompleteView& GetLevelCompleteView() const { return LevelCompleteView; }
 

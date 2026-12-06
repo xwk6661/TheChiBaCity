@@ -1473,6 +1473,25 @@ bool UTCUIManagerSubsystem::OpenUnitInspect(const FTCEntityId& TargetId)
 	return OpenModal(ETCModalType::UnitInspect);
 }
 
+bool UTCUIManagerSubsystem::OpenCharacterCreation()
+{
+	return OpenModal(ETCModalType::CharacterCreation);
+}
+
+void UTCUIManagerSubsystem::ConfirmCharacterCreation(const FTCCharacterCard& Card)
+{
+	// 先广播（GameMode 会应用角色卡并补初始化），再关面板——关面板会触发 HUD 重建，
+	// 顺序反过来会先按旧动作集刷一次技能栏，画面停在"还是战士"的状态。
+	OnCharacterCreationConfirmed.Broadcast(Card);
+	CloseModal(ETCModalType::CharacterCreation);
+}
+
+void UTCUIManagerSubsystem::SkipCharacterCreation()
+{
+	OnCharacterCreationSkipped.Broadcast();
+	CloseModal(ETCModalType::CharacterCreation);
+}
+
 bool UTCUIManagerSubsystem::OpenLevelComplete(FName ExitId)
 {
 	FTCLevelCompleteView View;

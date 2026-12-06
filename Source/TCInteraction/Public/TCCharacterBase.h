@@ -158,6 +158,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TC|Character")
 	float BaseWalkSpeed = 300.f;
 
+	/** 车卡期间延后初始化（等玩家选定职业后再补属性与装备） */
+	bool bInitDeferred = false;
+
 	/** 根据 EntityId/Faction 绑定 Manny/Quinn 骨骼网格、ABP_Unarmed 与阵营区分色 */
 	UFUNCTION(BlueprintCallable, Category = "TC|Character")
 	void ApplyCharacterVisuals();
@@ -224,4 +227,11 @@ protected:
 	virtual void RegisterWithSubsystems();
 
 	void ApplyBaseAttributes();
+
+public:
+	/** 车卡流程：角色是否被延后初始化（等开场面板选定职业） */
+	bool IsInitDeferred() const { return bInitDeferred; }
+
+	/** 车卡确认（或跳过）后补做属性与装备初始化 */
+	void FinalizeDeferredInitialization();
 };

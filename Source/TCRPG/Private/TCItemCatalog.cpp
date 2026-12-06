@@ -173,6 +173,47 @@ namespace
 		return OutRows.Num() > 0;
 	}
 
+	/** 车卡覆盖（最后写赢：内置 < CSV < 资产 < 玩家车卡） */
+	FTCCharacterSeed GPlayerCard;
+	FTCCharacterCard GPlayerCardSource;
+	bool GHasPlayerCard = false;
+
+	FTCCharacterSeed CardToSeed(const FTCCharacterCard& Card)
+	{
+		FTCCharacterSeed Seed;
+		Seed.Id = Card.CharacterId;
+		Seed.DisplayName = Card.DisplayName;
+		Seed.ClassName = Card.ClassName.IsEmpty() ? Card.ClassId.ToString() : Card.ClassName;
+		Seed.BackgroundName = Card.BackgroundName.IsEmpty() ? Card.BackgroundId.ToString() : Card.BackgroundName;
+		Seed.Summary = Card.Summary;
+		Seed.BadgeChar = Card.BadgeChar;
+		Seed.FactionTagName = Card.FactionTagName;
+		Seed.bUsesPartyInventory = Card.bUsesPartyInventory;
+		Seed.AbilityScores = Card.AbilityScores;
+		Seed.bHasAbilityScores = Card.bOverrideAbilityScores;
+		Seed.ArmorClassOverride = Card.ArmorClassOverride;
+		Seed.SkillTags = Card.SkillTags;
+		Seed.LooseTags = Card.LooseTags;
+		Seed.AbilityIds = Card.AbilityIds;
+		Seed.DialogueScriptPath = Card.DialogueScriptPath;
+
+		for (const FTCSlotItemEntry& Entry : Card.Equipment)
+		{
+			if (Entry.Slot != ETCEquipSlot::None && !Entry.ItemId.IsNone())
+			{
+				Seed.Equipment.Add(Entry.Slot, Entry.ItemId);
+			}
+		}
+		for (const FTCItemStackEntry& Entry : Card.StartingItems)
+		{
+			if (!Entry.ItemId.IsNone() && Entry.Count > 0)
+			{
+				Seed.StartingItems.Add(TPair<FName, int32>(Entry.ItemId, Entry.Count));
+			}
+		}
+		return Seed;
+	}
+
 	void MergeRosterAsset(TArray<FTCCharacterSeed>& InOutSeeds)
 	{
 		const UTCCharacterRosterDataAsset* Roster = LoadObject<UTCCharacterRosterDataAsset>(
@@ -189,37 +230,7 @@ namespace
 				continue;
 			}
 
-			FTCCharacterSeed Seed;
-			Seed.Id = Card.CharacterId;
-			Seed.DisplayName = Card.DisplayName;
-			Seed.ClassName = Card.ClassName.IsEmpty() ? Card.ClassId.ToString() : Card.ClassName;
-			Seed.BackgroundName = Card.BackgroundName.IsEmpty() ? Card.BackgroundId.ToString() : Card.BackgroundName;
-			Seed.Summary = Card.Summary;
-			Seed.BadgeChar = Card.BadgeChar;
-			Seed.FactionTagName = Card.FactionTagName;
-			Seed.bUsesPartyInventory = Card.bUsesPartyInventory;
-			Seed.AbilityScores = Card.AbilityScores;
-			Seed.bHasAbilityScores = Card.bOverrideAbilityScores;
-			Seed.ArmorClassOverride = Card.ArmorClassOverride;
-			Seed.SkillTags = Card.SkillTags;
-			Seed.LooseTags = Card.LooseTags;
-			Seed.AbilityIds = Card.AbilityIds;
-			Seed.DialogueScriptPath = Card.DialogueScriptPath;
-
-			for (const FTCSlotItemEntry& Entry : Card.Equipment)
-			{
-				if (Entry.Slot != ETCEquipSlot::None && !Entry.ItemId.IsNone())
-				{
-					Seed.Equipment.Add(Entry.Slot, Entry.ItemId);
-				}
-			}
-			for (const FTCItemStackEntry& Entry : Card.StartingItems)
-			{
-				if (!Entry.ItemId.IsNone() && Entry.Count > 0)
-				{
-					Seed.StartingItems.Add(TPair<FName, int32>(Entry.ItemId, Entry.Count));
-				}
-			}
+			FTCCharacterSeed Seed = CardToSeed(Card);
 
 			// 同 Id 覆盖内置，新 Id 追加（策划可以只写要改的角色）
 			const int32 Existing = InOutSeeds.IndexOfByPredicate(
@@ -708,6 +719,66 @@ const TArray<FTCClassCard>& UTCItemCatalog::GetAllClasses()
 	return Classes;
 }
 
+FTCCharacterCard UTCItemCatalog::MakePlayerCardFromClass(const FTCClassCard& Class, const FString& DisplayName)
+{
+	FTCCharacterCard Card;
+	Card.CharacterId = FName(TEXT("Party_Investigator"));
+	Card.DisplayName = DisplayName.IsEmpty() ? FString(TEXT("调查员")) : DisplayName;
+	Card.ClassId = Class.ClassId;
+	Card.ClassName = Class.DisplayName;
+	Card.BackgroundId = FName(TEXT("Background_Soldier"));
+	Card.BackgroundName = TEXT("退伍士兵");
+	Card.Summary = Class.Summary;
+	Card.BadgeChar = Class.BadgeChar.IsEmpty() ? TEXT("查") : Class.BadgeChar;
+	Card.FactionTagName = TEXT("Party");
+	Card.bUsesPartyInventory = true;
+	Card.bOverrideAbilityScores = true;
+	Card.AbilityScores = Class.AbilityScores;
+	// 0 = 由装备算 AC：选牧师就该吃到盾牌加值，而不是把数字写死
+	Card.ArmorClassOverride = 0.f;
+	Card.AbilityIds = Class.AbilityIds;
+	Card.SkillTags = Class.SkillTags;
+	Card.Equipment = Class.Equipment;
+	Card.StartingItems = Class.StartingItems;
+	return Card;
+}
+
+void UTCItemCatalog::ApplyPlayerCharacterCard(const FTCCharacterCard& Card)
+{
+	if (Card.CharacterId.IsNone())
+	{
+		return;
+	}
+
+	GPlayerCard = CardToSeed(Card);
+	GPlayerCardSource = Card;
+	GHasPlayerCard = true;
+	UE_LOG(LogTemp, Log, TEXT("[Catalog] 应用车卡：%s -> %s（动作 %d 项）"),
+		*Card.CharacterId.ToString(), *Card.ClassId.ToString(), GPlayerCard.AbilityIds.Num());
+}
+
+void UTCItemCatalog::ResetPlayerCharacterCard()
+{
+	GHasPlayerCard = false;
+	GPlayerCard = FTCCharacterSeed();
+	GPlayerCardSource = FTCCharacterCard();
+}
+
+bool UTCItemCatalog::GetPlayerCharacterCard(FTCCharacterCard& OutCard)
+{
+	if (!GHasPlayerCard)
+	{
+		return false;
+	}
+	OutCard = GPlayerCardSource;
+	return true;
+}
+
+bool UTCItemCatalog::HasPlayerCharacterCard()
+{
+	return GHasPlayerCard;
+}
+
 ETCEquipSlot UTCItemCatalog::ParseEquipSlotName(const FString& InName)
 {
 	const FString Name = InName.ToLower();
@@ -735,6 +806,12 @@ const FTCCharacterSeed* UTCItemCatalog::FindCharacterSeed(const FTCEntityId& Ent
 	if (!EntityId.IsValid())
 	{
 		return nullptr;
+	}
+
+	// 车卡结果优先：玩家本局的选择凌驾于 CSV/资产/内置
+	if (GHasPlayerCard && GPlayerCard.Id == EntityId.Id)
+	{
+		return &GPlayerCard;
 	}
 
 	for (const FTCCharacterSeed& Seed : GetAllCharacterSeeds())

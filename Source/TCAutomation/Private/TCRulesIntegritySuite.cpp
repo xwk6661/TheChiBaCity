@@ -385,6 +385,60 @@ bool UTCRulesIntegritySuite::RunSuite(UWorld* World, FString& OutDetails)
 		}
 	}
 
+	// 5.6 车卡数据链路：职业卡 → 玩家卡 → 目录覆盖 → 动作集切换；用完立即复位，
+	// 避免污染后续套件（套件共用同一个 World 与静态目录）。
+	{
+		const FTCClassCard* ClericClass = UTCItemCatalog::FindClassCard(FName(TEXT("Cleric")));
+		Check(ClericClass != nullptr, TEXT("找不到牧师职业卡（DT_Classes.csv/内置表）"));
+		if (ClericClass)
+		{
+			UTCItemCatalog::ApplyPlayerCharacterCard(
+				UTCItemCatalog::MakePlayerCardFromClass(*ClericClass, TEXT("测试牧师")));
+
+			const FTCCharacterSeed* Overridden = UTCItemCatalog::FindCharacterSeed(InvId);
+			Check(Overridden && Overridden->DisplayName == TEXT("测试牧师"),
+				TEXT("车卡未覆盖玩家角色名"));
+			Check(Overridden && Overridden->AbilityScores.Wisdom == 16,
+				TEXT("车卡未应用职业六维（感知应为 16）"));
+
+			const TArray<FTCCombatActionDef> ClericActions = UTCCombatActionCatalog::GetActionsForEntity(World, InvId);
+			Check(ClericActions.ContainsByPredicate([](const FTCCombatActionDef& Def)
+			{
+				return Def.AbilityId == FName(TEXT("SacredFlame"));
+			}), TEXT("车卡切到牧师后动作集里没有圣火术（动作集未按角色卡切换）"));
+
+			UTCItemCatalog::ResetPlayerCharacterCard();
+			Check(!UTCItemCatalog::HasPlayerCharacterCard(), TEXT("车卡覆盖未复位"));
+		}
+	}
+
+	// 5.6 车卡数据链路：职业卡 → 玩家卡 → 目录覆盖 → 动作集切换；用完立即复位，
+	// 避免污染后续套件（套件共用同一个 World 与静态目录）。
+	{
+		const FTCClassCard* ClericClass = UTCItemCatalog::FindClassCard(FName(TEXT("Cleric")));
+		Check(ClericClass != nullptr, TEXT("找不到牧师职业卡（DT_Classes.csv/内置表）"));
+		if (ClericClass)
+		{
+			UTCItemCatalog::ApplyPlayerCharacterCard(
+				UTCItemCatalog::MakePlayerCardFromClass(*ClericClass, TEXT("测试牧师")));
+
+			const FTCCharacterSeed* Overridden = UTCItemCatalog::FindCharacterSeed(InvId);
+			Check(Overridden && Overridden->DisplayName == TEXT("测试牧师"),
+				TEXT("车卡未覆盖玩家角色名"));
+			Check(Overridden && Overridden->AbilityScores.Wisdom == 16,
+				TEXT("车卡未应用职业六维（感知应为 16）"));
+
+			const TArray<FTCCombatActionDef> ClericActions = UTCCombatActionCatalog::GetActionsForEntity(World, InvId);
+			Check(ClericActions.ContainsByPredicate([](const FTCCombatActionDef& Def)
+			{
+				return Def.AbilityId == FName(TEXT("SacredFlame"));
+			}), TEXT("车卡切到牧师后动作集里没有圣火术（动作集未按角色卡切换）"));
+
+			UTCItemCatalog::ResetPlayerCharacterCard();
+			Check(!UTCItemCatalog::HasPlayerCharacterCard(), TEXT("车卡覆盖未复位"));
+		}
+	}
+
 	if (Failures.Num() == 0)
 	{
 		OutDetails = TEXT("检定优势与抵消 / 攻击骰含攻击者 / 奇袭按阵营 / 专注跨 ASC 清理 / 被拒提案不换骰 / 战后清状态 / 卸甲 AC 回落 / AoE 分层全部通过");

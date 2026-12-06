@@ -172,6 +172,7 @@
     * **出口进不去**：`ATCExitZone` 是 `QueryOnly + WorldDynamic` 的触发盒，被按对象类型查询当成实体障碍，把出口脚下 2 格烘成不可走；可通行判定改为「对 `Pawn` 是否 `Block`」过滤，触发器不再参与。
     * **道具顶面不再生成格子**：新增 `TCNoWalkSurface` 契约（烘焙射线忽略这些 Actor），否则对齐后的掩体会在 100/155/240cm 高度长出"可站立的箱顶/墙头"。注意不能在命中回调里 `continue`——`LineTraceMultiByChannel` 遇首个 blocking hit 即终止，会连带让箱子脚下那格消失（实测少 8 格）。
     * **结果**：200 格 → **192 可走 / 8 不可走**（1 掩体=1 格、四阶楼梯各 2 格、高台 24 格），回归 11/11、探针 7/7 全绿。契约已固化到 `docs/04 §3.3`。
+  * **开场车卡（2026-12-06）**：关卡开始前弹「创建你的调查员」面板——三职业（战士/游荡者/牧师，动作集能支撑的范围）、姓名、六维模板展示；确认后写入角色卡并**延后初始化**角色（避免"先装默认装备再清空重装"的脏状态）。车卡结果最高优先级覆盖 CSV/资产，并随存档持久化（`PlayerCard` 段），读档仍是所选职业。无头回归/探针/`-TCDemoSkipCreation` 自动跳过；`-TCDemoCreate=Cleric` 可自动确认用于截图核验（实测：调查员 22/22 AC14 + 战士技能栏 → 20/20 AC16 + 圣火术/疗伤术/治愈真言/祝福术）。
   * **角色卡数据化（2026-12-06）**：把"按 EntityId 写死 if/else"的角色初始化全部搬到数据层——六维、熟练技能、装备栏、初始物资、可用动作集、散标签、对话接线、阵营。三条通道按优先级合并：**代码内置表 < `Content/Data/DT_Characters.csv` < `/Game/Data/DA_CharacterRoster`**，资产/CSV 缺失时自动回退内置表（回归与无资产新检出都不依赖外部文件）。`DT_Classes.csv` 提供三职业（战士/游荡者/牧师）供后续车卡使用；`VS_RulesIntegrity` 用"只存在于 CSV 的 `FactionTagName=Enemy`"自证通道真的生效，而不是静默回退。
   * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。

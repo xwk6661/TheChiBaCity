@@ -1,6 +1,7 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 
 #include "TCCharacterRegistrySubsystem.h"
+#include "TCItemCatalog.h"
 #include "TCAbilitySystemComponent.h"
 #include "TCAttributeSet.h"
 #include "TCGameplayTags.h"
@@ -159,6 +160,16 @@ bool UTCCharacterRegistrySubsystem::ExportSaveSection(TSharedPtr<FJsonObject>& O
 
 	TSharedPtr<FJsonObject> Section = MakeShared<FJsonObject>();
 	Section->SetArrayField(TEXT("Entities"), EntitiesArray);
+
+	// 车卡结果随存档持久化：否则读档后只剩属性，职业名与动作集会退回默认卡
+	FTCCharacterCard PlayerCard;
+	if (UTCItemCatalog::GetPlayerCharacterCard(PlayerCard))
+	{
+		TSharedPtr<FJsonObject> CardJson = MakeShared<FJsonObject>();
+		CardJson->SetStringField(TEXT("ClassId"), PlayerCard.ClassId.ToString());
+		CardJson->SetStringField(TEXT("DisplayName"), PlayerCard.DisplayName);
+		Section->SetObjectField(TEXT("PlayerCard"), CardJson);
+	}
 	OutSection = Section;
 	return true;
 }
@@ -168,6 +179,24 @@ bool UTCCharacterRegistrySubsystem::ImportSaveSection(const TSharedPtr<FJsonObje
 	if (!InSection.IsValid())
 	{
 		return false;
+	}
+
+	// 先还原车卡，再回灌属性：动作集与职业名都从目录取，晚于这一步会读到默认卡
+	{
+		const TSharedPtr<FJsonObject>* CardObj = nullptr;
+		if (InSection->TryGetObjectField(TEXT("PlayerCard"), CardObj) && CardObj && (*CardObj).IsValid())
+		{
+			FString ClassId;
+			FString DisplayName;
+			(*CardObj)->TryGetStringField(TEXT("ClassId"), ClassId);
+			(*CardObj)->TryGetStringField(TEXT("DisplayName"), DisplayName);
+
+			if (const FTCClassCard* Class = UTCItemCatalog::FindClassCard(FName(*ClassId)))
+			{
+				UTCItemCatalog::ApplyPlayerCharacterCard(
+					UTCItemCatalog::MakePlayerCardFromClass(*Class, DisplayName));
+			}
+		}
 	}
 
 	const TArray<TSharedPtr<FJsonValue>>* EntitiesArray = nullptr;

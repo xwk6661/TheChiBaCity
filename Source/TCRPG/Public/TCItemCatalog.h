@@ -125,6 +125,26 @@ public:
 
 	static const FTCClassCard* FindClassCard(FName ClassId);
 
+	/**
+	 * 车卡结果落到目录：把「玩家角色」的卡覆盖到同名种子上（必须早于角色初始化）。
+	 * 与 CSV/资产的关系是"最后写赢"——车卡是玩家本局的显式选择，优先级最高。
+	 */
+	static void ApplyPlayerCharacterCard(const FTCCharacterCard& Card);
+
+	/**
+	 * 由职业卡生成玩家角色卡（车卡面板与自动化演示共用一条构造路径，
+	 * 避免面板和测试各写一份，出现"UI 能给牧师、确认后却是战士"的错位）。
+	 */
+	static FTCCharacterCard MakePlayerCardFromClass(const FTCClassCard& Class, const FString& DisplayName);
+
+	/** 清空车卡覆盖（读档前 / PIE 重开 / 回归用例之间复位） */
+	static void ResetPlayerCharacterCard();
+
+	static bool HasPlayerCharacterCard();
+
+	/** 取出当前车卡（无则返回 false），供存档持久化 */
+	static bool GetPlayerCharacterCard(FTCCharacterCard& OutCard);
+
 	/** CSV 装备槽名 → 枚举（MainHand/Armor/OffHand/Accessory，大小写不敏感） */
 	static ETCEquipSlot ParseEquipSlotName(const FString& InName);
 

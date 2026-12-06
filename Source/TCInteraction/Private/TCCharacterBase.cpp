@@ -10,6 +10,7 @@
 #include "TCTurnManagerSubsystem.h"
 #include "TCGameplayAbility_Attack.h"
 #include "TCInteractableActor.h"
+#include "TCCharacterCreationSubsystem.h"
 #include "TCItemCatalog.h"
 #include "TCRuleResolver.h"
 #include "TCServiceRegistry.h"
@@ -200,8 +201,27 @@ void ATCCharacterBase::BeginPlay()
 	}
 
 	RegisterWithSubsystems();
-	ApplyBaseAttributes();
-	InitStarterEquipmentAndInventory();
+
+	// 车卡流程：玩家主控角色先"按住"不初始化，等玩家在开场面板选定职业后再补。
+	// 若先按默认卡装了装备再清空重装，会出现"默认装备已进背包、再叠加职业装备"的脏状态，
+	// 所以这里选择"延后一次性初始化"而不是"重刷"。
+	bool bDeferInit = false;
+	if (const UTCCharacterCreationSubsystem* Creation = GetGameInstance()
+		? GetGameInstance()->GetSubsystem<UTCCharacterCreationSubsystem>() : nullptr)
+	{
+		bDeferInit = Creation->ShouldDeferCharacter(EntityId.Id);
+	}
+
+	if (bDeferInit)
+	{
+		bInitDeferred = true;
+		UE_LOG(LogTCInteraction, Log, TEXT("[Creation] %s 延后初始化（等待车卡）"), *EntityId.ToString());
+	}
+	else
+	{
+		ApplyBaseAttributes();
+		InitStarterEquipmentAndInventory();
+	}
 
 	if (HasAuthority() && AbilitySystemComponent)
 	{
@@ -881,6 +901,23 @@ void ATCCharacterBase::HandleDeath()
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 阵亡，已转尸体容器 Corpse_%s"),
 		*EntityId.ToString(), *EntityId.ToString());
+}
+
+void ATCCharacterBase::FinalizeDeferredInitialization()
+{
+	if (!bInitDeferred)
+	{
+		return;
+	}
+	bInitDeferred = false;
+
+	// 此时目录里已经是车卡选定的角色卡，属性/动作集/装备都按它来
+	ApplyBaseAttributes();
+	InitStarterEquipmentAndInventory();
+	SyncArmorClassFromEquipment();
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Creation] %s 完成延后初始化（%s）"),
+		*EntityId.ToString(), *GetName());
 }
 
 void ATCCharacterBase::InitStarterEquipmentAndInventory()
