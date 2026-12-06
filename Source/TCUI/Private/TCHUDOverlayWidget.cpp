@@ -275,6 +275,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 								.ColorAndOpacity(FSlateColor(Unit.bAlive
 									? (Unit.bIsActiveTurn ? Palette::GoldTitle : Palette::TextBody)
 									: Palette::TextDim))
+								.Font(Font(10, true, 20))
 							]
 							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 2.f))
 							[
@@ -437,14 +438,23 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
-						SNew(SBox).WidthOverride(26.f).HeightOverride(26.f)
+						SNew(SBox).WidthOverride(30.f).HeightOverride(30.f)
 						[
 							SNew(SBorder)
 							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-							.BorderBackgroundColor(bIsSelected ? Palette::GoldBadge : FLinearColor(Accent.R * 0.6f, Accent.G * 0.6f, Accent.B * 0.6f, 0.95f))
-							.HAlign(HAlign_Center).VAlign(VAlign_Center)
+							.BorderBackgroundColor(bIsSelected ? Palette::Gold : Palette::Hairline)
+							.Padding(FMargin(1.f))
 							[
-								SNew(STextBlock).Text(FText::FromString(GetEntityBadgeChar(Unit.EntityId))).ColorAndOpacity(FSlateColor(FLinearColor::White))
+								SNew(SBorder)
+								.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+								.BorderBackgroundColor(FLinearColor(Accent.R * 0.28f, Accent.G * 0.28f, Accent.B * 0.28f, 1.f))
+								.HAlign(HAlign_Center).VAlign(VAlign_Center)
+								[
+									SNew(STextBlock)
+									.Text(FText::FromString(GetEntityBadgeChar(Unit.EntityId)))
+									.ColorAndOpacity(FSlateColor(bIsSelected ? Palette::GoldTitle : Palette::TextBody))
+									.Font(Font(13, true))
+								]
 							]
 						]
 					]
@@ -456,6 +466,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 							SNew(STextBlock)
 							.Text(FText::FromString(Unit.DisplayName))
 							.ColorAndOpacity(FSlateColor(bIsSelected ? Palette::GoldTitle : Palette::TextBody))
+							.Font(Font(12, true, 20))
 						]
 						+ SVerticalBox::Slot().AutoHeight()
 						[
@@ -465,6 +476,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 									Unit.TempHealth > 0.f ? *FString::Printf(TEXT(" (+%.0f)"), Unit.TempHealth) : TEXT(""))
 								: TEXT("已倒下")))
 							.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+							.Font(Font(10))
 						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -472,10 +484,10 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 						MakePill(FString::Printf(TEXT("AC %d"), Unit.ArmorClass), Palette::PanelInset, Palette::TextMuted)
 					]
 				]
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 0.f))
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 5.f, 0.f, 2.f))
 				[
 					MakeHPBar(Unit.Health, Unit.MaxHealth,
-						Unit.bAlive ? Palette::Success : FLinearColor(0.35f, 0.35f, 0.35f, 1.f), 184.f, 5.f)
+						Unit.bAlive ? Palette::Success : FLinearColor(0.35f, 0.35f, 0.35f, 1.f), 202.f, 4.f)
 				];
 
 			if (Combat.bInCombat && Unit.bAlive)
@@ -490,6 +502,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					SNew(STextBlock)
 					.Text(FText::FromString(EcoText))
 					.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+					.Font(Font(10, false, 20))
 				];
 			}
 
@@ -508,33 +521,45 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 			PartyPortraitsContainer->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 8.f))
 			[
-				SNew(SBox).WidthOverride(214.f)
+				SNew(SBox).WidthOverride(236.f)
 				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth()
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(bIsSelected ? Palette::Gold : Palette::Hairline)
+					.Padding(FMargin(1.f))
 					[
-						SNew(SBox).WidthOverride(4.f)
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+						.BorderBackgroundColor(bIsSelected ? Palette::PanelCardSelected : Palette::PanelInset)
+						.Padding(FMargin(0.f))
 						[
-							SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-							.BorderBackgroundColor(bIsSelected ? Palette::GoldTitle : Accent)
-						]
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.f)
-					[
-						SNew(SButton)
-						.ButtonColorAndOpacity(Palette::PanelCard)
-						.ContentPadding(FMargin(8.f, 6.f))
-						.OnClicked_Lambda([WeakMgr = UIManagerPtr, UnitId]() -> FReply
-						{
-							if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-							{
-								M->SetInspectedCharacterId(UnitId);
-								M->OnPartyMemberSelected.Broadcast(UnitId);
-							}
-							return FReply::Handled();
-						})
-						[
-							CardContent
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SNew(SBox).WidthOverride(3.f)
+								[
+									SNew(SBorder).BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+									.BorderBackgroundColor(bIsSelected ? Palette::Gold : Accent)
+								]
+							]
+							+ SHorizontalBox::Slot().FillWidth(1.f)
+							[
+								SNew(SButton)
+								.ButtonStyle(&GetRowButtonStyle())
+								.ContentPadding(FMargin(9.f, 7.f))
+								.OnClicked_Lambda([WeakMgr = UIManagerPtr, UnitId]() -> FReply
+								{
+									if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+									{
+										M->SetInspectedCharacterId(UnitId);
+										M->OnPartyMemberSelected.Broadcast(UnitId);
+									}
+									return FReply::Handled();
+								})
+								[
+									CardContent
+								]
+							]
 						]
 					]
 				]
@@ -795,31 +820,53 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 				BarRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 				[
-					SNew(SButton)
-					.ButtonColorAndOpacity(SlotTint)
-					.ContentPadding(FMargin(7.f, 4.f))
-					.IsEnabled(bAvailable)
-					.ToolTipText(FText::FromString(FString::Printf(TEXT("%s\n%s\n效果：%s"),
-						*Act.DisplayName.ToString(), *Act.ShortDescription.ToString(), *Act.DamageOrEffectText)))
-					.OnClicked_Lambda([WeakMgr = UIManagerPtr, AbilityId = Act.AbilityId]() -> FReply
-					{
-						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnCombatActionSelected.Broadcast(AbilityId);
-						return FReply::Handled();
-					})
+					SNew(SBox).WidthOverride(112.f).HeightOverride(58.f)
 					[
-						SNew(SVerticalBox)
-						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+						.BorderBackgroundColor(bTargeted ? Palette::Gold
+							: (bAvailable ? Palette::Hairline : Palette::HairlineSoft))
+						.Padding(FMargin(1.f))
 						[
-							SNew(STextBlock)
-							.Text(FText::FromString(FString::Printf(TEXT("[%d] %s"),
-								SlotIdx < 9 ? SlotIdx + 1 : 0, *Act.DisplayName.ToString())))
-							.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle : (bAvailable ? Palette::TextBody : Palette::TextDim)))
-						]
-						+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 2.f, 0.f, 0.f))
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(FString::Printf(TEXT("%s · %s"), *CostBadge, *Act.DamageOrEffectText)))
-							.ColorAndOpacity(FSlateColor(bAvailable ? Palette::TextDim : FLinearColor(0.32f, 0.34f, 0.38f)))
+							SNew(SButton)
+							.ButtonStyle(&GetRowButtonStyle())
+							.ContentPadding(FMargin(6.f, 4.f))
+							.IsEnabled(bAvailable)
+							.ToolTipText(FText::FromString(FString::Printf(TEXT("%s\n%s\n效果：%s"),
+								*Act.DisplayName.ToString(), *Act.ShortDescription.ToString(), *Act.DamageOrEffectText)))
+							.OnClicked_Lambda([WeakMgr = UIManagerPtr, AbilityId = Act.AbilityId]() -> FReply
+							{
+								if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnCombatActionSelected.Broadcast(AbilityId);
+								return FReply::Handled();
+							})
+							[
+								SNew(SVerticalBox)
+								+ SVerticalBox::Slot().AutoHeight()
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+									[
+										MakeKeycap(FString::FromInt(SlotIdx < 9 ? SlotIdx + 1 : 0), bTargeted)
+									]
+									+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+									[
+										SNew(STextBlock)
+										.Text(Act.DisplayName)
+										.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle
+											: (bAvailable ? Palette::TextBody : Palette::TextDim)))
+										.Font(Font(10, true, 10))
+										.AutoWrapText(true)
+									]
+								]
+								+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+								[
+									SNew(STextBlock)
+									.Text(FText::FromString(FString::Printf(TEXT("%s · %s"), *CostBadge, *Act.DamageOrEffectText)))
+									.ColorAndOpacity(FSlateColor(Palette::TextDim))
+									.Font(Font(9))
+									.AutoWrapText(true)
+								]
+							]
 						]
 					]
 				];
@@ -1019,11 +1066,19 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				const int32 StartIdx = FMath::Max(0, Logs.Num() - 6);
 				for (int32 Idx = StartIdx; Idx < Logs.Num(); ++Idx)
 				{
-					LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 3.f, 10.f, 3.f))
+					if (Idx > StartIdx)
+					{
+						LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 0.f, 10.f, 0.f))
+						[
+							MakeRule(Palette::HairlineSoft)
+						];
+					}
+					LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 5.f, 10.f, 5.f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Logs[Idx]))
 						.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+						.Font(Font(10))
 						.AutoWrapText(true)
 					];
 				}

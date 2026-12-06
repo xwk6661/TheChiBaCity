@@ -398,7 +398,7 @@ void STCCharacterSheetPanel::Construct(const FArguments& InArgs)
 	ChildSlot
 	[
 		SNew(SBox)
-		.WidthOverride(980.f)
+		.WidthOverride(1140.f)
 		.HeightOverride(580.f)
 		[
 			TCUIStyle::MakePanel(RootPanel, TCUIStyle::Palette::GoldBorder, FMargin(0.f))

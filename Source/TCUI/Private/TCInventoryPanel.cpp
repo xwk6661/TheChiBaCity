@@ -520,7 +520,7 @@ void STCInventoryPanel::Construct(const FArguments& InArgs)
 	ChildSlot
 	[
 		SNew(SBox)
-		.WidthOverride(1040.f)
+		.WidthOverride(1200.f)
 		.HeightOverride(620.f)
 		[
 			TCUIStyle::MakePanel(RootPanel, TCUIStyle::Palette::GoldBorder, FMargin(0.f))

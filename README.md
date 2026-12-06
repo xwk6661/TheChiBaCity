@@ -176,6 +176,13 @@
   * **开场车卡（2026-12-06）**：关卡开始前弹「创建你的调查员」面板——三职业（战士/游荡者/牧师，动作集能支撑的范围）、姓名、六维模板展示；确认后写入角色卡并**延后初始化**角色（避免"先装默认装备再清空重装"的脏状态）。车卡结果最高优先级覆盖 CSV/资产，并随存档持久化（`PlayerCard` 段），读档仍是所选职业。无头回归/探针/`-TCDemoSkipCreation` 自动跳过；`-TCDemoCreate=Cleric` 可自动确认用于截图核验（实测：调查员 22/22 AC14 + 战士技能栏 → 20/20 AC16 + 圣火术/疗伤术/治愈真言/祝福术）。
   * **角色卡数据化（2026-12-06）**：把"按 EntityId 写死 if/else"的角色初始化全部搬到数据层——六维、熟练技能、装备栏、初始物资、可用动作集、散标签、对话接线、阵营。三条通道按优先级合并：**代码内置表 < `Content/Data/DT_Characters.csv` < `/Game/Data/DA_CharacterRoster`**，资产/CSV 缺失时自动回退内置表（回归与无资产新检出都不依赖外部文件）。`DT_Classes.csv` 提供三职业（战士/游荡者/牧师）供后续车卡使用；`VS_RulesIntegrity` 用"只存在于 CSV 的 `FactionTagName=Enemy`"自证通道真的生效，而不是静默回退。
   * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
+* **2026-12-06 第五轮（全界面视觉统一改版）**：
+  * **设计语言落到代码**：`TCUIStyle` 重写为"深水档案盒"——近黑蓝底、1px 发丝边、只在结构线（标题下 / 选中项左 / 分区之间）用暖金；新增 `Font(字号,粗细,字距)` 统一字体入口、`MakeSectionLabel`（小字大写感 + 右侧发丝线 + 尾注）、`MakeKeycap`（键位小方块）、`MakePrimaryButton` / `MakeGhostButton`、四态按钮刷子（`GetRowButtonStyle`）与四角短角标；`MakePanel` / `MakeHeaderBar` / `MakePill` / `MakeHPBar` / `MakeActionCard` 全部按新规范重做——**所有既有面板（背包 / 角色表 / 日志 / 拾取 / 暂停 / 观察 / 通关 / 车卡）自动继承新外观**，不再各自一套色块。
+  * **对话控制台二次重做**：1480 宽贴底带；顶栏 52×52 双框徽标 + 20pt 姓名 + 加字距注脚 + 键位「Esc」与幽灵按钮；正文区左「叙事」（历史低对比 11pt / 当前台词 20pt 粗体 + 金条 + 宽内边距）右「回应」（44px 行高、24px 序号方牌、尾部技能/DC/成功率/红检定标签、行尾箭头）；检定拆解改为"标签—数值"横带 + 构成一行；无分支时金色主按钮「继续」+ Space 键位提示；底栏协助/神导带状态点。**去掉写死的"码头警岗"场景副标题**（改为通用「交谈 · 第 N 句」）。
+  * **车卡三栏重做**：左「职业」竖向列表（条数仍来自数据，带一句风味摘要与武器/生命骰）、中「六维」（22pt 大数字 + 修正值 + 方形 ± 按钮 + 基础值对照 + 剩余点 pill）、右「开局技能栏」（2 列键位格 + 生命/主手/熟练/物资概览）；页脚姓名 + 名牌字（金框）+ 幽灵「沿用默认」+ 金色主按钮「开始冒险」。
+  * **HUD 统一**：技能栏槽位改 112×58 方块（键位角标 + 名称 + 消耗/效果，选中金框）；小队卡加外框/头像牌/满宽血条（4px）；战况日志行间发丝线；先攻条与卡内字号统一走 `Font()`；背包 1040→1200、角色表 980→1140。
+  * **验收工具**：`-TCHudShotDelay=<秒>` 新增（对话/面板有时序，固定 4s 常错过"选项已出未选择"的帧），用于截图核验。
+  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `11/11` / `FailureCount=0`；对话（含 4 选项帧）、车卡、战斗 HUD、背包、角色表五张 1600×900 截图逐张核验。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 * **2026-12-06 第四轮（对话系统重做 + 车卡数据化）**：
   * **「对话点不动」的真因**：HUD 整屏 scrim 的判据是 `TopModal != None`，而对话本身就在模态栈里——对话一开，遮罩就盖在控制台上吃掉全部点击，表现为「选项点不动、只能按 Esc 关掉」。新增 `UTCUIManagerSubsystem::HasBlockingModal()`（把 `Dialogue` 排除），遮罩与面板渲染统一改用它；回归补两条断言锁死（对话打开时不得有"挡世界"模态、背包打开时必须算）。
@@ -268,6 +275,7 @@ TheChiBaCity/
 > `-TCDemoInventory` / `-TCDemoCharSheet` 打开背包装备或角色属性模态；`-TCDemoCrouch` 自动进入潜行姿态；
 > `-TCDemoInspect` 给守卫挂 `Prone` 并打开右键观察面板（抓 `InspectCheck.png`）；`-TCDemoProne` 只挂倒地并抓 `ProneCheck.png`；
 > `-TCDemoImpact` 在主角前方引爆并抓 `ImpactHot/ImpactGone.png`（验证受击/爆炸特效会自行回收）；`-TCDemoFireBomb` 另增 `FireBombGone.png`（6s 后无残留）；
+> `-TCHudShotDelay=<秒>` 调整 `-TCHudShot` 的抓图时刻（默认 4s；对话「4 选项」帧约在 3.2s）；
 > `-TCDemoFireBomb` 直接播一次「抛掷 → 落点爆炸」并分别抓 `FireBombFlight.png`（2.55s，飞行帧）与 `FireBombCheck.png`（3.05s，爆炸帧）；
 > `-TCTurnDiag` 打印玩家回合的网格诊断（所在格 / 预算 / 可达格数 / 8 向邻格 `walkable·occupant·代价` / 不可走格的阻挡 Actor），默认关闭。
 > 组合示例：`UnrealEditor.exe <uproject> -game -windowed -ResX=1600 -ResY=900 -TCHudShot -TCDemoCombat`。
@@ -336,6 +344,7 @@ TheChiBaCity/
 | 2026-12-05 | **实机反馈 13 项闭环**：① 远程不再自动接近（仅近战动作走近）；② 动画统一 `IgnoreRootMotion` + 战斗待机格心锚定；③ L0 `UTCInputGateSubsystem` 输入闸门 + HUD 模态遮罩（修 UI 穿透）；④ 右键单位观察面板（`STCUnitInspectPanel`，状态含剩余轮数）；⑤ 粒子强制回收（宿主 LifeSpan + 定时器销毁，弩矢不再走爆炸）；⑥ 倒地姿态与「倒地！」跳字，`OnTargetTurnEnd` 相位补发 + 标签兜底清除 + `AdvanceTurn` 重入锁；⑦ 战况日志记录具体动作（`WorldEvent.CombatAction`）；⑧ 敌我角色种子表（`FTCCharacterSeed`）统一档案/装备/物资；⑨ 头顶血条订阅属性变化；⑩ 借机单格移动修复 + 回归断言；⑪ 战术覆盖层描边；⑫ 观察面板文案瘦身；⑬ 文档全量同步 | 全部 |
 | 2026-12-06 | **审计 18 项缺陷闭环 + 系统补齐**：规则层（优势/攻击骰含攻击者/专注跨 ASC/卸甲 AC/三处种子归口）、回合机（被拒提案不推进序号、奇袭按阵营、阵亡让出回合、重入锁、AoE 分层）、存档（双候选回退/防篡改/死亡标签驱动/对话恢复/战斗禁存档）、存档位 3+3 与检查点自动存档、交互距离与撬锁工具、潜行重构与 RPC 归属校验、社交放行开门、出口区与通关结算、任务阶段机双轨推进、两个新回归套件（9→11）、探针亮度门禁、`.sud` Linter、回归存档隔离；并补 **困难地形**（代价 ×2 + `TCDifficultTerrainZone` + 泥泞洼地 9 格）与 **毒瓶**（`PoisonBomb`，中毒状态首次具备玩法来源），清理 `TCGE_Cover_*` / `UTCPassiveDirector` / `bAllowFall` / `OpportunityAttackCells` 死代码。验收：编译 Succeeded、回归 11/11、Lint 0/0、探针 6/6、烘焙 200 格 | 全部 |
 | 2026-12-06 | **对话系统重做 + 车卡数据化**：修复"对话选项点不动"（整屏 scrim 把对话也当挡世界模态，新增 `HasBlockingModal()` 并补回归断言）；新 `STCDialogueConsoleWidget` 双栏控制台（左叙事+检定拆解、右回应列表，行级悬停刷子、锁定项内联原因、无分支时放大「继续」、对话期底部只画不挡的暗压边）；车卡按数据条数铺职业卡 + 4 点六维加点 + 名牌字 + 动作快捷栏实时预览；修第 10 槽 `0` 键未映射。验收：编译 Succeeded、回归 11/11、两张 1600×900 截图核验 | README/05 |
+| 2026-12-06 | **全界面视觉统一改版**：`TCUIStyle` 重写（统一字号入口 / 分区标题 / 键位块 / 主次按钮四态刷子 / 四角角标），`MakePanel`/`MakeHeaderBar`/`MakePill`/`MakeHPBar`/`MakeActionCard` 全量按新规范重做 → 所有面板自动继承；对话控制台二次重做（1480 宽双栏、20pt 台词、44px 选项行、检定横带、金色主按钮、去掉写死场景副标题）；车卡改三栏（职业列表 / 六维加点 / 技能栏预览 + 概览）；HUD 技能栏方块化、小队卡加框、日志加分隔；新增 `-TCHudShotDelay`。验收：编译 Succeeded、回归 11/11、5 张 1600×900 截图核验 | README/05 |
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。

@@ -122,12 +122,6 @@ namespace
 			];
 	}
 
-	TSharedRef<SWidget> MakeSectionLabel(const FString& Text)
-	{
-		return SNew(STextBlock)
-			.Text(FText::FromString(Text))
-			.ColorAndOpacity(FSlateColor(TCUIStyle::Palette::TextMuted));
-	}
 }
 
 void STCPauseMenuPanel::Construct(const FArguments& InArgs)

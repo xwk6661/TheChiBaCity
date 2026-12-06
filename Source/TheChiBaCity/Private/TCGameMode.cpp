@@ -638,11 +638,15 @@ void ATCGameMode::BeginPlay()
 	// HUD 截图核验入口：-TCHudShot 在加载后 N 秒抓一张含 Slate UI 的整屏图到 Saved/Screenshots/
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCHudShot")))
 	{
+		// -TCHudShotDelay=<秒>：对话/面板有先后时序，固定 4s 常常错过"选项已出但未选择"的那一帧
+		float HudShotDelay = 4.0f;
+		FParse::Value(FCommandLine::Get(), TEXT("TCHudShotDelay="), HudShotDelay);
+
 		FTimerHandle HudShotTimer;
 		World->GetTimerManager().SetTimer(HudShotTimer, []()
 		{
 			FScreenshotRequest::RequestScreenshot(TEXT("HUDCheck"), true, false);
-		}, 4.0f, false);
+		}, FMath::Clamp(HudShotDelay, 0.5f, 60.f), false);
 	}
 
 	// 蹲伏姿态核验入口：-TCDemoCrouch 自动进入潜行（截图/联调用）
