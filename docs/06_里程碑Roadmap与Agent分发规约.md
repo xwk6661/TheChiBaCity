@@ -52,9 +52,9 @@
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
-  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 200 战斗格，2026-12-03 实测 / 4 出生点 / 6 探针机位 / 6 层 Outliner）。
+  - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（运行时烘焙 200 战斗格 / 9 实体 / 4 出生点 / 6 探针机位 / 6 层 Outliner；2026-12-06 重烘仍为 200 格，新增困难地形 9 格与出口区）。
   - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
-  - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 13 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
+  - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 14 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
   - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已升级为 1080 宽（历史滚动 + 检定拆解 + 6 选项 + 离开入口，见 2026-12-03 增补项）；战斗操作浮动提示。已用 `-TCHudShot` 实机截图核验。
@@ -72,19 +72,26 @@
   - [x] **实机反馈修复（2026-12-05）**：远程不自动前移、动画禁根运动 + 格心锚定、UI 输入闸门与模态遮罩、右键单位观察面板、粒子 LifeSpan 回收、倒地姿态与跳字、战况日志记录具体动作、敌我角色种子表统一（`FTCCharacterSeed`）
   - [x] **二轮实机修复（2026-12-05）**：借机攻击三处根因（单格移动/重复前进索引/距离基准）已修并补回归断言；倒地等状态按 `OnTargetTurnEnd` 正常到期（含标签兜底清除与 `AdvanceTurn` 重入锁）；受击/爆炸粒子强制回收（残留审计 0）；头顶血条订阅属性变化；观察面板去除实现说明文案
   - [x] **表现层与战术层质感（2026-12-05）**：战术覆盖层加描边、爆炸/火花规模上调、弩矢不再产生火焰爆炸
+  - [x] **多路线闭环 + 结算（2026-12-05）**：社交路线经账本事实 `DockGate_Passed` 无钥匙开门（`AdditionalUnlockFacts`）；新增服务端出口区 `ATCExitZone`（`DockGate_Open` 成立即写 `VS_DockGate_Cleared`、广播 `LevelCompleted`、直写一次自动存档，账本事实去重）；`STCLevelCompletePanel` 按事实归纳通关路线；烘焙补南侧围栏 + 40cm 门缝（窄于胶囊、无 NavMesh）
+  - [x] **存档位与检查点（2026-12-05）**：手动 `TC_Slot_00~02` + 自动 `TC_Auto_01~03` 滚动，`ReadSlotInfo` 只读 Header，两段式确认；战斗胜利 / 门解锁 / 任务推进触发检查点自动存档（全局 10s 冷却）
+  - [x] **任务子系统（2026-12-05）**：`TCQuestDataAsset` 阶段机（事件条件 / 要求事实 / 下一阶段 / 完成事实），事件驱动 + 事实对账双轨推进（读档后必对账、单次每任务最多推进 16 阶段防环），任务日志改从子系统取数
+  - [x] **规则与回合机缺陷闭环（2026-12-05~06）**：优势生效、攻击骰含攻击者、专注跨 ASC 清理、卸甲 AC 回落、三处漏网种子归口；被拒提案不推进骰面序号、奇袭按阵营、阵亡让出回合、`AdvanceTurn` 重入锁、AoE 按层过滤、战后清全部回合状态
+  - [x] **困难地形与中毒来源（2026-12-06）**：进入困难格代价 ×2（`GetNeighbors` 唯一边权 + `ATCDifficultTerrainZone` 区域标记 + 关卡泥泞洼地 9 格）；新增投掷毒瓶 `PoisonBomb`（DC 13 体质豁免、失败 `1d4` 毒素 + 中毒 2 轮），使 `Poisoned` 首次具备玩家可达来源
+  - [x] **验收工具链（2026-12-06）**：回归套件 9 → **11**（新增 `VS_RulesIntegrity` / `VS_SaveAndTurnIntegrity`）、探针亮度门禁 `[12,210]`、`Scripts/lint_suds.py`（`.sud` 静态检查，已作为回归前置步）、回归存档目录隔离 `SaveGames_Regression`
   - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖四组 `-TCDemo*` 探针，但"人类连续 5 分钟双路线"仍未跑）。
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
 ### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作、装备 AC、模块化 UI 与表现层占位特效已落地
-* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**把 13 个动作从 `if` 链迁移到 `UTCAbilityDataAsset` 数据驱动**（新增动作不再改回合机）。
+* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**把 14 个动作从 `if` 链迁移到 `UTCAbilityDataAsset` 数据驱动**（新增动作不再改回合机）。
 * **验收标准**：
-  - [x] **核心战斗 ExecCalc、13 个战斗动作法术、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
+  - [x] **核心战斗 ExecCalc、14 个战斗动作法术（新增毒瓶 `PoisonBomb`）、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` / `VS_RulesIntegrity` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
   - [x] **表现层与交互**：烈火瓶抛掷/爆炸、命中/治疗占位特效；对话历史与检定拆解、离开入口；背包装备标记与负重条（2026-12-03 夜间）；
   - [ ] 动作定义迁移到 `UTCAbilityDataAsset`（当前仍是 `TryHandleSpellOrUtilityProposal` 内 `if` 链，新增第 14 个动作要改 3 处）；
   - [ ] 全职业 Lv1–5 成长树、10+ 剩余控制状态（`Blinded`/`Paralyzed`/`Restrained` 等）与短/长休机制补全后完成 Gate 3 封板。
 
 ### M4：横向扩展 II — 跑团高自由度生态、任务网与门禁经济（对齐 Gate 3）
 * **任务**：多 NPC/队友插话优先级网、角色 `Background.*` + `Persona.*` 声誉对话与修正、完整物体多动词矩阵（验尸/撬锁/偷窃/物理破门/环境机关）、`UTCQuestSubsystem` 多路径分支任务汇流与日志 UI、商店买卖议价与偷窃警戒联动、Co-op 远距离独立探索+分批入战与增援插序。
+  > 现状（2026-12-06）：`UTCQuestSubsystem` 已从脚手架变为真正驱动任务日志的**阶段机**（事件 + 账本事实双轨、读档对账、16 阶段防环），但内容侧仍走内置注册表、**尚无 `TCQuestDataAsset` 内容资产**，多路径汇流属于本里程碑待办。
 * **验收标准**：
   - [ ] 跑团多解回归 PASS（同一核心障碍至少验证社交、潜行撬锁/偷窃、法术绕过、破门强攻 3+ 路径收敛任务）；
   - [ ] 反向拦截测试 PASS（主线门拒撬锁、`Client` 越权操控非己方角色 RPC 被 Server 拒绝、商店超重/余额不足拒绝成交）；

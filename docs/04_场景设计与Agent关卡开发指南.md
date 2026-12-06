@@ -46,10 +46,20 @@ World Outliner (L_<AreaName>.umap)
 ├── 00_Terrain_And_Floors      # 主地面、街道铺装 (CollisionPreset = BlockAll / WorldStatic)
 ├── 01_Elevation_And_Links     # 高台、楼梯、斜坡、桥梁、ATCGridLinkActor
 ├── 02_Cover_And_Destructibles # 半掩体箱、全掩体墙、可破坏油桶/木门 (配 ECC_TC_CombatLOS)
-├── 03_Volumes_And_Lighting    # NavMeshBoundsVolume(Dynamic), ATCGridVolume(150cm对齐), EncounterZones, 灯光/PostProcess
-├── 04_Gameplay_Entities       # 4x PlayerStart, NPCs, Containers, Doors (全部强制 Z 贴合与唯一 EntityId)
+├── 03_Volumes_And_Lighting    # NavMeshBoundsVolume(Dynamic), ATCGridVolume(150cm对齐), ATCDifficultTerrainZone(泥泞/积水), EncounterZones, 灯光/PostProcess
+├── 04_Gameplay_Entities       # 4x PlayerStart, NPCs, Containers, Doors, ATCExitZone(出口结算) (全部强制 Z 贴合与唯一 EntityId)
 └── 05_Probe_Cameras           # 固定验收机位 ACameraActor (命名 Probe_01_* ~ Probe_06_*)
 ```
+
+**两类"无语义碰撞"的体积一定要分清（2026-12-06）**：
+
+| Actor | 放哪层 | 碰撞 / 导航 | 作用 |
+|---|---|---|---|
+| `ATCGridVolume` | `03_Volumes_And_Lighting` | 盒体 `NoCollision` | 声明"这块要烘成 150cm 战斗网格"，`bAutoBuildOnBeginPlay` 时程序化烘焙 |
+| `ATCDifficultTerrainZone` | `03_Volumes_And_Lighting` | 盒体 `NoCollision` + `SetCanEverAffectNavigation(false)` | 声明"这块是泥泞/积水"，落在其中的格 `bDifficultTerrain=true`，寻路进入代价 ×2 |
+| 可视地表（水片/泥面） | `00_Terrain_And_Floors` | `NoCollision` 薄片（4cm 即可） | 只负责"看起来踩进去了"；**不要**给碰撞，否则会被烘焙当成新的站立面或障碍 |
+
+> 摆放顺序：先地面 → 再可视地表 → 再语义区。区与格是"世界空间盒体 → 反查归属格"的关系，**不需要也不允许**在脚本里枚举格坐标；改尺寸只需改盒体，重烘后自动跟随（当前 `L_VS_DockyardGate` 为 9 格困难地形，总格数仍 200）。
 
 ### 3.2 Agent 编写 `bake_<map>.py` 必须遵守的 8 条硬规范
 1. **命令行严禁带 `-nullrhi`**：

@@ -77,19 +77,19 @@
 | SUDS 源 | `E:\llmUsage\UnrealEngine\UE-SUDS`（`SUDS-master/` 与上层 `Source/` 拆散）；另有 `E:\llmUsage\Unreal_mcp` / `EngineWire`（历史归档记录） |
 | 磁盘 | 记录值：`C:` 余 15.5GB、`D:` 112.3GB、`E:` 152.9GB |
 
-### 5.3 设备B（当前设备，2026-12-03 复测）
+### 5.3 设备B（当前设备，2026-12-03 复测 / 2026-12-06 复核）
 
-> 本节以 **2026-12-03 实测**为准；12-02 的旧值若已失效，在「备注」列显式标注，避免新旧两套环境事实并存。
+> 本节以 **2026-12-03 实测 + 2026-12-06 复核**为准；12-02 的旧值若已失效，在「备注」列显式标注，避免新旧两套环境事实并存。
 
-| 项 | 2026-12-03 实测 | 备注 / 处理动作 |
+| 项 | 实测 | 备注 / 处理动作 |
 |---|---|---|
-| 主机/系统 | `LAPTOP-OJV03A5F`；Windows 10 家庭中文版 19045 x64；12 逻辑核 / 15.6GB RAM | 与 12-02 一致；编译仍须 `-WaitMutex -NoHotReload` |
+| 主机/系统 | `DESKTOP-7KD0UHE`；**Windows 10 专业版** 19045 x64；12 逻辑核 / 15.9GB RAM（2026-12-06 复核；12-03 记录的 `LAPTOP-OJV03A5F` + 家庭中文版为误记，已纠正） | 编译仍须 `-WaitMutex -NoHotReload` |
 | 工程根 | `E:\llmUsage\TheChiBaCity` | 12-02 曾在 `E:\E-Download\TheChiBaCity`，现已迁移；与A端靠版本控制同步，禁止复制本机配置 |
 | 引擎 | `D:\UnrealEngine\UE_5.6`，`Build.version` = 5.6.1 / CL `44394996` / `++UE5+Release-5.6` | **12-02 记录的 `F:\UnrealEngine\UE_5.6` 已不存在**，本机布局回到与 §5.2 设备A一致；脚本按 `UE_ENGINE_ROOT` → `D:` → `F:` 探测 |
 | `UE_ENGINE_ROOT` / `UE_SDKS_ROOT` | 用户级 `UE_ENGINE_ROOT` **未设置**（脚本回退命中 `D:`）；`UE_SDKS_ROOT=E:\UE_AutoSDK` 也不存在 | 不强制设置；任何脚本不得写死盘符；**均不入仓库** |
 | 工具链 | VS2022 `D:\Program Files\Microsoft Visual Studio\2022`（MSVC `14.44.35207` + WinSDK `10.0.26100.0`），`vswhere` 可查 | 12-02 走的 AutoSDK 方案本机已不适用；UBT 报「非首选编译器版本」仅为告警，`Build.bat` 0 错误为准 |
 | `BuildConfiguration.xml` | `bAllowUBAExecutor=false`、`MaxParallelActions=2`、`MemoryPerActionBytes=0`、`bUseUnityBuild=true`、`bUseAdaptiveUnityBuild=true` | 12-02 的 `6` / 12-03 白天的 `8` 均偏低或偏高：本机 12 核但仅 16GB，`8` 路并行会触发子进程创建失败并伪装成 `code 5`，**现取 `2`**；原文件备份为 `BuildConfiguration.xml.bak_parallel`；实测增量编译 6~12s |
-| 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量（12-03 夜间实测）C 31G / D 111G / E 168G | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘 |
+| 磁盘（介质已核实） | `C:` 200G / `D:` 732G → **NVMe（KIOXIA EXCERIA PLUS G2 1TB）**；`E:` 466G → **机械盘（WDC WD5000AAKX 500G SATA）**；余量（2026-12-06 实测）C **17G** / D **109G** / E **131G** | **12-02「物理盘为两块 NVMe SSD」结论作废**；工程本体留在 `E:`，但 `Intermediate` 已 Junction 到 `D:\TheChiBaCity_Build\Intermediate`（同 CausalWorld 的做法），构建产物不再落机械盘；`C:` 余量已降到 17G，清理 DDC/缓存前先确认不是在用状态 |
 | SUDS 源 | `Plugins/SUDS` @ `https://github.com/sinbad/SUDS` commit `8b36640df715cfb703746bb032140bad0766f2de`，3 模块编译通过 | 与 12-02 一致，版本锚点不变 |
 | MCP / 外部插件 | `E:\llmUsage\Unreal_mcp` 目录仍在但 `.uproject` **未引用**；无 `EngineWire`，未写死本机插件目录 | 与 12-02 一致；本机 MCP/插件配置不入库 |
 
@@ -151,6 +151,20 @@
   * **火花残留**：`SpawnFX` 改为"宿主 `LifeSpan` + 独立定时器强制 `DeactivateSystem + KillParticlesForced + 销毁"双保险——旧实现只给 `SpawnEmitterAtLocation` 返回组件的宿主设寿命，宿主归属不确定时会静默失效（电火花就一直挂在场上）。`-TCDemoImpact` 增加残留审计日志，实测"特效触发 3.6s 后场上残留粒子宿主：0"。
   * **倒地不消失**：① 回合机**从不分发 `OnTargetTurnEnd`**（只跑 `OnSourceTurnStart/End` 与 `OnRoundStart`），而 Shove 的 Prone 正好登记在这个相位 → 永久挂载；现补发 `OnTargetTurnEnd`（以及 `OnTargetTurnStart`）。② 到期时除删除 GE 句柄外，再按 `ConditionTag` 调用 `RemoveActiveEffectsWithGrantedTags` 兜底（句柄失配时只删句柄会留下"标签还在、角色永远倒地"）。③ `AdvanceTurn` 加**重入锁**（AI 结束回合与玩家推进同帧触发会重复扣减剩余轮数）。实测：AI 推倒调查员后，其回合结束即 `[Pose] 起身` + `[ASC] 回合状态 Prone 到期移除（剩余标签=0）`。
   * **验收**：编译退出码 0；回归 `PASS / 9` / `0`；`-TCDemoImpact` 残留审计 0；`-TCDemoProne` 姿态截图仍正常。
+* **2026-12-05 审计 + 修复（G1~G8）**：先做全项目只读审计（148 个源文件 / 全部文档 / 回归与探针产物），确认 **18 项缺陷**（P1 六项）后按组修复，逐组编译 + 回归验证。
+  * **规则层（TCRPG）**：`Help` 的优势真正进入检定（原来界面按优势显示、实际挑普通 `1d20`）；攻击骰种子补入攻击者 GUID（同轮两人同目标不再取到同一骰面）；专注打断改为按"施法者来源"跨 ASC 清理队友身上的祝福（原来牧师受伤只清自己）；卸下护甲 AC 回落到天然 AC；燃烧 / 神导 / 专注豁免三处漏网种子全部归口到 `SaveSeed`；`TickTurnEffects` 重复粘贴的清除代码收敛为 `RemoveRegisteredTurnEffect`。
+  * **回合机（TCCombat）**：被拒提案不再推进 `TurnActionSequence`（堵住"提交必被拒的法术免费重掷"）；奇袭阵营判定改为"只让对方受惊"；阵亡单位实时让出回合（`SyncCombatantAlive` + `OnCombatantDeathDeferred` + 兜底计时器）；`AdvanceTurn` 拆持锁外壳 / 无锁实现，修重入锁卡死跳人；借机致死推进卡回合；战后清全部回合内状态；AoE 按层过滤；烈火瓶跨层爆炸。
+  * **存档（TCWorld）**：主档结构损坏或版本不符回退 `.bak`、校验和不符按防篡改拒绝；死亡改为 `Dead` 布尔 + `State.Dead` 标签驱动（读档即复活、死亡可持久）；对话进度完整恢复（`FSUDSValue` 非反射，改自定义 JSON 编解码）；战斗中禁存档、读档前 `AbortCombat` 并广播 `WorldEvent.SaveLoaded`。
+  * **存档位系统**：`TC_Slot_00~02` 手动 + `TC_Auto_01~03` 自动滚动（读档时以负数编码），`ReadSlotInfo` 只读 Header 出摘要；两段式确认覆盖/删除；检查点自动存档（战斗胜利 / 门解锁 / 任务推进触发，全局 10s 冷却）。
+  * **交互（TCInteraction）**：交互/搜刮/偷窃补 260cm 同层距离校验；撬锁要求盗贼工具；战斗内攻击性交互消耗主行动；潜行发现重构（500cm 贴脸必暴露 + 隐匿对抗 + 一次可见期只掰一次 + NPC 300cm 转身）；多个 Server RPC 补归属校验（`CanControlCharacter` / `IsPartyInventoryOperator` / `HasSaveAuthority`）；定时器 lambda 统一 `TWeakObjectPtr`。
+  * **内容与关卡**：门支持 `AdditionalUnlockFacts`（社交放行即无钥匙开门，修"社交路线成功却不开门"）；新增服务端出口区 `ATCExitZone`（`DockGate_Open` 成立即结算 `VS_DockGate_Cleared` + 自动存档 + `LevelCompleted`），`STCLevelCompletePanel` 按账本事实归纳通关路线；烘焙补南侧围栏与 40cm 门缝（窄于胶囊、无 NavMesh）。
+  * **任务子系统**：`TCQuestDataAsset` 阶段机（`CompletionEventTag` / `RequiredFact` / `NextStageId` / `CompletionFact`），事件驱动 + 事实对账双轨推进（读档与每次世界事件后 `ReconcileWithLedger`，单次每任务最多推进 16 阶段防环），任务日志改从子系统取数。
+  * **自动化**：新增 `VS_RulesIntegrity` / `VS_SaveAndTurnIntegrity` 两套件填盲区（套件 9 → **11**）；探针加**亮度门禁**（1280×720 抽样均值须落在 `[12,210]`，可用 `-TCProbeMinLuma/MaxLuma` 覆盖，近黑=`PSO` 未预热/捕获失败/灯光丢失，近白=过曝）；新增 `Scripts/lint_suds.py`（纯 Python 3、E01–E11 / W01–W07、`--json` / `--strict`），并作为 `Run_Regression.bat` 的前置步；回归存档目录隔离到 `SaveGames_Regression`；顺手修掉"`FSUDSValue` 导不出字段导致对话变量往返从未成功"这一真实 bug。
+* **2026-12-06 续做（G7-d/e/f + G8）**：
+  * **困难地形落地（G7-d 之一）**：契约里早有 `bDifficultTerrain` 却没人消费——`GetNeighbors` 现在按 `DifficultTerrainCostMultiplier=2` 计算"进入"代价（爬坡附加代价不翻倍），寻路与可达查询共用同一边权，因此移动预算、可达高亮、AI 判断同时收紧；新增 `ATCDifficultTerrainZone`（纯语义盒体，`NoCollision`、不进碰撞与导航）由网格子系统在烘焙后反查归属格，注册顺序无关（区先注册/格后烘焙、格先烘焙/区后注册都重算一遍）；烘焙脚本在通往铁门的地面摆了 `Env_MudPuddle_00`（4cm 薄水片，`NoCollision`，仅表现）+ `DifficultZone_MudPuddle`，实测 **9 格**困难地形，总烘焙格数仍为 **200**。
+  * **中毒状态补玩法来源（G7-d 之二）**：`State.Condition.Poisoned` 此前只有 GE 定义、仅回归用例施加；新增投掷消耗品 **蛇涎毒瓶**（`Bomb_PoisonVial` → 动作 `PoisonBomb`，6 格射程 / 1 格 AoE，范围内单位 DC 13 体质豁免，失败受 `1d4` 毒素伤害并中毒 2 轮），与烈火瓶共用一条投掷管线（取格、预览、落点表现），毒瓶走毒绿拖尾；豁免与伤害均派生自"存档种子 → 动作种子 → 目标级子种子（`Save`/`Dmg`）"，不混入墙钟时间。
+  * **死代码清理（G7-e）**：删除从未被施加的 `UTCGE_Cover_Half` / `UTCGE_Cover_ThreeQuarters`、零引用的 `UTCPassiveDirector`、`FTCGridPathFilter::bAllowFall`、`FTCGridPathResult::OpportunityAttackCells`；**`OnPlayerHUDDirty` 经核实仍被 `ATCGameMode` 订阅，保留**（审计清单里的这条是误判）。
+  * **全量复验（G7-f）**：`Scripts/build.bat` → `Result: Succeeded`；`Run_Regression.bat` → SUDS Lint **0 错误 0 警告**、`Status=PASS` / `SuiteCount=11` / `FailureCount=0`；`Run_Visual_Probes.bat` → 退出码 0、`ShotCount=6`、均值 **157.8~190.7** 全部过门禁；`Saved/TheChiBaCity/SaveGames` 无测试残留。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
@@ -174,14 +188,14 @@ TheChiBaCity/
 ├── TheChiBaCity.uproject          # 11 模块 + GameplayAbilities/EnhancedInput/SUDS/Python
 ├── Source/
 │   ├── TCCore/                    # L0：值类型 / 8 个跨模块接口 / GameplayTags / 确定性随机 / 服务注册表
-│   ├── TCWorld/                   # L1：世界账本 / 任务 / 增量原子存档 / 场景装配
+│   ├── TCWorld/                   # L1：世界账本 / 任务阶段机(TCQuestSubsystem) / 增量原子存档(3+3 存档位) / 场景装配
 │   ├── TCRPG/                     # L1：AttributeSet / ASC / 5e 规则库 / 规则查询 / 角色注册
-│   ├── TCGrid/                    # L1：150cm 多层网格 / 防穿墙吸格 / 高度 A* / LOS 掩体
-│   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI / 占位特效(TCCombatEffectActor)
+│   ├── TCGrid/                    # L1：150cm 多层网格 / 防穿墙吸格 / 高度 A* / LOS 掩体 / 困难地形区(TCDifficultTerrainZone)
+│   ├── TCCombat/                  # L2：服务端回合机 / 沿格移动 / 遭遇 / 战术 AI / 战斗表现(TCCombatEffectActor)
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
-│   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动
-│   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/背包装备/18技能角色表/日志/拾取/暂停存读档）
-│   ├── TCAutomation/              # L3：无头回归 Runner + 9 套件 + 视觉探针 + TC.RunRegression
+│   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动 / 出口区(TCExitZone)
+│   ├── TCUI/                      # L3：0-Tick 模块化 Slate UI（HUD/背包装备/18技能角色表/日志/拾取/暂停存读档/通关结算）
+│   ├── TCAutomation/              # L3：无头回归 Runner + 11 套件 + 视觉探针(含亮度门禁) + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
@@ -189,12 +203,13 @@ TheChiBaCity/
 ├── .gitignore                     # UE 标准忽略（产物/本机配置/生成资产）
 ├── .gitattributes                 # LFS 追踪 uasset/umap 等二进制 + 文本 eol 规范
 ├── Run_Playable_Demo.bat          # 【入口】单人可玩切片（独立窗口，不打开编辑器）
-├── Run_Visual_Probes.bat          # 【入口】6 机位视觉探针截图
-├── Run_Regression.bat             # 【入口】无头回归 + 摘要
+├── Run_Visual_Probes.bat          # 【入口】6 机位视觉探针截图（含亮度门禁）
+├── Run_Regression.bat             # 【入口】.sud Lint 前置 + 无头回归 + 摘要
 ├── Scripts/
 │   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF + 纯 ASCII 输出
+│   ├── lint_suds.py               # .sud 对话脚本 Linter（E01–E11 / W01–W07，纯 Python 3，无 UE 依赖）
 │   └── Levels/
-│       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId / 对话接线）
+│       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId / 对话接线 / 泥泞洼地）
 │       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
 │       ├── import_dialogue.py     # .sud -> USUDSScript + StringTable + DT_Checks_VS
 │       ├── audit_level.py         # Actor 分类 + EntityId 缺失
@@ -204,7 +219,7 @@ TheChiBaCity/
 │       ├── audit_scene.py         # 几何巡检：落地贴合 / 掩体分级 / 取景 / 穿插
 │       └── capture_probes.py      # 编辑器视口截图（-game 截图不可用时的备选通道）
 └── Content/
-    ├── Maps/L_VS_DockyardGate.umap            # 垂直切片关卡（34 Actor / 4 出生点 / 6 探针机位）
+    ├── Maps/L_VS_DockyardGate.umap            # 垂直切片关卡（4 出生点 / 6 探针机位 / 9 实体 / 出口区 Exit_DockGate / 泥泞洼地）
     ├── Data/DT_Skills.csv, DT_Backgrounds.csv # 唯一权威源（.uasset 由脚本生成，不入库）
     ├── Dialogue/D_VS_GateGuard.sud            # 被动旁白 + 白/红检定剧本（唯一权威源）
     ├── Dialogue/*.uasset                      # 导入产物（.sud 为源，重导入可重建，已入库便于直接试玩）
@@ -245,9 +260,10 @@ TheChiBaCity/
 | 门禁 | 命令 | 结果 |
 |---|---|---|
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
-| 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | `Regression_Summary.json` → `Status=PASS`，**9/9** 套件通过（含 `VS_CombatActionsEquipmentAndUI`：`ExecCalc`/TempHP/装备AC存档/Dash·Bless·悬停预测/18技能与UI模态） |
+| 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | 前置 `.sud` Lint 通过后 `Regression_Summary.json` → `Status=PASS`，**11/11** 套件、`FailureCount=0`（含 `VS_RulesIntegrity`：优势生效 / 攻击骰含攻击者 / 奇袭按阵营 / 专注跨 ASC 清理 / 被拒提案不换骰 / 战后清状态 / 卸甲 AC 回落 / AoE 分层；`VS_SaveAndTurnIntegrity`：死亡存读档、双候选回退、防篡改、对话进度恢复、交互距离、撬锁需工具、放行开门、出口只结算一次、阵亡让出回合、存档位与检查点自动存档、任务对账幂等） |
+| 对话脚本 Lint | `Scripts\lint_suds.py`（`Run_Regression.bat` 自动先跑） | `Content/Dialogue/D_VS_GateGuard.sud` → **0 错误 / 0 警告**；`--json` 供 CI、`--strict` 时警告也判失败 |
 | 蓝图编译 | `-run=CompileAllBlueprints -unattended -nullrhi` | `0 errors, 0 warnings, 0 failed to load` |
-| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / **贴底对话控制台：历史 3 句 + 检定拆解 + 6 选项 + 离开 [Esc]** / **背包装备 `[I]`：装备槽 + 负重条 + 替换对比** / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 + **战斗表现（烈火瓶抛掷→粒子爆炸 / 命中火花 / 治疗光团 / 伤害跳字 / 命中顿帧与震屏）** |
+| 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / 动作经济点 / `[1-9/0]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / **贴底对话控制台：历史 3 句 + 检定拆解 + 6 选项 + 离开 [Esc]** / **背包装备 `[I]`：装备槽 + 负重条 + 替换对比** / 角色属性 `[K]` / 日志 `[J]` / 暂停存读档 `[Esc]` / 战利品弹窗）+ 角色头顶动态血条铭牌 + **战斗表现（烈火瓶抛掷→粒子爆炸 / 命中火花 / 治疗光团 / 伤害跳字 / 命中顿帧与震屏）** |
 | 战斗与 UI 实机核验 | `-TCHudShot -TCDemoCombat` / `-TCDemoInventory` / `-TCDemoCharSheet` | 悬停预测卡（命中%/豁免 DC/掩体提示）、动作经济栏（`结束回合 [Space]` 无遮挡）、3 栏纸娃娃背包装备、18 项技能与内心声线角色表 1600×900 截图核验通过 |
 | 战斗视线与可走范围修复 | `-TCDemoCombat` 实跑 + 回归 | 攻击不再误判「全掩体」（反馈改为正常射程提示）；同一格位可达格 `18 → 36`，`RefreshDynamicObstacles` 变化数 `3 → 0`；回归 9/9 PASS |
 | 战斗表现层（占位特效） | `-TCDemoFireBomb` | `FireBombFlight.png` 可见飞行中的橙色抛射物；`FireBombCheck.png` 可见落点处的粒子火焰并照亮地面；`FireBombGone.png`（6s 后）完全无残留；`-nullrhi` 回归不受影响（9/9 PASS） |
@@ -257,7 +273,9 @@ TheChiBaCity/
 | 状态回合到期 | `-TCDemoCombat -TCDemoProne` + 日志 | AI 推倒调查员后，其回合结束打印 `[Pose] 起身` 与 `[ASC] 回合状态 Prone 到期移除（剩余标签=0）` |
 | 特效强制回收 | `-TCDemoImpact` / `-TCDemoFireBomb` | `[VFXAudit] 特效触发 3.6s 后，场上残留粒子宿主：0`；`FireBombCheck`（火焰）→ `FireBombGone`（6s 后无残留） |
 | 头顶血条跟随治疗 | 代码路径 | `Health/TempHealth/MaxHealth` 属性变化即刷新铭牌（伤害、治疗、复活同一入口） |
-| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/` |
+| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=6`、`FailureCount=0`，均值 **157.8~190.7**（区间 `[12,210]`） |
+| 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
+| 中毒可玩来源（2026-12-06） | 回归 + 实机 | 调查员动作表含 `PoisonBomb`（需 `Bomb_PoisonVial`），投掷后扣 1 瓶 + 主行动；出射程被拒且不推进骰面序号；中毒 2 轮由回合效果表到期摘除 |
 | 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（当时 225 格；2026-12-03 重烘焙实测 **200** 格，以运行日志 `[Grid] 烘焙单元 N 个` 为准 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
 
 ### 6.2 已知限制（当前版本）
@@ -270,6 +288,8 @@ TheChiBaCity/
    * 手动复现：`cd %UE_ENGINE_ROOT%\Engine\Source` 后执行 `<MSVC>\Hostx64\x64\cl.exe @"<ProjectRoot>\Intermediate\...\<Module>\<File>.cpp.obj.rsp"`，能过即非代码问题；
    * **先清该模块产物**：删 `Intermediate/Build/Win64/x64/UnrealEditor/Development/<Module>`（必要时连 `Binaries/Win64/UnrealEditor-<Module>.*`），重建即 0 错误（2026-12-05 分别在 TCUI / TCRPG+TCInteraction / TCCombat / TheChiBaCity / TCAutomation 复现并用此法解决）；
    * 并发仍不稳时把 `BuildConfiguration.xml` 的 `MaxParallelActions` 降到 `2`（本机现值；原文件备份 `.bak_parallel`）。
+   * **2026-12-06 复现补充**：真实的**源码语法错误**（多一个右括号）同样只报 `code 5`、不带任何编译器输出，容易误判为环境问题——先手动跑一次 `cl.exe @"...rsp"` 看真实诊断，再决定是改代码还是清产物；若手工编/链过的 `.obj/.lib` 与 `Intermediate` 记录不一致，同样会以 `code 5` 反复失败，清掉该模块产物后由 UBT 重新产出即可。
+7. **出口围栏与触发区没有专属探针机位**：现有 6 个机位均不对准铁门东侧出口（`Exit_DockGate`），出口/围栏的视觉验证目前只能靠实机手玩，属已知盲区（2026-12-06 记录）。
 6. **外部资源库尚未导入**：`E://llmUsage//DevAsset` 提供 Mixamo 战斗动作（FBX，需重定向到 Mannequin 骨架）、CausalWorld 环境库（1042 个 GLB + `ue5_batch_import.py`）与 Cyberpunk CRPG 库（glTF）。导入涉及大批 LFS 入库、关卡重烘与探针复审，尚未执行；当前白盒仍使用 StarterContent + UE 内置 Mannequin。
 
 ---
@@ -294,6 +314,7 @@ TheChiBaCity/
 | 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
 | 2026-12-04 | **战斗表现层重做 + 规则层五项**：表现层从"球体缩放"改为 StarterContent 真实粒子与音效（`PlayMeleeImpact/PlayMiss/PlayHeal/PlayExplosion/PlayRangedBolt`），新增 `ATCFloatingCombatText` 跳字、0.16s 命中帧延迟、局部顿帧、镜头跟随与震屏；规则层补移动可打断（退预算/落格心）、借机决策交玩家（`OnReactionPrompt`）、威胁格常驻、换装每回合 1 次 + 归属校验、守卫探索期转身喝止 | README/01/02/03/05/06 |
 | 2026-12-05 | **实机反馈 13 项闭环**：① 远程不再自动接近（仅近战动作走近）；② 动画统一 `IgnoreRootMotion` + 战斗待机格心锚定；③ L0 `UTCInputGateSubsystem` 输入闸门 + HUD 模态遮罩（修 UI 穿透）；④ 右键单位观察面板（`STCUnitInspectPanel`，状态含剩余轮数）；⑤ 粒子强制回收（宿主 LifeSpan + 定时器销毁，弩矢不再走爆炸）；⑥ 倒地姿态与「倒地！」跳字，`OnTargetTurnEnd` 相位补发 + 标签兜底清除 + `AdvanceTurn` 重入锁；⑦ 战况日志记录具体动作（`WorldEvent.CombatAction`）；⑧ 敌我角色种子表（`FTCCharacterSeed`）统一档案/装备/物资；⑨ 头顶血条订阅属性变化；⑩ 借机单格移动修复 + 回归断言；⑪ 战术覆盖层描边；⑫ 观察面板文案瘦身；⑬ 文档全量同步 | 全部 |
+| 2026-12-06 | **审计 18 项缺陷闭环 + 系统补齐**：规则层（优势/攻击骰含攻击者/专注跨 ASC/卸甲 AC/三处种子归口）、回合机（被拒提案不推进序号、奇袭按阵营、阵亡让出回合、重入锁、AoE 分层）、存档（双候选回退/防篡改/死亡标签驱动/对话恢复/战斗禁存档）、存档位 3+3 与检查点自动存档、交互距离与撬锁工具、潜行重构与 RPC 归属校验、社交放行开门、出口区与通关结算、任务阶段机双轨推进、两个新回归套件（9→11）、探针亮度门禁、`.sud` Linter、回归存档隔离；并补 **困难地形**（代价 ×2 + `TCDifficultTerrainZone` + 泥泞洼地 9 格）与 **毒瓶**（`PoisonBomb`，中毒状态首次具备玩法来源），清理 `TCGE_Cover_*` / `UTCPassiveDirector` / `bAllowFall` / `OpportunityAttackCells` 死代码。验收：编译 Succeeded、回归 11/11、Lint 0/0、探针 6/6、烘焙 200 格 | 全部 |
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。
