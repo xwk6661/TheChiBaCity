@@ -44,6 +44,175 @@
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
 
+// ============================================================================
+// 外观档案（2026-12-06 全量换装）：五个 Mixamo 角色替代 UE Manny/Quinn。
+// 资产由 Scripts/Assets/{import_characters,retarget_anims}.py 导入与重定向：
+//   /Game/Characters/Mixamo/<Key>/...（网格）与 .../<Key>/Anims/<Key>_（动画/ABP）。
+// 每个档案都可独立回退到默认 Manny：缺资产时只影响观感，不影响逻辑与回归。
+// ============================================================================
+namespace
+{
+	const TCHAR* DefaultMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	const TCHAR* DefaultABPPath = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed");
+	const TCHAR* DefaultCrouchABPPath = TEXT("/Game/Combat/Animations/Crouch/ABP_Crouch.ABP_Crouch");
+	const TCHAR* DefaultAttackAnims[4] = {
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
+		TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack"),
+	};
+	const TCHAR* DefaultHitReactAnims[3] = {
+		TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Lgt_01.MM_HitReact_Front_Lgt_01"),
+		TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01"),
+		TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Hvy_01.MM_HitReact_Front_Hvy_01"),
+	};
+	const TCHAR* DefaultDeathAnimPath = TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01");
+	const TCHAR* DefaultToCrouchAnimPath = TEXT("/Game/Combat/Animations/Crouch/MM_Standing_To_Crouch.MM_Standing_To_Crouch");
+	const TCHAR* DefaultFromCrouchAnimPath = TEXT("/Game/Combat/Animations/Crouch/MM_Crouch_To_Stand.MM_Crouch_To_Stand");
+
+	/** 生成一份外观档案（Key 会写进结构，便于日志排查；FName 非字面量类型，不能 constexpr） */
+	ATCCharacterBase::FTCVisualProfile MakeProfile(
+		FName InKey,
+		const TCHAR* Mesh,
+		const TCHAR* ABP,
+		const TCHAR* CrouchABP,
+		const TCHAR* Atk1, const TCHAR* Atk2, const TCHAR* Atk3, const TCHAR* Atk4,
+		const TCHAR* HitLgt, const TCHAR* HitMed, const TCHAR* HitHvy,
+		const TCHAR* Death, const TCHAR* ToCrouch, const TCHAR* FromCrouch)
+	{
+		return ATCCharacterBase::FTCVisualProfile{
+			InKey, Mesh, ABP, CrouchABP,
+			{Atk1, Atk2, Atk3, Atk4},
+			{HitLgt, HitMed, HitHvy},
+			Death, ToCrouch, FromCrouch};
+	}
+} // namespace
+
+const ATCCharacterBase::FTCVisualProfile& ATCCharacterBase::ResolveVisualProfile(const FName& VisualKey)
+{
+	// 默认档案（Manny）：无 EntityId 的占位 Pawn / 资产缺失时的最终回退
+	static const FTCVisualProfile DefaultProfile = MakeProfile(
+		FName(TEXT("Default")), DefaultMeshPath, DefaultABPPath, DefaultCrouchABPPath,
+		DefaultAttackAnims[0], DefaultAttackAnims[1], DefaultAttackAnims[2], DefaultAttackAnims[3],
+		DefaultHitReactAnims[0], DefaultHitReactAnims[1], DefaultHitReactAnims[2],
+		DefaultDeathAnimPath, DefaultToCrouchAnimPath, DefaultFromCrouchAnimPath);
+
+	// Mixamo 五人档案
+	static const FTCVisualProfile Profiles[] = {
+		MakeProfile(FName(TEXT("Fighter")),
+			TEXT("/Game/Characters/Mixamo/Fighter/Vanguard_By_T__Choonyung/SkeletalMeshes/Vanguard_By_T__Choonyung.Vanguard_By_T__Choonyung"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_ABP_Unarmed.Fighter_ABP_Unarmed_C"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_ABP_Crouch.Fighter_ABP_Crouch_C"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Attack_01.Fighter_MM_Attack_01"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Attack_02.Fighter_MM_Attack_02"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Attack_03.Fighter_MM_Attack_03"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_ChargedAttack.Fighter_MM_ChargedAttack"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_HitReact_Front_Lgt_01.Fighter_MM_HitReact_Front_Lgt_01"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_HitReact_Front_Med_01.Fighter_MM_HitReact_Front_Med_01"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_HitReact_Front_Hvy_01.Fighter_MM_HitReact_Front_Hvy_01"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Death_Front_01.Fighter_MM_Death_Front_01"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Standing_To_Crouch.Fighter_MM_Standing_To_Crouch"),
+			TEXT("/Game/Characters/Mixamo/Fighter/Anims/Fighter_MM_Crouch_To_Stand.Fighter_MM_Crouch_To_Stand")),
+		MakeProfile(FName(TEXT("Rogue")),
+			TEXT("/Game/Characters/Mixamo/Rogue/Akai_E_Espiritu/SkeletalMeshes/Akai_E_Espiritu.Akai_E_Espiritu"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_ABP_Unarmed.Rogue_ABP_Unarmed_C"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_ABP_Crouch.Rogue_ABP_Crouch_C"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Attack_01.Rogue_MM_Attack_01"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Attack_02.Rogue_MM_Attack_02"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Attack_03.Rogue_MM_Attack_03"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_ChargedAttack.Rogue_MM_ChargedAttack"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_HitReact_Front_Lgt_01.Rogue_MM_HitReact_Front_Lgt_01"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_HitReact_Front_Med_01.Rogue_MM_HitReact_Front_Med_01"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_HitReact_Front_Hvy_01.Rogue_MM_HitReact_Front_Hvy_01"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Death_Front_01.Rogue_MM_Death_Front_01"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Standing_To_Crouch.Rogue_MM_Standing_To_Crouch"),
+			TEXT("/Game/Characters/Mixamo/Rogue/Anims/Rogue_MM_Crouch_To_Stand.Rogue_MM_Crouch_To_Stand")),
+		MakeProfile(FName(TEXT("Cleric")),
+			TEXT("/Game/Characters/Mixamo/Cleric/Medea_By_M__Arrebola/SkeletalMeshes/Medea_By_M__Arrebola.Medea_By_M__Arrebola"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_ABP_Unarmed.Cleric_ABP_Unarmed_C"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_ABP_Crouch.Cleric_ABP_Crouch_C"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Attack_01.Cleric_MM_Attack_01"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Attack_02.Cleric_MM_Attack_02"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Attack_03.Cleric_MM_Attack_03"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_ChargedAttack.Cleric_MM_ChargedAttack"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_HitReact_Front_Lgt_01.Cleric_MM_HitReact_Front_Lgt_01"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_HitReact_Front_Med_01.Cleric_MM_HitReact_Front_Med_01"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_HitReact_Front_Hvy_01.Cleric_MM_HitReact_Front_Hvy_01"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Death_Front_01.Cleric_MM_Death_Front_01"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Standing_To_Crouch.Cleric_MM_Standing_To_Crouch"),
+			TEXT("/Game/Characters/Mixamo/Cleric/Anims/Cleric_MM_Crouch_To_Stand.Cleric_MM_Crouch_To_Stand")),
+		MakeProfile(FName(TEXT("GuardCaptain")),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Big_Vegas/SkeletalMeshes/Big_Vegas.Big_Vegas"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_ABP_Unarmed.GuardCaptain_ABP_Unarmed_C"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_ABP_Crouch.GuardCaptain_ABP_Crouch_C"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Attack_01.GuardCaptain_MM_Attack_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Attack_02.GuardCaptain_MM_Attack_02"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Attack_03.GuardCaptain_MM_Attack_03"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_ChargedAttack.GuardCaptain_MM_ChargedAttack"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_HitReact_Front_Lgt_01.GuardCaptain_MM_HitReact_Front_Lgt_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_HitReact_Front_Med_01.GuardCaptain_MM_HitReact_Front_Med_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_HitReact_Front_Hvy_01.GuardCaptain_MM_HitReact_Front_Hvy_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Death_Front_01.GuardCaptain_MM_Death_Front_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Standing_To_Crouch.GuardCaptain_MM_Standing_To_Crouch"),
+			TEXT("/Game/Characters/Mixamo/GuardCaptain/Anims/GuardCaptain_MM_Crouch_To_Stand.GuardCaptain_MM_Crouch_To_Stand")),
+		MakeProfile(FName(TEXT("GuardCrossbow")),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Ty/SkeletalMeshes/Ty.Ty"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_ABP_Unarmed.GuardCrossbow_ABP_Unarmed_C"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_ABP_Crouch.GuardCrossbow_ABP_Crouch_C"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Attack_01.GuardCrossbow_MM_Attack_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Attack_02.GuardCrossbow_MM_Attack_02"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Attack_03.GuardCrossbow_MM_Attack_03"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_ChargedAttack.GuardCrossbow_MM_ChargedAttack"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_HitReact_Front_Lgt_01.GuardCrossbow_MM_HitReact_Front_Lgt_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_HitReact_Front_Med_01.GuardCrossbow_MM_HitReact_Front_Med_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_HitReact_Front_Hvy_01.GuardCrossbow_MM_HitReact_Front_Hvy_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Death_Front_01.GuardCrossbow_MM_Death_Front_01"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Standing_To_Crouch.GuardCrossbow_MM_Standing_To_Crouch"),
+			TEXT("/Game/Characters/Mixamo/GuardCrossbow/Anims/GuardCrossbow_MM_Crouch_To_Stand.GuardCrossbow_MM_Crouch_To_Stand")),
+	};
+
+	if (VisualKey == NAME_None)
+	{
+		return DefaultProfile;
+	}
+	for (const FTCVisualProfile& P : Profiles)
+	{
+		if (P.Key == VisualKey)
+		{
+			return P;
+		}
+	}
+	return DefaultProfile;
+}
+
+FName ATCCharacterBase::ResolveVisualKey() const
+{
+	// 敌人：按 EntityId 直接指派（守卫队长 = Big Vegas，高台弩手 = Ty）
+	if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
+	{
+		return FName(TEXT("GuardCaptain"));
+	}
+	if (EntityId.Id == FName(TEXT("NPC_DockGuard_02")))
+	{
+		return FName(TEXT("GuardCrossbow"));
+	}
+	if (EntityId.Id == FName(TEXT("Party_Cleric")))
+	{
+		return FName(TEXT("Cleric"));
+	}
+	// 玩家主控：车卡选定职业决定模型（读档/跳过车卡同样命中）
+	if (EntityId.Id == FName(TEXT("Party_Investigator")))
+	{
+		FTCCharacterCard Card;
+		if (UTCItemCatalog::GetPlayerCharacterCard(Card) && Card.ClassId != NAME_None)
+		{
+			return Card.ClassId;
+		}
+		return FName(TEXT("Fighter"));
+	}
+	return NAME_None;
+}
+
 ATCCharacterBase::ATCCharacterBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -185,16 +354,11 @@ void ATCCharacterBase::BeginPlay()
 			if (Self && Cast<UTCGameplayAbility_Attack>(ActivatedAbility))
 			{
 				// 轮换 4 条徒手动作用来拉开"这一击"和"上一击"的差异；
-				// 待持械蒙太奇到位后按武器词条替换，调用点不用改。
-				static const TCHAR* AttackAnims[] =
-				{
-					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01.MM_Attack_01"),
-					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02.MM_Attack_02"),
-					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_03.MM_Attack_03"),
-					TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_ChargedAttack.MM_ChargedAttack")
-				};
-				const int32 Index = Self->AttackAnimCycle % UE_ARRAY_COUNT(AttackAnims);
-				Self->AttackAnimCycle = (Self->AttackAnimCycle + 1) % UE_ARRAY_COUNT(AttackAnims);
+				// 动画资产按外观档案取（Mixamo 角色 → 各自重定向副本）。
+				const FTCVisualProfile& Profile = ResolveVisualProfile(Self->ResolveVisualKey());
+				const TCHAR* const* AttackAnims = Profile.AttackAnims;
+				const int32 Index = Self->AttackAnimCycle % 4;
+				Self->AttackAnimCycle = (Self->AttackAnimCycle + 1) % 4;
 				Self->PlayCombatAnimAsset(AttackAnims[Index], false);
 			}
 		});
@@ -267,10 +431,11 @@ void ATCCharacterBase::BeginPlay()
 					// 按伤害占最大生命的比例选受击强度：轻/中/重
 					const float MaxHealth = Target->AttributeSet ? FMath::Max(1.f, Target->AttributeSet->GetMaxHealth()) : 1.f;
 					const float Ratio = DamageAmount / MaxHealth;
+					const FTCVisualProfile& HitProfile = ResolveVisualProfile(Target->ResolveVisualKey());
 					const TCHAR* HitAnim =
-						Ratio >= 0.30f ? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Hvy_01.MM_HitReact_Front_Hvy_01")
-						: (Ratio >= 0.15f ? TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Med_01.MM_HitReact_Front_Med_01")
-							: TEXT("/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Lgt_01.MM_HitReact_Front_Lgt_01"));
+						Ratio >= 0.30f ? HitProfile.HitReactAnims[2]
+						: (Ratio >= 0.15f ? HitProfile.HitReactAnims[1]
+							: HitProfile.HitReactAnims[0]);
 					Target->PlayCombatAnimAsset(HitAnim, false);
 					Target->RefreshOverheadPlate();
 				}, 0.14f, false);
@@ -510,16 +675,28 @@ void ATCCharacterBase::ApplyCharacterVisuals()
 		return;
 	}
 
-	const bool bUseQuinn = (EntityId.Id == FName(TEXT("Party_Cleric")));
-	const TCHAR* MeshPath = bUseQuinn
-		? TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple")
-		: TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple");
+	// 外观档案解析：EntityId/职业卡 → Mixamo 档案；解析不到或资产缺失 → 默认 Manny
+	const FName VisualKey = ResolveVisualKey();
+	const FTCVisualProfile& Profile = ResolveVisualProfile(VisualKey);
 
-	if (USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, MeshPath))
+	const FTCVisualProfile* EffectiveProfile = &Profile;
+	USkeletalMesh* LoadedMesh = LoadObject<USkeletalMesh>(nullptr, Profile.MeshPath);
+	if (LoadedMesh == nullptr && Profile.Key != FName(TEXT("Default")))
+	{
+		// Mixamo 资产缺失（旧检出/资产丢失）→ 回退默认档案，绝不留 T-Pose 白模
+		EffectiveProfile = &ResolveVisualProfile(NAME_None);
+		LoadedMesh = LoadObject<USkeletalMesh>(nullptr, EffectiveProfile->MeshPath);
+		UE_LOG(LogTCInteraction, Warning, TEXT("[Visuals] %s 档案 %s 网格缺失，回退默认"),
+			*EntityId.ToString(), *Profile.Key.ToString());
+	}
+	const bool bUsingMixamo = EffectiveProfile->Key != FName(TEXT("Default"));
+	if (LoadedMesh)
 	{
 		if (SkelMesh->GetSkeletalMeshAsset() != LoadedMesh)
 		{
 			SkelMesh->SetSkeletalMeshAsset(LoadedMesh);
+			// 换骨架后旧的动画蓝图实例已失效，必须显式重建（否则表现为 T-Pose/不动）
+			SkelMesh->SetAnimInstanceClass(nullptr);
 		}
 		if (PlaceholderMesh)
 		{
@@ -530,50 +707,55 @@ void ATCCharacterBase::ApplyCharacterVisuals()
 
 	if (!SkelMesh->GetAnimClass())
 	{
-		if (UClass* AnimBPClass = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")))
+		UClass* AnimBPClass = LoadClass<UAnimInstance>(nullptr, EffectiveProfile->AnimBPPath);
+		if (AnimBPClass == nullptr && bUsingMixamo)
+		{
+			AnimBPClass = LoadClass<UAnimInstance>(nullptr, ResolveVisualProfile(NAME_None).AnimBPPath);
+		}
+		if (AnimBPClass)
 		{
 			SkelMesh->SetAnimInstanceClass(AnimBPClass);
 		}
 	}
 
-	// 按阵营与角色分工区分服装与高亮色（主角蓝、牧师金、守卫红；MI_Manny_01_New 参数名为 "Paint Tint"）
-	const bool bIsEnemy = (EntityId.Id == FName(TEXT("NPC_DockGuard_01")) || EntityId.Id == FName(TEXT("NPC_DockGuard_02"))
-		|| (FactionTag.IsValid() && FactionTag != TCTags::Faction::Player));
-	const FLinearColor PaintColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
-		? FLinearColor(0.95f, 0.72f, 0.18f, 1.0f)
-		: (bIsEnemy ? FLinearColor(0.75f, 0.10f, 0.10f, 1.0f) : FLinearColor(0.14f, 0.42f, 0.92f, 1.0f));
-	const FLinearColor LogoColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
-		? FLinearColor(1.0f, 0.90f, 0.40f, 1.0f)
-		: (bIsEnemy ? FLinearColor(1.0f, 0.25f, 0.15f, 1.0f) : FLinearColor(0.35f, 0.78f, 1.0f, 1.0f));
-
-	const TCHAR* Mat0Path = bUseQuinn
-		? TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_01.MI_Quinn_01")
-		: TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_01_New.MI_Manny_01_New");
-	const TCHAR* Mat1Path = bUseQuinn
-		? TEXT("/Game/Characters/Mannequins/Materials/Quinn/MI_Quinn_02.MI_Quinn_02")
-		: TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_02_New.MI_Manny_02_New");
-
-	if (UMaterialInterface* BaseMat0 = LoadObject<UMaterialInterface>(nullptr, Mat0Path))
+	// 阵营区分色只对默认 Manny 材质生效（Manny 材质带 "Paint Tint"/"LogoTint" 参数）；
+	// Mixamo 导入角色使用自带贴图与材质，不再覆盖，避免破坏原始观感。
+	if (EffectiveProfile->Key == FName(TEXT("Default")))
 	{
-		if (SkelMesh->GetNumMaterials() > 0)
+		const bool bIsEnemy = (EntityId.Id == FName(TEXT("NPC_DockGuard_01")) || EntityId.Id == FName(TEXT("NPC_DockGuard_02"))
+			|| (FactionTag.IsValid() && FactionTag != TCTags::Faction::Player));
+		const FLinearColor PaintColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
+			? FLinearColor(0.95f, 0.72f, 0.18f, 1.0f)
+			: (bIsEnemy ? FLinearColor(0.75f, 0.10f, 0.10f, 1.0f) : FLinearColor(0.14f, 0.42f, 0.92f, 1.0f));
+		const FLinearColor LogoColor = (EntityId.Id == FName(TEXT("Party_Cleric")))
+			? FLinearColor(1.0f, 0.90f, 0.40f, 1.0f)
+			: (bIsEnemy ? FLinearColor(1.0f, 0.25f, 0.15f, 1.0f) : FLinearColor(0.35f, 0.78f, 1.0f, 1.0f));
+
+		const TCHAR* Mat0Path = TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_01_New.MI_Manny_01_New");
+		const TCHAR* Mat1Path = TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_02_New.MI_Manny_02_New");
+
+		if (UMaterialInterface* BaseMat0 = LoadObject<UMaterialInterface>(nullptr, Mat0Path))
 		{
-			if (UMaterialInstanceDynamic* MID0 = UMaterialInstanceDynamic::Create(BaseMat0, this))
+			if (SkelMesh->GetNumMaterials() > 0)
 			{
-				MID0->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
-				MID0->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
-				SkelMesh->SetMaterial(0, MID0);
+				if (UMaterialInstanceDynamic* MID0 = UMaterialInstanceDynamic::Create(BaseMat0, this))
+				{
+					MID0->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
+					MID0->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
+					SkelMesh->SetMaterial(0, MID0);
+				}
 			}
 		}
-	}
-	if (UMaterialInterface* BaseMat1 = LoadObject<UMaterialInterface>(nullptr, Mat1Path))
-	{
-		if (SkelMesh->GetNumMaterials() > 1)
+		if (UMaterialInterface* BaseMat1 = LoadObject<UMaterialInterface>(nullptr, Mat1Path))
 		{
-			if (UMaterialInstanceDynamic* MID1 = UMaterialInstanceDynamic::Create(BaseMat1, this))
+			if (SkelMesh->GetNumMaterials() > 1)
 			{
-				MID1->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
-				MID1->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
-				SkelMesh->SetMaterial(1, MID1);
+				if (UMaterialInstanceDynamic* MID1 = UMaterialInstanceDynamic::Create(BaseMat1, this))
+				{
+					MID1->SetVectorParameterValue(FName(TEXT("Paint Tint")), PaintColor);
+					MID1->SetVectorParameterValue(FName(TEXT("LogoTint")), LogoColor);
+					SkelMesh->SetMaterial(1, MID1);
+				}
 			}
 		}
 	}
@@ -641,7 +823,7 @@ void ATCCharacterBase::ApplyDeadState(bool bDead)
 		{
 			// 倒地姿态交给死亡动画接管
 			ApplyKnockedDownPose(false);
-			PlayCombatAnimAsset(TEXT("/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01.MM_Death_Front_01"), true);
+			PlayCombatAnimAsset(ResolveVisualProfile(ResolveVisualKey()).DeathAnimPath, true);
 		}
 		else if (SkelMesh->GetAnimationMode() == EAnimationMode::AnimationSingleNode)
 		{
@@ -784,7 +966,13 @@ void ATCCharacterBase::UpdateLocomotionAnimInstance()
 		if (!CrouchLocomotionAnimClass)
 		{
 			CrouchLocomotionAnimClass = LoadClass<UAnimInstance>(
-				nullptr, TEXT("/Game/Combat/Animations/Crouch/ABP_Crouch.ABP_Crouch_C"));
+				nullptr, ResolveVisualProfile(ResolveVisualKey()).CrouchAnimBPPath);
+			// 蹲伏 ABP 缺失时回退默认（旧工程/资产丢失仍可潜行）
+			if (!CrouchLocomotionAnimClass)
+			{
+				CrouchLocomotionAnimClass = LoadClass<UAnimInstance>(
+					nullptr, ResolveVisualProfile(NAME_None).CrouchAnimBPPath);
+			}
 		}
 
 		if (CrouchLocomotionAnimClass)
@@ -815,11 +1003,16 @@ void ATCCharacterBase::PlayStanceTransition(bool bToCrouch)
 	}
 
 	// 蹲伏过渡 ~0.50s / 起身 ~0.52s（参考 CausalWorld 的速率与混合参数）
-	const TCHAR* SeqPath = bToCrouch
-		? TEXT("/Game/Combat/Animations/Crouch/MM_Standing_To_Crouch.MM_Standing_To_Crouch")
-		: TEXT("/Game/Combat/Animations/Crouch/MM_Crouch_To_Stand.MM_Crouch_To_Stand");
+	const FTCVisualProfile& StanceProfile = ResolveVisualProfile(ResolveVisualKey());
+	const TCHAR* SeqPath = bToCrouch ? StanceProfile.ToCrouchAnimPath : StanceProfile.FromCrouchAnimPath;
 
 	UAnimSequence* TransSeq = LoadObject<UAnimSequence>(nullptr, SeqPath);
+	if (!TransSeq)
+	{
+		// 档案动画缺失 → 回退默认过渡动画
+		const FTCVisualProfile& Fallback = ResolveVisualProfile(NAME_None);
+		TransSeq = LoadObject<UAnimSequence>(nullptr, bToCrouch ? Fallback.ToCrouchAnimPath : Fallback.FromCrouchAnimPath);
+	}
 	if (!TransSeq)
 	{
 		bIsStanceTransitioning = false;
@@ -911,10 +1104,11 @@ void ATCCharacterBase::FinalizeDeferredInitialization()
 	}
 	bInitDeferred = false;
 
-	// 此时目录里已经是车卡选定的角色卡，属性/动作集/装备都按它来
+	// 此时目录里已经是车卡选定的角色卡，属性/动作集/装备/外观都按它来
 	ApplyBaseAttributes();
 	InitStarterEquipmentAndInventory();
 	SyncArmorClassFromEquipment();
+	ApplyCharacterVisuals();
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Creation] %s 完成延后初始化（%s）"),
 		*EntityId.ToString(), *GetName());

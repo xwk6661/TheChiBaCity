@@ -28,6 +28,27 @@ class TCINTERACTION_API ATCCharacterBase : public ACharacter, public IAbilitySys
 public:
 	ATCCharacterBase();
 
+	/**
+	 * 外观档案：一套骨骼网格 + 配套动画资产（全量来自 /Game/Characters/Mixamo 导入管线）。
+	 * 解析顺序：EntityId（守卫/队友）→ 车卡职业卡 ClassId（玩家主控）→ 默认 Manny。
+	 * 所有路径都带"资产缺失回退默认"，保证旧工程/无头回归永不因缺资产断链。
+	 */
+	struct FTCVisualProfile
+	{
+		FName Key;
+		const TCHAR* MeshPath;
+		const TCHAR* AnimBPPath;
+		const TCHAR* CrouchAnimBPPath;
+		const TCHAR* AttackAnims[4];
+		const TCHAR* HitReactAnims[3];
+		const TCHAR* DeathAnimPath;
+		const TCHAR* ToCrouchAnimPath;
+		const TCHAR* FromCrouchAnimPath;
+	};
+
+	static const FTCVisualProfile& ResolveVisualProfile(const FName& VisualKey);
+	FName ResolveVisualKey() const;
+
 	virtual void BeginPlay() override;
 
 	virtual void OnConstruction(const FTransform& Transform) override;
@@ -161,7 +182,7 @@ protected:
 	/** 车卡期间延后初始化（等玩家选定职业后再补属性与装备） */
 	bool bInitDeferred = false;
 
-	/** 根据 EntityId/Faction 绑定 Manny/Quinn 骨骼网格、ABP_Unarmed 与阵营区分色 */
+	/** 根据 EntityId/职业绑定外观档案（Mesh + ABP + 战斗动画），资产缺失时回退默认 Manny */
 	UFUNCTION(BlueprintCallable, Category = "TC|Character")
 	void ApplyCharacterVisuals();
 
