@@ -209,6 +209,11 @@
   * **资产**：`Content/Characters/Mixamo/<Key>/...` 五人——Vanguard（战士）182cm / Akai（游荡者）180cm / Medea（牧师）170cm / Big Vegas（守卫队长）195cm / Ty（高台弩手）190cm，脚底 `foot_z≈0`；每角色 37 个重定向资产（`ABP_Unarmed` / `ABP_Crouch` + 攻击×4 / 受击×3 / 死亡 / 蹲伏过渡×2 及引用）+ `IK_*` / `RTG_*`；`/Game` 根 215 个重定向中间副本已清理。
   * **C++**：`ATCCharacterBase::FTCVisualProfile` 按 EntityId / 职业卡解析外观，逐项资产缺失回退 Manny；`FinalizeDeferredInitialization()` 补 `ApplyCharacterVisuals()`，车卡换职业后同步换模。
   * **验收**：导入 `Saved/import_characters.txt`、重定向 `Saved/retarget_anims.txt`；无头回归 **11/11**、视觉探针 **7/7**、旧导入警告计数 0。
+* **2026-12-06 环境换装（CausalWorld）**：
+  * **资产**：`Content/Environment/CausalWorld/...` 导入 34 个精选 GLB/glTF（石墙 / 石板 / 木栈道 / 箱桶 / 矮墙 / 铁门 / 吊灯 / 桌椅 / 红蓝旗帜 / 枯树 / 废墟），共享调色板贴图；中世纪黄昏 HDRI 已入库（SkyLight 接入待做）。
+  * **关卡**：`bake_vs_dockyard.py` 全量替换白盒方块；掩体保留原碰撞代理盒（`HiddenInGame`）决定遮挡/占格，视觉换 CausalWorld 箱桶；油桶/补给箱补 simple box collision；门扇只做视觉（`NoCollision` + 不影响导航），避免闭门状态把出口 NavMesh 与网格烘死。
+  * **风格**：无界 PPV 去饱和 / Color Gain / 对比 / WhiteTemp 5200K / 暗角，太阳 3.0 lux + 天光 0.35 + 雾 0.014。
+  * **验证**：视觉探针 **7/7** PASS（均值 120~170），无头回归 **11/11**（200 格 / 困难 9 / 实体 9 / 出生点 4 / 探针 7，与换装前一致）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 * **2026-12-06 第四轮（对话系统重做 + 车卡数据化）**：
   * **「对话点不动」的真因**：HUD 整屏 scrim 的判据是 `TopModal != None`，而对话本身就在模态栈里——对话一开，遮罩就盖在控制台上吃掉全部点击，表现为「选项点不动、只能按 Esc 关掉」。新增 `UTCUIManagerSubsystem::HasBlockingModal()`（把 `Dialogue` 排除），遮罩与面板渲染统一改用它；回归补两条断言锁死（对话打开时不得有"挡世界"模态、背包打开时必须算）。
@@ -223,11 +228,11 @@
 |---|---|
 | 主干 | 单主干 `master`；每个**可验证状态**一次提交，前缀 `feat:` / `fix:` / `docs:` / `chore:` / `assets:` |
 | 忽略 | `.gitignore` 按 UE 标准：`Binaries/` `Build/` `DerivedDataCache/` `Intermediate/` `Saved/` `.vs/` `.vscode/` `.idea/` `*.sln` `*.suo` 等；另排除本机配置（`BuildConfiguration.xml`）、生成资产（`Content/Data/*.uasset`）、本地证据（`Regression_Summary.json` / `Probe_*.png` / `*.log`） |
-| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**已迁移 709 个资产**（2026-12-06 角色换装新增 258 个；含 12-03 夜间规范化的 36 张 SUDS 文档图），主对象库 `667MB → 3.3MB`（截至 12-03；LFS 存实体 746MB） |
-| 必须入库 | 关卡依赖资产（`Content/Characters/Mannequins`、`Content/Characters/Mixamo`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`）；否则仅凭代码检出无法复现关卡 |
+| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**已迁移 816 个资产**（2026-12-06 角色换装 +258、环境换装 +107；含 12-03 夜间规范化的 36 张 SUDS 文档图），主对象库 `667MB → 3.3MB`（截至 12-03；LFS 存实体 746MB） |
+| 必须入库 | 关卡依赖资产（`Content/Characters/Mannequins`、`Content/Characters/Mixamo`、`Content/Environment/CausalWorld`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`）；否则仅凭代码检出无法复现关卡 |
 | 禁止入库 | 引擎与插件二进制、`Intermediate/`、`Saved/`、`*.log`、`BuildConfiguration.xml`、`UE_ENGINE_ROOT`/`UE_SDKS_ROOT` 等本机环境变量 |
 | 新克隆 | 必须 `git lfs install && git lfs pull`（或 `git lfs checkout`）把指针还原为实体；漏做会得到 131 字节的指针文件，关卡加载即报错 |
-| 复核命令 | `git lfs ls-files | wc -l` = **709**（2026-12-06 角色换装后）；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件"；工作区资产为真实体积（如 `.umap` 244KB）而非 131 字节 |
+| 复核命令 | `git lfs ls-files | wc -l` = **816**（2026-12-06 角色 + 环境换装后）；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件"；工作区资产为真实体积（如 `.umap` 244KB）而非 131 字节 |
 
 ---
 
@@ -261,7 +266,8 @@ TheChiBaCity/
 │   ├── Assets/
 │   │   ├── prepare_mixamo_glb.py  # Mixamo GLB 预处理：烘焙 Armature 缩放/旋转、重算 IBM、身高归一化
 │   │   ├── import_characters.py   # Saved/MixamoFixed -> /Game/Characters/Mixamo（先清旧资产）
-│   │   └── retarget_anims.py      # Manny 动画 -> 五角色骨架重定向，搬入 Anims/ 并清理根目录副本
+│   │   ├── retarget_anims.py      # Manny 动画 -> 五角色骨架重定向，搬入 Anims/ 并清理根目录副本
+│   │   └── import_causalworld.py  # CausalWorld 精选 GLB/glTF/HDR -> /Game/Environment/CausalWorld
 │   └── Levels/
 │       ├── bake_vs_dockyard.py    # 幂等关卡烘焙（6 层 Outliner / Z 贴合 / 确定性 EntityId / 对话接线 / 泥泞洼地）
 │       ├── import_data_tables.py  # CSV -> DT_Skills(18) / DT_Backgrounds(6)
@@ -279,6 +285,7 @@ TheChiBaCity/
     ├── Dialogue/*.uasset                      # 导入产物（.sud 为源，重导入可重建，已入库便于直接试玩）
     ├── Characters/Mannequins/                 # Manny/Quinn 骨骼网格 + Unarmed 动画（默认档案与资产回退，入库）
     ├── Characters/Mixamo/                     # 五名 Mixamo 角色：网格/材质/贴图/IK Rig/重定向动画（关卡依赖，入库）
+    ├── Environment/CausalWorld/               # CausalWorld 中世纪环境：石墙/石板/栈道/箱桶/门/灯/旗帜（关卡依赖，入库）
     ├── Combat/Animations/Crouch/              # 潜行姿态：ABP_Crouch + 蹲伏待机/移动/起落过渡
     └── StarterContent/                        # 码头石板/砖墙/海面/建筑与照明素材（关卡依赖，入库）
 ```
@@ -338,6 +345,7 @@ TheChiBaCity/
 | 网格审计 | `-TCGridAudit` + `Saved/GridAudit.csv` | 200 格 / 192 可走 / 8 不可走（1 掩体=1 格）/ 四阶楼梯各 2 格 / 无道具顶面格；修正前 28 格不可走、楼梯仅 2 个踏面、出口自挡 2 格 |
 | 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **154~191**（区间 `[12,210]`）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
 | 角色全量换装（2026-12-06） | `prepare_mixamo_glb.py` → `import_characters.py` → `retarget_anims.py` + 回归/探针 | 烘焙 GLB 根 `Armature` 的 0.01 缩放后，五人网格身高 **170~195cm**、脚底 `foot_z≈0`；重定向 **5×37** 资产、5 套 ABP 校验通过；无头回归 **11/11**、视觉探针 **7/7**（无粉色面片/退化骨骼）；`Scale3D is (nearly) zero` 与 `skinned mesh is not root` 警告归零 |
+| 环境全量换装（2026-12-06） | `import_causalworld.py` → `bake_vs_dockyard.py` + 回归/探针 | 34 个 CausalWorld GLB/glTF 入库（石墙/石板/栈道/箱桶/矮墙/门/吊灯/桌椅/红蓝旗帜/枯树）；掩体保留碰撞代理盒、视觉换 CausalWorld 网格；探针 **7/7** PASS（黄昏调色均值 120~170），回归 **11/11**，网格 200 格 / 困难 9 / 实体 9 / 出生点 4 / 探针 7 与换装前一致 |
 | 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
 | 对话可点击 / UI 模态（2026-12-06） | `Run_Regression.bat`（`VS_CombatActionsEquipmentAndUI`） | `HasBlockingModal()`：对话打开时必须为 **false**（整屏 scrim 不再盖住选项、点击不再被吃掉），背包/角色表等全屏面板打开时必须为 **true**，`CloseAllModals()` 后必须回到 false |
 | 车卡数据化（2026-12-06） | `-TCHudShot` 1600×900 截图 + 数据通道 | 职业卡条数来自 `GetAllClasses()`（内置 < `DT_Classes.csv` < `DA_ClassRoster`）；六维 4 点加点写入 `bOverrideAbilityScores/AbilityScores`；右侧预览的槽位顺序与 `AbilityIds` 一致，未定义动作标红（改表即改栏） |
@@ -356,7 +364,7 @@ TheChiBaCity/
    * 并发仍不稳时把 `BuildConfiguration.xml` 的 `MaxParallelActions` 降到 `2`（本机现值；原文件备份 `.bak_parallel`）。
    * **2026-12-06 复现补充**：真实的**源码语法错误**（多一个右括号）同样只报 `code 5`、不带任何编译器输出，容易误判为环境问题——先手动跑一次 `cl.exe @"...rsp"` 看真实诊断，再决定是改代码还是清产物；若手工编/链过的 `.obj/.lib` 与 `Intermediate` 记录不一致，同样会以 `code 5` 反复失败，清掉该模块产物后由 UBT 重新产出即可。
 7. **出口区探针取景仍需人工判读**：`Probe_07_ExitGate` 已补上（正面平视门面，覆盖门扇/门柱/围栏/门后空地），但白盒阶段门扇是锈色金属板、与木围栏同色系，判读需结合 `Probe_Summary.json` 的亮度与人工审图，不能只靠自动门禁。
-6. **外部资源库导入进度**：Mixamo 角色已入库并用于实机（见 §6.1 角色全量换装）；CausalWorld 环境库（985 项 CC0 中世纪低模 + `Docs/UE5_IMPORT_AND_STYLE_GUIDE.md`）与 Cyberpunk CRPG 库尚未导入，白盒场景仍使用 StarterContent + UE 内置 Mannequin 关卡元素。
+6. **外部资源库导入进度**：Mixamo 角色与 CausalWorld 中世纪环境已入库并用于实机（见 §6.1）；CausalWorld 的 HDRI 已入库但尚未接 SkyLight；Kenney FBX（`Town_Fortifications` / `Town_Market_Buildings`）因 UE 5.6 Interchange FBX commandlet 管线卡死暂未导入；Cyberpunk CRPG 库尚未导入。
 
 ---
 

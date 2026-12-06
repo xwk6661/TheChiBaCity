@@ -79,26 +79,48 @@
 - `FinalizeDeferredInitialization` 已补 `ApplyCharacterVisuals()`，但"车卡选游荡者 → 玩家模型
   变 Akai"这条链路没跑过实机。
 
-### 问题6（P1）：**全部改动未提交**
-- 工作区：`Content/Characters/Mixamo/`（网格/材质/贴图/动画/IK Rig）+ `TCCharacterBase.{h,cpp}` +
-  `Scripts/Assets/{prepare_mixamo_glb,import_characters,retarget_anims}.py` + 本文档。
+### 问题6（P1）：提交状态
+- ✅ 角色换装已提交：`a50f70c feat(art): 换装五名 Mixamo 角色并修复 GLB 导入退化`
+  （`Content/Characters/Mixamo/`、`TCCharacterBase.{h,cpp}`、`Scripts/Assets/*`、README/docs）。
+- ⏳ 环境替换未提交：`Content/Environment/CausalWorld/`、`Content/Maps/L_VS_DockyardGate.umap`、
+  `Scripts/Assets/import_causalworld.py`、`Scripts/Levels/bake_vs_dockyard.py` + 文档。
 - 注意 `.gitattributes` LFS（uasset 走 LFS）；`Intermediate/_TCI_broken_visual`、`_TCI_broken2`
   是清理残骸（gitignore 内，勿提交，可删）。
 - `Scripts/Assets/probe_*.py` 是一次性探针脚本，可删可留（保留 `probe_bounds2.py` 有用）。
 
-### 问题7（未开始）：环境全量替换（CausalWorld 包）
-- `E:\llmUsage\DevAsset\Model\CausalWorld_AssetLibrary`（985 项 CC0，中世纪低模），
-  导入指南在其 `Docs/UE5_IMPORT_AND_STYLE_GUIDE.md`（含 Kenney FBX 需 scale 2.0~2.5、
-  主材质去饱和 0.25~0.35 等风格统一配方）。
-- 接入点：`Scripts/Levels/bake_vs_dockyard.py` 替换白盒方块（木箱/木桶/门/栈道/灯），
-  重烘后必须重过 docs/04 §3.3 五条网格契约与 `-TCGridAudit`。
-- 风格统一：后期体去饱和/冷色/微雾暗角（任务5），SkyLight 可换库里 HDRI。
+### 问题7（主体已完成，待风格微调）：环境全量替换（CausalWorld 包）
+- ✅ **已导入 34 个精选 GLB/glTF**（`Scripts/Assets/import_causalworld.py`，commandlet）：
+  - Architecture：`SM_Abbey_wall / wall_half / barrier / barrier_half / pillar / floor_tile_large /
+    floor_tile_small_broken_A / floor_tile_small_weeds_A / floor_wood_large / floor_wood_large_dark /
+    rubble_large`、`fence_gate`、`lantern_hanging`、`lantern_standing`
+  - Props：`SM_Prop_box_large / box_small / box_stacked / crates_stacked / barrel_small / barrel_large /
+    keg / torch_lit / candle_triple / bottle_A_labeled_brown|green / table_medium / chair / stool /
+    shelf_small / banner_patternA_red|blue`
+  - Nature：`tree_dead_medium`；Lighting：HDRI 已入库（未接 SkyLight）
+  - 实际资产路径：`/Game/Environment/CausalWorld/<Category>/<Name>/<Name>/StaticMeshes/<Mesh>`
+    （Interchange 会多套一层 `<Name>`，`bake_vs_dockyard.py` 的 `cw()` 已按此拼接）
+- ✅ **关卡接入**（`bake_vs_dockyard.py`）：
+  - 地面 4m 石板、北墙/东侧 4m 石墙、高台木栈道贴片、台阶/木桩材质、箱桶掩体、全掩体矮墙叠层、
+    铁门/侧门视觉件、石柱、吊灯/落地灯、桌椅/酒瓶/蜡烛/书架、红蓝阵营旗帜、枯树、废墟礁石。
+  - 碰撞策略：掩体保留原碰撞代理盒（`HiddenInGame`）决定掩体等级/占格，视觉网格 `NoCollision`；
+    油桶/补给箱补 `simple box collision`；门扇 `NoCollision` + `CanEverAffectNavigation=False`
+    （避免闭门状态把出口 NavMesh/网格烘死）。
+  - 风格：PPV 去饱和 0.62 / ColorGain ≈0.72 / 对比 1.10 / WhiteTemp 5200K / 暗角 0.5；
+    太阳 3.0 lux、天光 0.35、雾密度 0.014。
+- ✅ **验证**（2026-12-06 23:0x）：`-TCVisualProbes` 7/7 PASS（均值 120~170）；
+  无头回归 **11/11 PASS**（网格 200 格 / 困难 9 / 实体 9 / 出生点 4 / 探针 7 与换装前一致）。
+- ⏳ 待微调：部分调色板木材偏浅粉（高台贴片与侧门）；HDRI 未接 SkyLight；Kenney FBX
+  （Town_Fortifications / Town_Market_Buildings）因 UE 5.6 Interchange FBX commandlet 卡死未导入。
+- **用户约束（2026-12-06 晚）**：用户前台在打游戏，**禁止前台拉起编辑器/游戏窗口**。
+  - 视觉探针（`-game -windowed`）与需要 RHI 的编辑器脚本会弹窗，必须等用户空闲或改成隐藏桌面/后台方式；
+  - 无头回归 `-game -nullrhi -unattended` 无窗口，可偶尔后台跑；
+  - 批量导入/重烘尽量合并成一次后台任务，不要频繁启动。
 
 ---
 
 ## 三、建议的续做顺序
-1. 提交：资产 + C++ + 脚本一个 feat 提交，文档同步（README §5.5/§6、docs/05 Gate2）
-2. 实机车卡换模 + 潜行 + 战斗动画走查（M2 检查单 `docs/M2_手玩检查单.md` 顺带过一遍）
-3. 环境替换（CausalWorld）→ 重烘 → 四道验收门禁
+1. **提交环境替换**：`Content/Environment/CausalWorld` + umap + 脚本 + 文档（LFS）
+2. 风格微调（可选）：木材调色板压暗/去粉、HDRI 接 SkyLight、远处海面/天空压暗
+3. 实机车卡换模 + 潜行 + 战斗动画走查（M2 检查单 `docs/M2_手玩检查单.md` 顺带过一遍）
 4. （可选）Blender 引入原生 Mixamo 动画
 5. （可选）阵营区分色方案（材质实例参数/描边/肩甲挂件）

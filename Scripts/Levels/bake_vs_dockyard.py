@@ -47,6 +47,59 @@ MESH_PILLAR = "/Game/StarterContent/Architecture/Pillar_50x500.Pillar_50x500"
 MESH_FLOOR_400 = "/Game/StarterContent/Architecture/Floor_400x400.Floor_400x400"
 MESH_WALL_400 = "/Game/StarterContent/Architecture/Wall_400x300.Wall_400x300"
 
+# ---------------------------------------------------------------------------
+# CausalWorld 中世纪环境资产（2026-12-06 全量换装）
+# 导入脚本：Scripts/Assets/import_causalworld.py（GLB 米制，Uniform Scale=1）
+# 资产路径固定为 /Game/Environment/CausalWorld/<Category>/<Name>/StaticMeshes/<Mesh>
+# ---------------------------------------------------------------------------
+CW_ROOT = "/Game/Environment/CausalWorld"
+
+
+def cw(category, name, mesh=None):
+    # Interchange 会在 destination_path/<Name>/ 下再建一层 <Name>/StaticMeshes，
+    # 实际路径为 .../<Category>/<Name>/<Name>/StaticMeshes/<Mesh>（导入报告已核实）。
+    mesh_name = mesh if mesh else name
+    return "%s/%s/%s/%s/StaticMeshes/%s.%s" % (CW_ROOT, category, name, name, mesh_name, mesh_name)
+
+
+CW = {
+    # 建筑
+    "wall":           cw("Architecture", "SM_Abbey_wall"),
+    "wall_half":      cw("Architecture", "SM_Abbey_wall_half"),
+    "barrier":        cw("Architecture", "SM_Abbey_barrier"),
+    "barrier_half":   cw("Architecture", "SM_Abbey_barrier_half"),
+    "pillar":         cw("Architecture", "SM_Abbey_pillar"),
+    "floor_tile":     cw("Architecture", "SM_Abbey_floor_tile_large"),
+    "floor_broken":   cw("Architecture", "SM_Abbey_floor_tile_small_broken_A"),
+    "floor_weeds":    cw("Architecture", "SM_Abbey_floor_tile_small_weeds_A"),
+    "floor_wood":     cw("Architecture", "SM_Abbey_floor_wood_large"),
+    "floor_wood_dark": cw("Architecture", "SM_Abbey_floor_wood_large_dark"),
+    "rubble":         cw("Architecture", "SM_Abbey_rubble_large"),
+    "gate":           cw("Architecture", "fence_gate"),
+    "lantern_hang":   cw("Architecture", "lantern_hanging"),
+    "lantern_stand":  cw("Architecture", "lantern_standing"),
+    # 道具（chest 在源 GLB 里拆成 body+lid 两个 StaticMesh，这里用单网格的箱桶）
+    "box_large":      cw("Props", "SM_Prop_box_large"),
+    "box_small":      cw("Props", "SM_Prop_box_small"),
+    "box_stacked":    cw("Props", "SM_Prop_box_stacked"),
+    "crates":         cw("Props", "SM_Prop_crates_stacked"),
+    "barrel":         cw("Props", "SM_Prop_barrel_small"),
+    "barrel_large":   cw("Props", "SM_Prop_barrel_large"),
+    "keg":            cw("Props", "SM_Prop_keg"),
+    "torch":          cw("Props", "SM_Prop_torch_lit"),
+    "candle":         cw("Props", "SM_Prop_candle_triple"),
+    "bottle_brown":   cw("Props", "SM_Prop_bottle_A_labeled_brown"),
+    "bottle_green":   cw("Props", "SM_Prop_bottle_A_labeled_green"),
+    "table":          cw("Props", "SM_Prop_table_medium"),
+    "chair":          cw("Props", "SM_Prop_chair"),
+    "stool":          cw("Props", "SM_Prop_stool"),
+    "shelf":          cw("Props", "SM_Prop_shelf_small"),
+    "banner_red":     cw("Props", "SM_Prop_banner_patternA_red"),
+    "banner_blue":    cw("Props", "SM_Prop_banner_patternA_blue"),
+    # 自然
+    "tree":           cw("Nature", "tree_dead_medium"),
+}
+
 actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 level_subsystem = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 
@@ -85,6 +138,61 @@ _mesh_chair = load_opt(MESH_CHAIR)
 _mesh_pillar = load_opt(MESH_PILLAR)
 _mesh_floor_400 = load_opt(MESH_FLOOR_400)
 _mesh_wall_400 = load_opt(MESH_WALL_400)
+
+_cw_mesh = {}
+_CW_MISSING = []
+for _key, _path in CW.items():
+    _cw_mesh[_key] = load_opt(_path)
+    if _cw_mesh[_key] is None:
+        _CW_MISSING.append(_key)
+
+
+def mesh_material(mesh_path):
+    """取静态网格第 0 槽材质，用于给白盒碰撞体套用 CausalWorld 材质。"""
+    mesh = load_opt(mesh_path)
+    if not mesh:
+        return None
+    try:
+        mats = mesh.get_editor_property("materials")
+        if mats:
+            return mats[0].get_editor_property("material_interface")
+    except Exception:
+        pass
+    return None
+
+
+_mat_cw_stone = mesh_material(CW["floor_tile"]) or _mat_cobble
+_mat_cw_wood = mesh_material(CW["floor_wood_dark"]) or _mat_wood_deck
+
+
+def ensure_box_collision(mesh_path):
+    """给交互/门用的 CausalWorld 网格补一个 simple box collision（幂等）。"""
+    mesh = load_opt(mesh_path)
+    if not mesh:
+        return False
+    try:
+        sub = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        if sub is None:
+            log("[CW] StaticMeshEditorSubsystem 不可用，跳过碰撞：%s" % mesh_path)
+            return False
+        if sub.get_simple_collision_count(mesh) > 0:
+            return True
+        shape = None
+        for enum_name in ("ScriptCollisionShapeType", "ScriptingCollisionShapeType"):
+            enum_cls = getattr(unreal, enum_name, None)
+            if enum_cls is not None and hasattr(enum_cls, "BOX"):
+                shape = enum_cls.BOX
+                break
+        if shape is None:
+            log("[CW] 找不到 BOX 碰撞枚举：%s" % mesh_path)
+            return False
+        sub.add_simple_collisions(mesh, shape)
+        unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+        log("[CW] 已生成 simple box collision：%s" % mesh_path)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log("[CW] 碰撞生成失败 %s：%r" % (mesh_path, exc))
+        return False
 
 
 def load_class(path):
@@ -167,6 +275,41 @@ def spawn_prop(name, mesh, location, rotation, scale, folder, collision="BlockAl
     return actor
 
 
+def spawn_deco(name, mesh_key, location, yaw=0.0, target_size=None, target_height=None,
+               bottom_z=None, folder="00_Terrain_And_Floors", material=None):
+    """放置 CausalWorld 装饰网格：无碰撞、不影响导航，按目标尺寸/高度缩放，底面贴到 bottom_z。
+
+    CausalWorld 的 GLB 枢轴在底部中心；用 target_size（cm）或 target_height（cm）统一收口，
+    避免不同套件源尺寸差异（例如 bottle 源高 88cm，桌上只需要 30cm）。
+    """
+    mesh = _cw_mesh.get(mesh_key)
+    if not mesh:
+        return None
+    b = mesh.get_bounds()
+    ext = b.box_extent
+    size = unreal.Vector(max(ext.x * 2.0, 0.01), max(ext.y * 2.0, 0.01), max(ext.z * 2.0, 0.01))
+    scale = unreal.Vector(1.0, 1.0, 1.0)
+    if target_size:
+        scale.x = target_size[0] / size.x
+        scale.y = target_size[1] / size.y
+        scale.z = target_size[2] / size.z
+    elif target_height:
+        k = target_height / size.z
+        scale = unreal.Vector(k, k, k)
+    bottom_offset = (b.origin.z - ext.z) * scale.z
+    base_z = bottom_z if bottom_z is not None else location.z
+    return spawn_prop(name, mesh, unreal.Vector(location.x, location.y, base_z - bottom_offset),
+                      make_rot(yaw=yaw), scale, folder, collision="NoCollision",
+                      material=material, affect_nav=False)
+
+
+def hide_in_game(actor):
+    """碰撞代理：关卡里保留碰撞/烘焙语义，游戏中隐藏（视觉由 CausalWorld 装饰网格承担）。"""
+    if actor:
+        actor.set_actor_hidden_in_game(True)
+    return actor
+
+
 def mark_no_walk_surface(actor, label=""):
     """给道具打 `TCNoWalkSurface`：它的顶面不得被烘焙成战斗格（只有地形/建筑面才算地板）。
 
@@ -232,9 +375,20 @@ def ground(location, half_height=0.0):
 
 
 def build_terrain():
-    # 主地面 24m x 18m 碰撞基底 + 400x400 标准 UV 石板铺砖（无纹理拉伸）
-    spawn_box("Floor_Main", unreal.Vector(0, 0, -50), (2400, 1800, 100), "00_Terrain_And_Floors", material=_mat_cobble)
-    if _mesh_floor_400:
+    # 主地面 24m x 18m 碰撞基底 + 4m 中世纪石板铺砖（CausalWorld，无碰撞装饰）
+    spawn_box("Floor_Main", unreal.Vector(0, 0, -50), (2400, 1800, 100), "00_Terrain_And_Floors", material=_mat_cw_stone)
+    if _cw_mesh.get("floor_tile"):
+        for ix, fx in enumerate([-1200, -800, -400, 0, 400, 800]):
+            for iy, (fy, sy) in enumerate([(-900, 1.0), (-500, 1.0), (-100, 1.0), (300, 1.0), (700, 0.5)]):
+                spawn_deco("Env_CobbleTile_%d_%d" % (ix, iy), "floor_tile", unreal.Vector(fx, fy, 0),
+                           target_size=(400.0, 400.0 * sy, 15.0), bottom_z=-0.14,
+                           folder="00_Terrain_And_Floors")
+        # 破损/杂草砖点缀（叠在石板之上 1cm，避免 z-fighting）
+        for idx, (bx, by, byaw) in enumerate([(-1000, 500, 12.0), (300, -700, 63.0), (700, 200, -25.0)]):
+            spawn_deco("Env_BrokenTile_%02d" % idx, "floor_broken", unreal.Vector(bx, by, 0),
+                       yaw=byaw, target_size=(200.0, 200.0, 15.0), bottom_z=-0.13,
+                       folder="00_Terrain_And_Floors")
+    elif _mesh_floor_400:
         for ix, fx in enumerate([-1200, -800, -400, 0, 400, 800]):
             for iy, (fy, sy) in enumerate([(-900, 1.0), (-500, 1.0), (-100, 1.0), (300, 1.0), (700, 0.5)]):
                 spawn_prop("Env_CobbleTile_%d_%d" % (ix, iy), _mesh_floor_400, unreal.Vector(fx, fy, 0.4),
@@ -252,13 +406,19 @@ def build_terrain():
     ]
     for idx, (px, py) in enumerate(piling_coords):
         spawn_box("Env_PierPiling_%02d" % idx, unreal.Vector(px, py, -35), (45, 45, 130),
-                  "00_Terrain_And_Floors", mesh=_cylinder, material=_mat_wood_oak, affect_nav=False)
+                  "00_Terrain_And_Floors", mesh=_cylinder, material=_mat_cw_wood, affect_nav=False)
 
     # 高台 9m x 6m，顶面 Z=200（X: 600..1500，标准高台触发 +2 远程高地）-> 磨损木质栈桥甲板
-    spawn_box("Platform_HighGround", unreal.Vector(1050, 0, 150), (900, 600, 100), "01_Elevation_And_Links", material=_mat_wood_deck)
+    spawn_box("Platform_HighGround", unreal.Vector(1050, 0, 150), (900, 600, 100), "01_Elevation_And_Links", material=_mat_cw_wood)
+    # 高台顶面木栈道贴片（无碰撞，脚踏面仍是下面的碰撞盒）
+    if _cw_mesh.get("floor_wood"):
+        for idx, (px, py) in enumerate([(850, 0), (1250, 0)]):
+            spawn_deco("Env_PlatformDeck_%02d" % idx, "floor_wood", unreal.Vector(px, py, 0),
+                       target_size=(400.0, 400.0, 15.0), bottom_z=199.86,
+                       folder="01_Elevation_And_Links")
     for idx, (px, py) in enumerate([(640, -260), (640, 260), (1460, -260), (1460, 260)]):
         spawn_box("Env_HighGroundPiling_%02d" % idx, unreal.Vector(px, py, 50), (40, 40, 100),
-                  "01_Elevation_And_Links", mesh=_cylinder, material=_mat_wood_oak, affect_nav=False)
+                  "01_Elevation_And_Links", mesh=_cylinder, material=_mat_cw_wood, affect_nav=False)
 
     # 4 级木质台阶：一阶占一格，踏面 150×300cm，阶高 45cm（<= MaxStepUpCm 60，直接跨步不需爬坡代价）。
     # 旧实现是 4 级 60cm 宽的台阶（X=390/450/510/570）：60cm 与 150cm 网格不同拍，只有 2 个踏面
@@ -267,10 +427,17 @@ def build_terrain():
     for index, step_center_x in enumerate([75.0, 225.0, 375.0, 525.0]):
         top_z = 45 * (index + 1)
         spawn_box("Stair_Step_%02d" % index, unreal.Vector(step_center_x, 0, top_z / 2.0), (150, 300, top_z),
-                  "01_Elevation_And_Links", material=_mat_wood_deck)
+                  "01_Elevation_And_Links", material=_mat_cw_wood)
 
-    # 北侧海关仓库外墙（使用标准 400x300 砖墙段避免拉伸，沿 Y=1040 在网格外缘）
-    if _mesh_wall_400:
+    # 北侧海关仓库外墙（CausalWorld 4m 石墙段，沿 Y=1040 在网格外缘；无碰撞装饰）
+    if _cw_mesh.get("wall"):
+        for idx, wx in enumerate([-1200, -800, -400, 0, 400, 800, 1200]):
+            spawn_deco("Env_WarehouseWall_%02d" % idx, "wall", unreal.Vector(wx, 1040, 0),
+                       bottom_z=0.0, folder="00_Terrain_And_Floors")
+        for idx, wy in enumerate([-300, 100, 500, 640]):
+            spawn_deco("Env_DockBackdrop_E_%02d" % idx, "wall", unreal.Vector(1540, wy, 0),
+                       yaw=90.0, bottom_z=0.0, folder="00_Terrain_And_Floors")
+    elif _mesh_wall_400:
         for idx, wx in enumerate([-1200, -800, -400, 0, 400, 800, 1200]):
             spawn_prop("Env_WarehouseWall_%02d" % idx, _mesh_wall_400, unreal.Vector(wx, 1040, 0),
                        unreal.Rotator(0, 0, 0), unreal.Vector(1.0, 1.0, 1.0), "00_Terrain_And_Floors",
@@ -282,35 +449,81 @@ def build_terrain():
     else:
         spawn_box("Env_WarehouseWall_Mid", unreal.Vector(150, 1040, 160), (2700, 60, 320), "00_Terrain_And_Floors", material=_mat_brick, affect_nav=False)
 
-    # 海岸礁石、灌木与值班桌椅（均不破坏 NavMesh 连通性）
-    spawn_prop("Env_CoastalRock_01", _mesh_rock, unreal.Vector(-1550, -1100, -75), make_rot(yaw=25.0),
-               unreal.Vector(2.2, 2.2, 1.8), "00_Terrain_And_Floors", collision="NoCollision")
-    spawn_prop("Env_CoastalRock_02", _mesh_rock, unreal.Vector(250, -1250, -80), make_rot(yaw=110.0),
-               unreal.Vector(1.8, 2.4, 1.5), "00_Terrain_And_Floors", collision="NoCollision")
-    spawn_prop("Env_DockBush_01", _mesh_bush, unreal.Vector(-1120, 810, 0), make_rot(yaw=40.0),
-               unreal.Vector(1.1, 1.1, 1.1), "00_Terrain_And_Floors", collision="NoCollision")
-    spawn_prop("Env_GuardTable_01", _mesh_table, unreal.Vector(-480, 790, 0), make_rot(yaw=15.0),
-               unreal.Vector(1.0, 1.0, 1.0), "00_Terrain_And_Floors", collision="NoCollision", affect_nav=False)
-    spawn_prop("Env_GuardChair_01", _mesh_chair, unreal.Vector(-550, 740, 0), make_rot(yaw=50.0),
-               unreal.Vector(1.0, 1.0, 1.0), "00_Terrain_And_Floors", collision="NoCollision", affect_nav=False)
-    log("港口石板地面、海面、仓库围墙与木质高台完成")
+    # 海岸礁石（CausalWorld 废墟堆）、枯树与值班桌椅
+    spawn_deco("Env_CoastalRock_01", "rubble", unreal.Vector(-1550, -1100, 0), yaw=25.0,
+               target_size=(700.0, 300.0, 250.0), bottom_z=-95.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_CoastalRock_02", "rubble", unreal.Vector(250, -1250, 0), yaw=110.0,
+               target_size=(600.0, 260.0, 220.0), bottom_z=-100.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_DeadTree_01", "tree", unreal.Vector(-1120, 810, 0), yaw=40.0,
+               target_height=280.0, bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_GuardTable_01", "table", unreal.Vector(-480, 790, 0), yaw=15.0,
+               bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_GuardChair_01", "chair", unreal.Vector(-565, 742, 0), yaw=232.0,
+               bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_GuardStool_01", "stool", unreal.Vector(-428, 728, 0), yaw=12.0,
+               bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_TableCandle_01", "candle", unreal.Vector(-505, 790, 0), target_height=30.0,
+               bottom_z=100.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_TableBottle_01", "bottle_brown", unreal.Vector(-452, 812, 0), yaw=20.0,
+               target_height=32.0, bottom_z=100.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_TableBottle_02", "bottle_green", unreal.Vector(-438, 786, 0), yaw=-15.0,
+               target_height=29.0, bottom_z=100.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_GuardShelf_01", "shelf", unreal.Vector(-930, 950, 0), yaw=0.0,
+               target_size=(150.0, 75.0, 60.0), bottom_z=120.0, folder="00_Terrain_And_Floors")
+
+    # 阵营视觉编码：蓝旗（调查员出生侧）/ 红旗（守卫值班侧），挂在北墙内侧
+    spawn_deco("Env_Banner_PartyBlue", "banner_blue", unreal.Vector(-1120, 984, 0), yaw=180.0,
+               bottom_z=60.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_Banner_GuardRed", "banner_red", unreal.Vector(-760, 984, 0), yaw=180.0,
+               bottom_z=60.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_Banner_GuardRed_E", "banner_red", unreal.Vector(200, 984, 0), yaw=180.0,
+               bottom_z=60.0, folder="00_Terrain_And_Floors")
+
+    # 墙边散置木桶/酒桶（无碰撞，避开可行走格心）
+    spawn_deco("Env_SupplyBarrel_01", "barrel", unreal.Vector(-1210, 930, 0), yaw=30.0,
+               bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_SupplyBarrel_02", "barrel_large", unreal.Vector(1400, -760, 0), yaw=-20.0,
+               target_height=120.0, bottom_z=0.0, folder="00_Terrain_And_Floors")
+    spawn_deco("Env_SupplyKeg_01", "keg", unreal.Vector(470, 940, 0), yaw=80.0,
+               target_height=110.0, bottom_z=0.0, folder="00_Terrain_And_Floors")
+    log("港口石板地面、海面、仓库围墙与木质高台完成（CausalWorld 资产）")
 
 
 def build_cover():
     # 占格契约：掩体中心必须落在格心、足迹 <= 150cm，一个掩体只占一格。
     # 旧摆法（X=-300 / 150 / -750 等）正好压在格线上，120cm 的箱子把周围 2×2 共 4 格都烘成
     # 不可走（实测 4 格/个），玩家看到的是"箱子旁边一大片走不了的空地"。
+    # 网格/掩体等级仍由碰撞代理盒决定（游戏内隐藏），视觉替换为 CausalWorld 箱桶。
     for index, y in enumerate([-525.0, 525.0]):
-        mark_no_walk_surface(spawn_box("Cover_Half_%02d" % index, unreal.Vector(-225, y, 50), (120, 120, 100),
-                                       "02_Cover_And_Destructibles", material=_mat_wood_oak), "Cover_Half")
-    # 四分之三掩体（顶面 155cm）-> 松木叠箱
-    mark_no_walk_surface(spawn_box("Cover_ThreeQuarter_00", unreal.Vector(75, -525, 77.5), (120, 120, 155),
-                                   "02_Cover_And_Destructibles", material=_mat_wood_pine), "Cover_ThreeQuarter")
+        proxy = spawn_box("Cover_Half_%02d" % index, unreal.Vector(-225, y, 50), (120, 120, 100),
+                          "02_Cover_And_Destructibles", material=_mat_wood_oak)
+        mark_no_walk_surface(proxy, "Cover_Half")
+        hide_in_game(proxy)
+        spawn_deco("Cover_Half_Box_%02d" % index, "box_small" if index == 0 else "box_large",
+                   unreal.Vector(-225, y, 0), yaw=18.0 if index == 0 else -22.0,
+                   target_size=(120.0, 120.0, 100.0), bottom_z=0.0,
+                   folder="02_Cover_And_Destructibles")
+    # 四分之三掩体（顶面 155cm）-> 叠箱
+    proxy = spawn_box("Cover_ThreeQuarter_00", unreal.Vector(75, -525, 77.5), (120, 120, 155),
+                      "02_Cover_And_Destructibles", material=_mat_wood_pine)
+    mark_no_walk_surface(proxy, "Cover_ThreeQuarter")
+    hide_in_game(proxy)
+    spawn_deco("Cover_ThreeQuarter_Crates", "crates", unreal.Vector(75, -525, 0), yaw=-12.0,
+               target_size=(140.0, 140.0, 155.0), bottom_z=0.0,
+               folder="02_Cover_And_Destructibles")
     # 全掩体石砖墙（>=220cm）：厚 120cm（<= 一格），长 600cm 恰好 4 格，只占一整列 4 格，
     # 不再像旧版 40cm 薄墙那样跨在格线上、把两侧各一列都判死。
-    mark_no_walk_surface(spawn_box("Cover_Full_Wall_00", unreal.Vector(-675, 0, 120), (120, 600, 240),
-                                   "02_Cover_And_Destructibles", material=_mat_brick), "Cover_Full_Wall")
-    log("掩体分级完成（按格心对齐，1 掩体 = 1 格）")
+    proxy = spawn_box("Cover_Full_Wall_00", unreal.Vector(-675, 0, 120), (120, 600, 240),
+                      "02_Cover_And_Destructibles", material=_mat_brick)
+    mark_no_walk_surface(proxy, "Cover_Full_Wall")
+    hide_in_game(proxy)
+    # CausalWorld 矮墙两段（4m + 2m）叠两层 = 6m 长 / 2.2m 高，沿 Y 轴布置
+    for layer, layer_z in enumerate([0.0, 110.0]):
+        spawn_deco("Cover_Full_Wall_A_%d" % layer, "barrier", unreal.Vector(-675, -100, 0), yaw=90.0,
+                   bottom_z=layer_z, folder="02_Cover_And_Destructibles")
+        spawn_deco("Cover_Full_Wall_B_%d" % layer, "barrier_half", unreal.Vector(-675, 200, 0), yaw=90.0,
+                   bottom_z=layer_z, folder="02_Cover_And_Destructibles")
+    log("掩体分级完成（按格心对齐，1 掩体 = 1 格；视觉已换 CausalWorld 箱桶/石墙）")
 
 
 def build_difficult_terrain():
@@ -341,39 +554,48 @@ def build_difficult_terrain():
 
 
 def build_destructibles():
-    # 可破坏油桶（交互物 + 锈蚀金属圆柱），落在格心，占地 1 格
+    # 可破坏油桶（交互物 + CausalWorld 木桶），落在格心，占地 1 格
+    ensure_box_collision(CW["barrel"])
     barrel = spawn_entity(CLS_INTERACTABLE, "Prop_OilBarrel_01",
-                          ground(unreal.Vector(375, -525, 0), 55.0), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
-    barrel.mesh_component.set_static_mesh(_cylinder)
+                          ground(unreal.Vector(375, -525, 0)), "02_Cover_And_Destructibles", "Prop_OilBarrel_01")
+    if _cw_mesh.get("barrel"):
+        barrel.mesh_component.set_static_mesh(_cw_mesh["barrel"])
     barrel.mesh_component.set_collision_profile_name("BlockAll")
-    if _mat_rust:
-        barrel.mesh_component.set_material(0, _mat_rust)
-    barrel.set_actor_scale3d(unreal.Vector(0.8, 0.8, 1.1))
+    barrel.set_actor_scale3d(unreal.Vector(1.15, 1.15, 1.15))
     mark_no_walk_surface(barrel, "Prop_OilBarrel")
     barrel.set_editor_property("bIsLocked", False)
     barrel.set_editor_property("ObjectHP", 12)
     barrel.set_editor_property("DisplayName", unreal.Text("生锈的油桶"))
 
     # 补给箱（可搜刮容器 Cont_Supply_01），格心对齐并避开 Y=-900 地板边缘
+    ensure_box_collision(CW["box_large"])
     crate = spawn_entity(CLS_INTERACTABLE, "Cont_Supply_01",
-                         ground(unreal.Vector(-225, -675, 0), 50.0), "04_Gameplay_Entities", "Cont_Supply_01")
-    if _mat_wood_pine:
-        crate.mesh_component.set_material(0, _mat_wood_pine)
-    crate.set_actor_scale3d(unreal.Vector(1.1, 1.1, 1.0))
+                         ground(unreal.Vector(-225, -675, 0)), "04_Gameplay_Entities", "Cont_Supply_01")
+    if _cw_mesh.get("box_large"):
+        crate.mesh_component.set_static_mesh(_cw_mesh["box_large"])
+    crate.mesh_component.set_collision_profile_name("BlockAll")
+    crate.set_actor_scale3d(unreal.Vector(0.9, 0.9, 0.9))
     mark_no_walk_surface(crate, "Cont_Supply")
     crate.set_editor_property("bIsLocked", False)
     crate.set_editor_property("LootContainerId", unreal.Name("Cont_Supply_01"))
     crate.set_editor_property("DisplayName", unreal.Text("补给箱"))
-    log("可破坏物与容器完成")
+    log("可破坏物与容器完成（CausalWorld 桶/箱）")
 
 
 def build_doors():
     # 可撬侧门（白色路径：SleightOfHand DC 13）
     side_door = spawn_entity(CLS_DOOR, "Door_Side_01",
-                             ground(unreal.Vector(-900, 700, 0), 110.0), "04_Gameplay_Entities", "Door_Side_01")
-    if _mat_wood_walnut:
-        side_door.mesh_component.set_material(0, _mat_wood_walnut)
-    side_door.set_actor_scale3d(unreal.Vector(0.15, 1.2, 2.2))
+                             ground(unreal.Vector(-900, 700, 0)), "04_Gameplay_Entities", "Door_Side_01")
+    if _cw_mesh.get("box_large"):
+        side_door.mesh_component.set_static_mesh(_cw_mesh["box_large"])
+        side_door.mesh_component.set_material(0, _mat_cw_wood)
+    # 视觉门扇：15cm 厚 / 120cm 宽 / 220cm 高；门体不参与导航与碰撞（通行由事实与网格负责）
+    side_door.mesh_component.set_collision_profile_name("NoCollision")
+    try:
+        side_door.mesh_component.set_editor_property("can_ever_affect_navigation", False)
+    except Exception:
+        pass
+    side_door.set_actor_scale3d(unreal.Vector(0.1, 0.8, 1.467))
     side_door.set_editor_property("bIsLocked", True)
     side_door.set_editor_property("bAllowLockpick", True)
     side_door.set_editor_property("LockDC", 13)
@@ -383,15 +605,27 @@ def build_doors():
 
     # 侧门两侧石柱装饰（不挡通行、NavMesh 与点击）
     for idx, dy in enumerate((-90, 90)):
-        spawn_box("Env_SideDoorPost_%02d" % idx, unreal.Vector(-900, 700 + dy, 120), (35, 35, 240),
-                  "04_Gameplay_Entities", material=_mat_brick, collision="NoCollision", affect_nav=False)
+        spawn_deco("Env_SideDoorPost_%02d" % idx, "pillar", unreal.Vector(-900, 700 + dy, 0),
+                   target_size=(40.0, 40.0, 240.0), bottom_z=0.0, folder="04_Gameplay_Entities")
 
     # 主线铁门（防逃课：禁撬，必须钥匙；或由守卫口头放行 DockGate_Passed 直接通行——社交路线）
     gate = spawn_entity(CLS_DOOR, "Gate_Dock_01",
-                        ground(unreal.Vector(1000, 800, 0), 130.0), "04_Gameplay_Entities", "Gate_Dock_01")
-    if _mat_steel:
-        gate.mesh_component.set_material(0, _mat_steel)
-    gate.set_actor_scale3d(unreal.Vector(0.2, 2.0, 2.6))
+                        unreal.Vector(1000, 800, 0), "04_Gameplay_Entities", "Gate_Dock_01")
+    if _cw_mesh.get("gate"):
+        gate.mesh_component.set_static_mesh(_cw_mesh["gate"])
+        gate.set_actor_rotation(make_rot(yaw=90.0), False)
+        gate.set_actor_scale3d(unreal.Vector(0.5, 0.4, 1.18))
+    else:
+        gate.mesh_component.set_static_mesh(_cube)
+        if _mat_steel:
+            gate.mesh_component.set_material(0, _mat_steel)
+        gate.set_actor_scale3d(unreal.Vector(0.2, 2.0, 2.6))
+    # 门体只做视觉（不参与导航/碰撞：避免闭门状态把出发区 NavMesh 与网格烘死）
+    gate.mesh_component.set_collision_profile_name("NoCollision")
+    try:
+        gate.mesh_component.set_editor_property("can_ever_affect_navigation", False)
+    except Exception:
+        pass
     gate.set_editor_property("bIsLocked", True)
     gate.set_editor_property("bAllowLockpick", False)
     gate.set_editor_property("RequiredKeyId", unreal.Name("Key_DockGate"))
@@ -401,9 +635,9 @@ def build_doors():
 
     # 铁门门柱
     for idx, dy in enumerate((-135, 135)):
-        spawn_box("Env_GatePillar_%02d" % idx, unreal.Vector(1000, 800 + dy, 145), (50, 50, 290),
-                  "04_Gameplay_Entities", material=_mat_brick, collision="NoCollision", affect_nav=False)
-    log("门禁完成（侧门可撬 / 铁门禁撬 / 放行可通行）")
+        spawn_deco("Env_GatePillar_%02d" % idx, "pillar", unreal.Vector(1000, 800 + dy, 0),
+                   target_size=(60.0, 60.0, 290.0), bottom_z=0.0, folder="04_Gameplay_Entities")
+    log("门禁完成（侧门可撬 / 铁门禁撬 / 放行可通行；门扇为 CausalWorld 视觉件）")
 
 
 def build_exit():
@@ -470,43 +704,58 @@ def build_volumes_and_lighting():
         sky_component = sky.get_component_by_class(unreal.SkyLightComponent)
         sky_component.set_mobility(unreal.ComponentMobility.MOVABLE)
         sky_component.set_editor_property("real_time_capture", True)
-        sky_component.set_intensity(0.65)
+        sky_component.set_intensity(0.35)
         light_component = light.get_component_by_class(unreal.DirectionalLightComponent)
-        light_component.set_intensity(4.5)
+        light_component.set_intensity(3.0)
     except Exception:
         pass
 
-    # 指数高度雾：平滑海天过渡，消除远方地平线硬切边
+    # 指数高度雾：平滑海天过渡，消除远方地平线硬切边（中世纪黄昏微雾）
     fog = actor_subsystem.spawn_actor_from_class(unreal.ExponentialHeightFog, unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0))
     fog.set_actor_label("HeightFog_Harbor")
     fog.set_folder_path("03_Volumes_And_Lighting")
     try:
         fog_comp = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
-        fog_comp.set_fog_density(0.008)
-        fog_comp.set_fog_inscattering_color(unreal.LinearColor(0.45, 0.58, 0.72, 1.0))
+        fog_comp.set_fog_density(0.014)
+        fog_comp.set_fog_inscattering_color(unreal.LinearColor(0.32, 0.40, 0.52, 1.0))
     except Exception:
         pass
 
-    # 码头仓库墙灯与暖色点光源（适度亮度避免石墙过曝，Movable 无需光照烘焙）
-    lantern_spots = [(-750, 1005, 220), (-150, 1005, 220), (450, 1005, 220), (960, 670, 240)]
+    # 码头仓库墙灯：CausalWorld 吊灯 + 暖色点光源（Movable 无需光照烘焙）
+    lantern_spots = [(-750, 1005, 220), (-150, 1005, 220), (450, 1005, 220)]
     for idx, (lx, ly, lz) in enumerate(lantern_spots):
-        spawn_prop("Env_DockLamp_%02d" % idx, _mesh_lamp, unreal.Vector(lx, ly, lz),
-                   make_rot(yaw=-90.0), unreal.Vector(1.0, 1.0, 1.0), "03_Volumes_And_Lighting", collision="NoCollision")
-        pt = actor_subsystem.spawn_actor_from_class(unreal.PointLight, unreal.Vector(lx, ly - 35, lz - 15), unreal.Rotator(0, 0, 0))
+        spawn_deco("Env_DockLamp_%02d" % idx, "lantern_hang", unreal.Vector(lx, 1002, 0), yaw=0.0,
+                   target_size=(55.0, 55.0, 120.0), bottom_z=215.0, folder="03_Volumes_And_Lighting")
+        pt = actor_subsystem.spawn_actor_from_class(unreal.PointLight, unreal.Vector(lx, ly - 35, lz - 25), unreal.Rotator(0, 0, 0))
         pt.set_actor_label("Light_Lantern_%02d" % idx)
         pt.set_folder_path("03_Volumes_And_Lighting")
         try:
             pt_comp = pt.get_component_by_class(unreal.PointLightComponent)
             pt_comp.set_mobility(unreal.ComponentMobility.MOVABLE)
-            pt_comp.set_intensity(12.0)
-            pt_comp.set_attenuation_radius(500.0)
-            pt_comp.set_light_color(unreal.LinearColor(1.0, 0.72, 0.38, 1.0))
+            pt_comp.set_intensity(11.0)
+            pt_comp.set_attenuation_radius(520.0)
+            pt_comp.set_light_color(unreal.LinearColor(1.0, 0.70, 0.36, 1.0))
         except Exception:
             pass
 
-    log("体积与灯光完成（含 SkyAtmosphere 实时天光 + 海港雾气 + 码头发光灯盏 + 曝光校正）")
+    # 铁门前的落地灯（落地灯笼 + 点光源）
+    spawn_deco("Env_DockLamp_03", "lantern_stand", unreal.Vector(960, 670, 0), yaw=15.0,
+               target_height=120.0, bottom_z=0.0, folder="03_Volumes_And_Lighting")
+    pt = actor_subsystem.spawn_actor_from_class(unreal.PointLight, unreal.Vector(960, 670, 100), unreal.Rotator(0, 0, 0))
+    pt.set_actor_label("Light_Lantern_03")
+    pt.set_folder_path("03_Volumes_And_Lighting")
+    try:
+        pt_comp = pt.get_component_by_class(unreal.PointLightComponent)
+        pt_comp.set_mobility(unreal.ComponentMobility.MOVABLE)
+        pt_comp.set_intensity(9.0)
+        pt_comp.set_attenuation_radius(450.0)
+        pt_comp.set_light_color(unreal.LinearColor(1.0, 0.68, 0.34, 1.0))
+    except Exception:
+        pass
 
-    # 无界后处理：把自动曝光压一档，避免石板和墙面过亮
+    log("体积与灯光完成（含 SkyAtmosphere 实时天光 + 海港微雾 + CausalWorld 吊灯/落地灯 + 曝光校正）")
+
+    # 无界后处理：压曝光 + 去饱和/冷色/暗角，统一 Low-Poly 道具与写实角色的色差
     post = actor_subsystem.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 300), unreal.Rotator(0, 0, 0))
     post.set_actor_label("PostProcess_Exposure")
     post.set_folder_path("03_Volumes_And_Lighting")
@@ -514,7 +763,23 @@ def build_volumes_and_lighting():
     try:
         settings = post.get_editor_property("settings")
         settings.set_editor_property("override_auto_exposure_bias", True)
-        settings.set_editor_property("auto_exposure_bias", -1.6)
+        settings.set_editor_property("auto_exposure_bias", -2.0)
+        # 风格统一配方（CausalWorld 指南）：去饱和 0.25~0.35 / 冷色 / 暗角 0.35
+        try:
+            settings.set_editor_property("override_color_saturation", True)
+            settings.set_editor_property("color_saturation", unreal.Vector4(0.62, 0.62, 0.62, 1.0))
+            settings.set_editor_property("override_color_contrast", True)
+            settings.set_editor_property("color_contrast", unreal.Vector4(1.10, 1.10, 1.10, 1.0))
+            # 16-bit 调色板资产本身偏亮：用 Color Gain 压暗约 35%，压出黄昏石港的层次
+            settings.set_editor_property("override_color_gain", True)
+            settings.set_editor_property("color_gain", unreal.Vector4(0.72, 0.74, 0.80, 1.0))
+            # WhiteTemp 单位是开尔文（默认 6500）；5200 偏冷，不能写 -0.12（会变成极端蓝）
+            settings.set_editor_property("override_white_temp", True)
+            settings.set_editor_property("white_temp", 5200.0)
+            settings.set_editor_property("override_vignette_intensity", True)
+            settings.set_editor_property("vignette_intensity", 0.50)
+        except Exception as grade_exc:  # noqa: BLE001
+            log("色调分级设置告警：%r" % grade_exc)
         post.set_editor_property("settings", settings)
     except Exception as exc:  # noqa: BLE001
         log("后处理曝光设置告警：%s" % exc)
@@ -578,6 +843,10 @@ def build_probe_cameras():
 
 
 def main():
+    if _CW_MISSING:
+        log("[CW] 缺失资产：%s（对应位置回退 StarterContent/白盒）" % ", ".join(_CW_MISSING))
+    else:
+        log("[CW] CausalWorld 环境资产全部就绪（%d 项）" % len(CW))
     ensure_level()
     build_terrain()
     build_cover()
