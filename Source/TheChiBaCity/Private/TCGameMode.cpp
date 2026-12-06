@@ -787,6 +787,30 @@ void ATCGameMode::BeginPlay()
 		}, 2.0f, false);
 	}
 
+	// 搜刮面板核验入口：-TCDemoLoot 直接打开补给箱的搜刮面板
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoLoot")))
+	{
+		FTimerHandle DemoLootTimer;
+		World->GetTimerManager().SetTimer(DemoLootTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				if (ULocalPlayer* LP = PC->GetLocalPlayer())
+				{
+					if (UTCUIManagerSubsystem* UI = LP->GetSubsystem<UTCUIManagerSubsystem>())
+					{
+						UI->OpenLootModal(FName(TEXT("Cont_Supply_01")), FText::FromString(TEXT("码头补给箱")));
+					}
+				}
+			}
+		}, 2.2f, false);
+	}
+
 	// 单位观察面板核验入口：-TCDemoInspect 打开右键观察（敌我同一套面板）并抓图
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoInspect")))
 	{

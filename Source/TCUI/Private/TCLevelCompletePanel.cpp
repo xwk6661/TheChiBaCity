@@ -1,34 +1,23 @@
 // Copyright TheChiBaCity. All Rights Reserved.
+// 通关结算面板——结构改为"左路线与分支 / 右统计表"（2026-12-06）。
+//
+// 统计行来自世界账本（击杀、潜行、社交放行等）：按"标签：值"拆成两列对齐，
+// 不再挤成一排 pill。骨架与其他全屏面板一致（`MakeScreenFrame`）。
 
 #include "TCLevelCompletePanel.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCUIStyle.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/Layout/SSpacer.h"
+
+#include "Styling/AppStyle.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Text/STextBlock.h"
 
-namespace
-{
-	TSharedRef<SWidget> MakeBodyLine(const FString& Text, const FLinearColor& Color, const int32 Size = 11)
-	{
-		return SNew(STextBlock)
-			.Text(FText::FromString(Text))
-			.Font(FCoreStyle::GetDefaultFontStyle("Regular", Size))
-			.ColorAndOpacity(Color)
-			.AutoWrapText(true);
-	}
+using namespace TCUIStyle;
 
-	TSharedRef<SWidget> MakeSectionTitle(const FString& Title)
-	{
-		return SNew(STextBlock)
-			.Text(FText::FromString(Title.ToUpper()))
-			.Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
-			.ColorAndOpacity(TCUIStyle::Palette::GoldTitle);
-	}
-}
+#define LOCTEXT_NAMESPACE "TCLevelComplete"
 
 void STCLevelCompletePanel::Construct(const FArguments& InArgs)
 {
@@ -41,93 +30,123 @@ void STCLevelCompletePanel::Construct(const FArguments& InArgs)
 
 	const FTCLevelCompleteView View = Manager->GetLevelCompleteView();
 
-	TSharedRef<SHorizontalBox> TopRight = SNew(SHorizontalBox);
-	TopRight->AddSlot()
-		.AutoWidth()
-	[
-		TCUIStyle::MakeButton(TEXT("继续探索 [Esc]"), TCUIStyle::Palette::PanelCard, TCUIStyle::Palette::TextMuted,
-			[WeakMgr]() -> FReply
-			{
-				if (UTCUIManagerSubsystem* M = WeakMgr.Get())
-				{
-					M->CloseLevelComplete();
-				}
-				return FReply::Handled();
-			},
-			true, FMargin(10.f, 4.f))
-	];
-
-	TSharedRef<SVerticalBox> Body = SNew(SVerticalBox);
-
-	// 路线
-	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 4.f))
-	[
-		MakeSectionTitle(TEXT("通过路线"))
-	];
-	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
-	[
-		MakeBodyLine(View.RouteLine, TCUIStyle::Palette::Success, 13)
-	];
-
+	// 分支明细
+	TSharedRef<SVerticalBox> BranchRows = SNew(SVerticalBox);
+	if (View.BranchLines.Num() == 0)
+	{
+		BranchRows->AddSlot().AutoHeight()
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(LOCTEXT("NoBranch", "没有触发额外分支").ToString()))
+			.ColorAndOpacity(FSlateColor(Palette::TextDim))
+			.Font(Font(10))
+		];
+	}
 	for (const FString& Branch : View.BranchLines)
 	{
-		Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+		BranchRows->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 4.f))
 		[
-			MakeBodyLine(FString::Printf(TEXT("· %s"), *Branch), TCUIStyle::Palette::BonusTeal)
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+			[
+				SNew(SBox).WidthOverride(3.f).HeightOverride(12.f)
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(Palette::BonusTeal)
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Branch))
+				.ColorAndOpacity(FSlateColor(Palette::BonusTeal))
+				.Font(Font(11))
+				.AutoWrapText(true)
+			]
 		];
 	}
 
-	// 统计
-	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 4.f))
-	[
-		MakeSectionTitle(TEXT("本局统计"))
-	];
-	TSharedRef<SHorizontalBox> StatRow = SNew(SHorizontalBox);
+	// 统计：按"标签：值"拆成两列
+	TSharedRef<SVerticalBox> StatRows = SNew(SVerticalBox);
+	int32 Alternate = 0;
 	for (const FString& Stat : View.StatLines)
 	{
-		StatRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+		FString Left;
+		FString Right;
+		if (!Stat.Split(TEXT("："), &Left, &Right) && !Stat.Split(TEXT(":"), &Left, &Right))
+		{
+			Left = Stat;
+			Right = FString();
+		}
+
+		const bool bAlt = (Alternate++ % 2) == 1;
+		StatRows->AddSlot().AutoHeight()
 		[
-			TCUIStyle::MakePill(Stat, TCUIStyle::Palette::PanelCard, TCUIStyle::Palette::TextBody)
+			MakeTableRow(
+				{ Left, Right },
+				{ Palette::TextMuted, Palette::TextBody },
+				{ 3.f, 2.f },
+				false, bAlt, nullptr)
 		];
 	}
-	Body->AddSlot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
-	[
-		StatRow
-	];
+	if (View.StatLines.Num() == 0)
+	{
+		StatRows->AddSlot().AutoHeight()
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(LOCTEXT("NoStat", "本局没有可统计的记录").ToString()))
+			.ColorAndOpacity(FSlateColor(Palette::TextDim))
+			.Font(Font(10))
+		];
+	}
+
+	TSharedRef<SHorizontalBox> Body = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.15f).VAlign(VAlign_Top)
+		[
+			MakeColumn(LOCTEXT("RouteLabel", "通 过 路 线").ToString(), FString(),
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 10.f))
+				[
+					SNew(STextBlock)
+					.Text(FText::FromString(View.RouteLine))
+					.ColorAndOpacity(FSlateColor(Palette::Success))
+					.Font(Font(13, true, 30))
+					.AutoWrapText(true)
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					BranchRows
+				])
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Top).Padding(FMargin(28.f, 0.f, 0.f, 0.f))
+		[
+			MakeColumn(LOCTEXT("StatLabel", "本 局 统 计").ToString(),
+				FString::Printf(TEXT("%d 项"), View.StatLines.Num()),
+				StatRows)
+		];
 
 	ChildSlot
 	[
-		SNew(SBox)
-		.HAlign(HAlign_Center)
-		.VAlign(VAlign_Center)
-		.WidthOverride(680.f)
-		[
-			TCUIStyle::MakePanel(
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				[
-					TCUIStyle::MakeHeaderBar(TEXT("捷"), View.Title, TEXT("垂直切片 · 码头警岗"), TopRight)
-				]
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				.Padding(FMargin(14.f, 12.f, 14.f, 2.f))
-				[
-					MakeBodyLine(View.Subtitle, TCUIStyle::Palette::TextMuted)
-				]
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				.Padding(FMargin(14.f, 4.f, 14.f, 0.f))
-				[
-					Body
-				]
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				.Padding(FMargin(14.f, 12.f, 14.f, 4.f))
-				[
-					MakeBodyLine(View.FooterHint, TCUIStyle::Palette::TextDim, 10)
-				],
-				TCUIStyle::Palette::GoldBorder)
-		]
+		MakeScreenFrame(
+			LOCTEXT("Eyebrow", "通 关 结 算").ToString(),
+			View.Title,
+			View.Subtitle,
+			MakeGhostButton(LOCTEXT("Continue", "继续探索  Esc").ToString(),
+				[WeakMgr]() -> FReply
+				{
+					if (UTCUIManagerSubsystem* M = WeakMgr.Get())
+					{
+						M->CloseLevelComplete();
+					}
+					return FReply::Handled();
+				},
+				true, FMargin(12.f, 5.f)),
+			Body,
+			View.FooterHint,
+			SNew(SBox).WidthOverride(0.f),
+			900.f)
 	];
 }
+
+#undef LOCTEXT_NAMESPACE
