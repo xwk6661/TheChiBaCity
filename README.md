@@ -1,6 +1,6 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成 / M3 核心战斗、表现层与模块化 UI 已落地（2026-12-05 设备B实测）`——单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 13 动作法术、模块化全套 Slate UI（背包 / 18 技能角色表 / 日志 / 拾取 / 暂停存读档 / 头顶铭牌 / 单位观察）、9 套无头回归、`CompileAllBlueprints` 与 6 机位视觉探针均已通过。
+> **文档状态**：`M0 ✅ 已交付 / M1 ✅ 已交付 / M2 🟡 部分完成 / M3 核心战斗、表现层与模块化 UI 已落地（2026-12-05 设备B实测）`——单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 13 动作法术、模块化全套 Slate UI（背包 / 18 技能角色表 / 日志 / 拾取 / 暂停存读档 / 头顶铭牌 / 单位观察）、11 套无头回归、`CompileAllBlueprints` 与 7 机位视觉探针均已通过。
 > **2026-12-04~05 实机反馈闭环（13 项）**：表现层改为真实粒子 + 伤害跳字 + 命中顿帧 + 镜头跟随/震屏；远程不再替玩家冲锋、动画禁根运动 + 格心锚定、借机攻击（含单格移动）、状态回合到期（倒地会起身）、受击特效强制回收、UI 输入遮罩、右键单位观察、战况日志记录具体动作、敌我角色种子表统一。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `D:\UnrealEngine\UE_5.6`（`F:` 布局已于 2026-12-02 移除，见 §5.3），详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
@@ -165,6 +165,8 @@
   * **中毒状态补玩法来源（G7-d 之二）**：`State.Condition.Poisoned` 此前只有 GE 定义、仅回归用例施加；新增投掷消耗品 **蛇涎毒瓶**（`Bomb_PoisonVial` → 动作 `PoisonBomb`，6 格射程 / 1 格 AoE，范围内单位 DC 13 体质豁免，失败受 `1d4` 毒素伤害并中毒 2 轮），与烈火瓶共用一条投掷管线（取格、预览、落点表现），毒瓶走毒绿拖尾；豁免与伤害均派生自"存档种子 → 动作种子 → 目标级子种子（`Save`/`Dmg`）"，不混入墙钟时间。
   * **死代码清理（G7-e）**：删除从未被施加的 `UTCGE_Cover_Half` / `UTCGE_Cover_ThreeQuarters`、零引用的 `UTCPassiveDirector`、`FTCGridPathFilter::bAllowFall`、`FTCGridPathResult::OpportunityAttackCells`；**`OnPlayerHUDDirty` 经核实仍被 `ATCGameMode` 订阅，保留**（审计清单里的这条是误判）。
   * **全量复验（G7-f）**：`Scripts/build.bat` → `Result: Succeeded`；`Run_Regression.bat` → SUDS Lint **0 错误 0 警告**、`Status=PASS` / `SuiteCount=11` / `FailureCount=0`；`Run_Visual_Probes.bat` → 退出码 0、`ShotCount=6`、均值 **157.8~190.7** 全部过门禁；`Saved/TheChiBaCity/SaveGames` 无测试残留。
+  * **出口区视觉盲区补位（2026-12-06 晚）**：旧 6 机位全对着码头中央/高台，出口与围栏从未入镜。新增 `Probe_07_ExitGate`——门扇是"X 向 20cm 厚、Y 向 200cm 宽"的板、正面朝西，斜角只能看到 20cm 侧边（第一版栽在这），最终改为从西侧正面平视，一帧内同时读到门扇、双侧门柱、门后围栏与出口空地；烘焙机位断言同步提到 **≥ 7**，实测 `ShotCount=7`、均值 **154~191** 全过门禁。
+  * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
 * **版本控制**：已 `git init` 并持续提交；`.gitignore` 按 UE 标准覆盖产物/本机配置/生成资产，`.gitattributes` 对二进制启用 Git LFS，详见 [§5.6](#56-版本控制与-git-lfs-规约2026-12-03)。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
@@ -203,7 +205,7 @@ TheChiBaCity/
 ├── .gitignore                     # UE 标准忽略（产物/本机配置/生成资产）
 ├── .gitattributes                 # LFS 追踪 uasset/umap 等二进制 + 文本 eol 规范
 ├── Run_Playable_Demo.bat          # 【入口】单人可玩切片（独立窗口，不打开编辑器）
-├── Run_Visual_Probes.bat          # 【入口】6 机位视觉探针截图（含亮度门禁）
+├── Run_Visual_Probes.bat          # 【入口】7 机位视觉探针截图（含亮度门禁）
 ├── Run_Regression.bat             # 【入口】.sud Lint 前置 + 无头回归 + 摘要
 ├── Scripts/
 │   ├── build.bat / run_headless.bat / run_tests.bat / bake_level.bat   # CRLF + 纯 ASCII 输出
@@ -233,7 +235,7 @@ TheChiBaCity/
 | 脚本 | 用途 | 说明 |
 |---|---|---|
 | `Run_Playable_Demo.bat` | 单人可玩切片 | 编辑器未运行时会先增量编译，再以 `-game -windowed` 启动，**不打开编辑器** |
-| `Run_Visual_Probes.bat` | 6 机位截图 | 遍历 `Probe_*` 机位输出 `Saved/Screenshots/L_VS_DockyardGate/` |
+| `Run_Visual_Probes.bat` | 7 机位截图 | 遍历 `Probe_*` 机位输出 `Saved/Screenshots/L_VS_DockyardGate/` |
 | `Run_Regression.bat` | 逻辑回归 | `-TCRunRegression`，输出 `Regression_Summary.json` |
 
 > **截图通道说明**：引擎自带的视口截图（`FScreenshotRequest` / `take_high_res_screenshot`）在无交互桌面会返回全黑或纯绿帧。
@@ -273,7 +275,7 @@ TheChiBaCity/
 | 状态回合到期 | `-TCDemoCombat -TCDemoProne` + 日志 | AI 推倒调查员后，其回合结束打印 `[Pose] 起身` 与 `[ASC] 回合状态 Prone 到期移除（剩余标签=0）` |
 | 特效强制回收 | `-TCDemoImpact` / `-TCDemoFireBomb` | `[VFXAudit] 特效触发 3.6s 后，场上残留粒子宿主：0`；`FireBombCheck`（火焰）→ `FireBombGone`（6s 后无残留） |
 | 头顶血条跟随治疗 | 代码路径 | `Health/TempHealth/MaxHealth` 属性变化即刷新铭牌（伤害、治疗、复活同一入口） |
-| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，6 张图 `Probe_01~06.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=6`、`FailureCount=0`，均值 **157.8~190.7**（区间 `[12,210]`） |
+| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **154~191**（区间 `[12,210]`）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
 | 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
 | 中毒可玩来源（2026-12-06） | 回归 + 实机 | 调查员动作表含 `PoisonBomb`（需 `Bomb_PoisonVial`），投掷后扣 1 瓶 + 主行动；出射程被拒且不推进骰面序号；中毒 2 轮由回合效果表到期摘除 |
 | 历史基准门禁 | `Scripts\bake_level.bat` / `audit_scene.py` / `SUDSTest` | `L_VS_DockyardGate` 关卡烘焙（当时 225 格；2026-12-03 重烘焙实测 **200** 格，以运行日志 `[Grid] 烘焙单元 N 个` 为准 / 8 实体 / 4 出生点 / 6 探针机位）、几何巡检 15 项 0 问题、SUDS 导入校验已在先前基线验证通过（见 `§7`） |
@@ -289,7 +291,7 @@ TheChiBaCity/
    * **先清该模块产物**：删 `Intermediate/Build/Win64/x64/UnrealEditor/Development/<Module>`（必要时连 `Binaries/Win64/UnrealEditor-<Module>.*`），重建即 0 错误（2026-12-05 分别在 TCUI / TCRPG+TCInteraction / TCCombat / TheChiBaCity / TCAutomation 复现并用此法解决）；
    * 并发仍不稳时把 `BuildConfiguration.xml` 的 `MaxParallelActions` 降到 `2`（本机现值；原文件备份 `.bak_parallel`）。
    * **2026-12-06 复现补充**：真实的**源码语法错误**（多一个右括号）同样只报 `code 5`、不带任何编译器输出，容易误判为环境问题——先手动跑一次 `cl.exe @"...rsp"` 看真实诊断，再决定是改代码还是清产物；若手工编/链过的 `.obj/.lib` 与 `Intermediate` 记录不一致，同样会以 `code 5` 反复失败，清掉该模块产物后由 UBT 重新产出即可。
-7. **出口围栏与触发区没有专属探针机位**：现有 6 个机位均不对准铁门东侧出口（`Exit_DockGate`），出口/围栏的视觉验证目前只能靠实机手玩，属已知盲区（2026-12-06 记录）。
+7. **出口区探针取景仍需人工判读**：`Probe_07_ExitGate` 已补上（正面平视门面，覆盖门扇/门柱/围栏/门后空地），但白盒阶段门扇是锈色金属板、与木围栏同色系，判读需结合 `Probe_Summary.json` 的亮度与人工审图，不能只靠自动门禁。
 6. **外部资源库尚未导入**：`E://llmUsage//DevAsset` 提供 Mixamo 战斗动作（FBX，需重定向到 Mannequin 骨架）、CausalWorld 环境库（1042 个 GLB + `ue5_batch_import.py`）与 Cyberpunk CRPG 库（glTF）。导入涉及大批 LFS 入库、关卡重烘与探针复审，尚未执行；当前白盒仍使用 StarterContent + UE 内置 Mannequin。
 
 ---

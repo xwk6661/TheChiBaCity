@@ -48,7 +48,7 @@ World Outliner (L_<AreaName>.umap)
 ├── 02_Cover_And_Destructibles # 半掩体箱、全掩体墙、可破坏油桶/木门 (配 ECC_TC_CombatLOS)
 ├── 03_Volumes_And_Lighting    # NavMeshBoundsVolume(Dynamic), ATCGridVolume(150cm对齐), ATCDifficultTerrainZone(泥泞/积水), EncounterZones, 灯光/PostProcess
 ├── 04_Gameplay_Entities       # 4x PlayerStart, NPCs, Containers, Doors, ATCExitZone(出口结算) (全部强制 Z 贴合与唯一 EntityId)
-└── 05_Probe_Cameras           # 固定验收机位 ACameraActor (命名 Probe_01_* ~ Probe_06_*)
+└── 05_Probe_Cameras           # 固定验收机位 ACameraActor (命名 Probe_01_* ~ Probe_07_*)
 ```
 
 **两类"无语义碰撞"的体积一定要分清（2026-12-06）**：

@@ -46,7 +46,7 @@
 
 ### M2：核心垂直切片 — “码头警岗：自由探索 × DE 对话 × 立体方格战”（对齐 Gate 2）— 🟡 单人闭环与 `ExecCalc` 已落地，仅待独立 `-game` 5 分钟实机手玩复核
 * **关卡 Agent 任务（按 [04](04_场景设计与Agent关卡开发指南.md) 执行）**：
-  * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、6 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
+  * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、7 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
   * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友） vs 2 名守卫（地面守卫 + 高台弩手）；已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`。
   * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
@@ -62,11 +62,11 @@
   - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
   - [x] **战斗视线误判闭环（2026-12-03）**：采样射线命中目标自身胶囊导致攻击恒判「全掩体」→ 角色胶囊忽略 `ECC_TC_CombatLOS`；实跑确认反馈恢复为正常射程提示。
   - [x] **可走范围退化闭环（2026-12-03）**：`IsCellBlockedByObstacle` 改用对象类型查询，避免把 `BeginPlay` 时刻站在场上的角色烘成障碍；同一格位可达格 18 → 36，并提供 `-TCTurnDiag` 自证通道。
-  - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），6 张图落盘并自带平均亮度自检（150~200，无全黑/过曝）。
+  - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），7 张图落盘并自带亮度门禁 `[12,210]`（含出口区机位）。
   - [x] **渲染基线修复**：方向光朝向/强度（4.5 lux）+ 后处理曝光（-1.6EV）+ SkyAtmosphere/SkyLight(0.65)；黑屏与过曝两个阻断问题已闭环。
   - [x] **无头回归 PASS（套件数以 README §6.1 为准）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`、`VS_CombatActionsEquipmentAndUI`。
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
-  - [x] **6 张探针图人工核验**：已完成 6 机位审图（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
+  - [x] **7 张探针图人工核验**：已完成 7 机位审图（新增 `Probe_07_ExitGate` 覆盖门扇/门柱/围栏/门后空地）（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
   - [x] **表现层占位特效（2026-12-03 夜间增补）**：`ATCCombatEffectActor` + `TCCombatVFX` 覆盖「烈火瓶抛掷→落点爆炸 / 命中火花 / 未命中灰点 / 治疗光团」，由世界事件驱动（ADR-07），`-TCDemoFireBomb` 飞行帧与爆炸帧核验；正式 `GameplayCue` 资产仍为 ⏳。
   - [x] **对话与背包交互完善（2026-12-03 夜间增补）**：对话 1080 宽 + 历史 3 句 + 检定拆解（d20/加值/辅助骰/优劣势/DC/构成）+ 6 选项 + `Server_EndDialogue`；背包已装备标记 / 负重条 / 「将替换」对比 / 页脚提示；四组 1600×900 截图核验。
   - [x] **实机反馈修复（2026-12-05）**：远程不自动前移、动画禁根运动 + 格心锚定、UI 输入闸门与模态遮罩、右键单位观察面板、粒子 LifeSpan 回收、倒地姿态与跳字、战况日志记录具体动作、敌我角色种子表统一（`FTCCharacterSeed`）

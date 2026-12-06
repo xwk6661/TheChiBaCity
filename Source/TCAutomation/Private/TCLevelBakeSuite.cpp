@@ -125,7 +125,7 @@ bool UTCLevelBakeSuite::RunSuite(UWorld* World, FString& OutDetails)
 	}
 
 	Check(CoopStartCount >= 4, FString::Printf(TEXT("Co-op 出生点不足：%d（期望 4）"), CoopStartCount));
-	Check(CameraCount >= 6, FString::Printf(TEXT("固定探针机位不足：%d（期望 6）"), CameraCount));
+	Check(CameraCount >= 7, FString::Printf(TEXT("固定探针机位不足：%d（期望 >= 7：6 个通用机位 + 出口区 Probe_07_ExitGate）"), CameraCount));
 
 	// 对话接线：至少 1 个 NPC 配了可加载的 .sud 资产，且交互选项里真的出现 Talk
 	// 历史 bug：对话资产已导入、单元回归 PASS，但关卡没配 DialogueScriptPath，实机永远点不出"交谈"

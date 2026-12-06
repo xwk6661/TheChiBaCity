@@ -529,6 +529,12 @@ def build_probe_cameras():
         ("Probe_04_HeightLOS", unreal.Vector(200, -750, 650), unreal.Vector(800, 0, 130)),
         ("Probe_05_CorpseLoot", unreal.Vector(500, 550, 650), unreal.Vector(-150, -100, 80)),
         ("Probe_06_ExploreResume", unreal.Vector(1250, 900, 880), unreal.Vector(720, 100, 130)),
+        # 出口区：铁门东侧围栏 + Exit_DockGate 触发区。旧 6 机位全部对着码头中央/高台，
+        # 出口与围栏从未被任何机位覆盖（2026-12-06 记录的视觉盲区），故补第 7 机位。
+        # 门扇是"X 向 20cm 厚、Y 向 200cm 宽"的板，正面朝西；机位必须从西侧正对门面，
+        # 斜角看到的只是 20cm 侧边（第一版就栽在这），正面平视才能同时读到门扇、双侧门柱、
+        # 背后围栏与门后出口空地。
+        ("Probe_07_ExitGate", unreal.Vector(330, 800, 680), unreal.Vector(1120, 810, 110)),
     ]
     for name, location, target in probes:
         rotation = look_at(location, target)
