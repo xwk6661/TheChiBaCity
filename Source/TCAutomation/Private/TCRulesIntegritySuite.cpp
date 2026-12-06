@@ -314,6 +314,36 @@ bool UTCRulesIntegritySuite::RunSuite(UWorld* World, FString& OutDetails)
 		}
 	}
 
+	// 5.5 数据化通道自证：内置角色表里 FactionTagName 为空，CSV/资产里才写 Enemy。
+	// 能读到即说明 DT_Characters.csv（或 DA_CharacterRoster）确实覆盖了内置表——
+	// 否则"策划改表"只是幻觉，实际仍在跑代码里写死的那套。
+	{
+		const FTCCharacterSeed* GuardSeed = UTCItemCatalog::FindCharacterSeed(GuardId);
+		Check(GuardSeed != nullptr, TEXT("找不到守卫角色卡"));
+		if (GuardSeed)
+		{
+			Check(GuardSeed->FactionTagName == TEXT("Enemy"),
+				TEXT("角色卡未从 CSV/资产加载（FactionTagName 仍为空，说明仍走内置回退）"));
+			Check(GuardSeed->AbilityIds.Num() > 0, TEXT("角色卡未配置动作集（AbilityIds 为空）"));
+			Check(GuardSeed->Equipment.Num() > 0, TEXT("角色卡未配置装备栏"));
+		}
+	}
+
+	// 5.5 数据化通道自证：内置角色表里 FactionTagName 为空，CSV/资产里才写 Enemy。
+	// 能读到即说明 DT_Characters.csv（或 DA_CharacterRoster）确实覆盖了内置表——
+	// 否则"策划改表"只是幻觉，实际仍在跑代码里写死的那套。
+	{
+		const FTCCharacterSeed* GuardSeed = UTCItemCatalog::FindCharacterSeed(GuardId);
+		Check(GuardSeed != nullptr, TEXT("找不到守卫角色卡"));
+		if (GuardSeed)
+		{
+			Check(GuardSeed->FactionTagName == TEXT("Enemy"),
+				TEXT("角色卡未从 CSV/资产加载（FactionTagName 仍为空，说明仍走内置回退）"));
+			Check(GuardSeed->AbilityIds.Num() > 0, TEXT("角色卡未配置动作集（AbilityIds 为空）"));
+			Check(GuardSeed->Equipment.Num() > 0, TEXT("角色卡未配置装备栏"));
+		}
+	}
+
 	// 6. 卸甲后 AC 回落到天然 AC，盾牌加值不重复叠加
 	{
 		const int32 ArmedAC = FMath::RoundToInt(ClericAttrs->GetArmorClass());

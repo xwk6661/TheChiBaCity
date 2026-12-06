@@ -147,6 +147,20 @@ TArray<FTCCombatActionDef> UTCCombatActionCatalog::GetActionsForEntity(const UOb
 		}
 	};
 
+	// 数据驱动：动作集来自角色卡（AbilityIds，CSV 可配）。空则回退内置分支，
+	// 保证没有资产的新检出与回归仍按旧行为走。
+	if (const FTCCharacterSeed* Seed = UTCItemCatalog::FindCharacterSeed(EntityId))
+	{
+		if (Seed->AbilityIds.Num() > 0)
+		{
+			for (const FName& AbilityId : Seed->AbilityIds)
+			{
+				AddId(AbilityId);
+			}
+			return Result;
+		}
+	}
+
 	if (EntityId.Id == FName(TEXT("Party_Cleric")))
 	{
 		AddId(FName(TEXT("Attack")));

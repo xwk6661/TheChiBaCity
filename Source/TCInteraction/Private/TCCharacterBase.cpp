@@ -352,63 +352,50 @@ void ATCCharacterBase::ApplyBaseAttributes()
 		return;
 	}
 
-	// 垂直切片角色模板默认值（M3 起由 DT_BaseClasses / DT_Backgrounds 驱动）
-	if (EntityId.Id == FName(TEXT("Party_Investigator")))
+	// 数据驱动：六维/熟练/AC/散标签/对话接线全部来自角色卡（内置种子表或 DA_CharacterRoster）。
+	// 旧的"按 EntityId 写死 if/else"已删除——加一个新敌人只需在 DT_Characters.csv 里加一行，
+	// 不需要动 C++（docs/02 §5、docs/04 §3.3 的数据化契约）。
+	const FTCCharacterSeed* Seed = UTCItemCatalog::FindCharacterSeed(EntityId);
+	if (Seed && Seed->bHasAbilityScores)
 	{
-		BaseStrength = 16;
-		BaseDexterity = 14;
-		BaseConstitution = 14;
-		BaseIntelligence = 14;
-		BaseWisdom = 14;
-		BaseCharisma = 14;
-		AttributeSet->SetArmorClass(14.f);
-		if (AbilitySystemComponent)
+		BaseStrength = Seed->AbilityScores.Strength;
+		BaseDexterity = Seed->AbilityScores.Dexterity;
+		BaseConstitution = Seed->AbilityScores.Constitution;
+		BaseIntelligence = Seed->AbilityScores.Intelligence;
+		BaseWisdom = Seed->AbilityScores.Wisdom;
+		BaseCharisma = Seed->AbilityScores.Charisma;
+	}
+
+	// 穿甲时 AC 由装备算（SyncArmorClassFromEquipment 后续会再校准）；未配装备的角色用卡上的显式值
+	if (Seed && Seed->ArmorClassOverride > 0.f)
+	{
+		AttributeSet->SetArmorClass(Seed->ArmorClassOverride);
+	}
+
+	if (Seed && AbilitySystemComponent)
+	{
+		for (const FName& SkillTagName : Seed->SkillTags)
 		{
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Insight);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Investigation);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Persuasion);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::SleightOfHand);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Athletics);
+			const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(SkillTagName, false);
+			if (Tag.IsValid())
+			{
+				AbilitySystemComponent->SkillProficiencies.Add(Tag);
+			}
+		}
+		for (const FName& LooseTagName : Seed->LooseTags)
+		{
+			const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(LooseTagName, false);
+			if (Tag.IsValid())
+			{
+				AbilitySystemComponent->AddLooseGameplayTag(Tag);
+			}
 		}
 	}
-	else if (EntityId.Id == FName(TEXT("Party_Cleric")))
+
+	// 对话接线也走数据：卡上配了脚本、关卡里没配时才回填（关卡显式配置优先）
+	if (Seed && !Seed->DialogueScriptPath.IsEmpty() && DialogueScriptPath.IsEmpty())
 	{
-		BaseStrength = 12;
-		BaseDexterity = 12;
-		BaseConstitution = 14;
-		BaseIntelligence = 12;
-		BaseWisdom = 16;
-		BaseCharisma = 12;
-		AttributeSet->SetArmorClass(15.f);
-		if (AbilitySystemComponent)
-		{
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Insight);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Religion);
-			AbilitySystemComponent->SkillProficiencies.Add(TCTags::Skill::Medicine);
-		}
-	}
-	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_01")))
-	{
-		BaseStrength = 14;
-		BaseDexterity = 12;
-		BaseConstitution = 12;
-		AttributeSet->SetArmorClass(12.f);
-		if (DialogueScriptPath.IsEmpty())
-		{
-			DialogueScriptPath = TEXT("/Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard");
-		}
-	}
-	else if (EntityId.Id == FName(TEXT("NPC_DockGuard_02")))
-	{
-		BaseStrength = 10;
-		BaseDexterity = 16;
-		BaseConstitution = 12;
-		AttributeSet->SetArmorClass(13.f);
-		if (AbilitySystemComponent)
-		{
-			AbilitySystemComponent->AddLooseGameplayTag(
-				FGameplayTag::RequestGameplayTag(FName(TEXT("Combat.Range.Ranged")), false));
-		}
+		DialogueScriptPath = Seed->DialogueScriptPath;
 	}
 
 	AttributeSet->SetStrength(static_cast<float>(BaseStrength));

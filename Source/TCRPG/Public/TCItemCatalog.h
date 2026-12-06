@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
 #include "TCCoreTypes.h"
+#include "TCCharacterRoster.h"
 #include "TCItemCatalog.generated.h"
 
 /** 物品运行时定义 */
@@ -72,6 +73,27 @@ struct TCRPG_API FTCCharacterSeed
 	/** 仅持有 Player_Inventory 的角色（小队）真正生效，敌人即便配了也只会进自己的容器 */
 	TArray<TPair<FName, int32>> StartingItems;
 	bool bUsesPartyInventory = false;
+
+	// ---- 以下由角色卡数据填充（CSV → DA_CharacterRoster），空/默认时回退内置行为 ----
+
+	/** 六维覆盖（bHasAbilityScores=false 时沿用 AttributeSet 默认 10） */
+	FTCAbilityScores AbilityScores;
+	bool bHasAbilityScores = false;
+
+	/** >0 直接覆盖 AC（穿甲时用显式值，避免初始化时序产生两套结果） */
+	float ArmorClassOverride = 0.f;
+
+	/** 熟练技能（标签名，如 `Skill.Insight`） */
+	TArray<FName> SkillTags;
+
+	/** 额外散标签（如 `Combat.Range.Ranged`） */
+	TArray<FName> LooseTags;
+
+	/** 可用动作集；空则回退 `GetActionsForEntity` 的内置分支 */
+	TArray<FName> AbilityIds;
+
+	/** 对话脚本路径（空表示不可交谈） */
+	FString DialogueScriptPath;
 };
 
 UCLASS()
@@ -93,6 +115,18 @@ public:
 
 	/** 按 EntityId 查角色种子；未登记返回 nullptr（调用方走通用兜底） */
 	static const FTCCharacterSeed* FindCharacterSeed(const FTCEntityId& EntityId);
+
+	/**
+	 * 职业卡表（车卡与角色初始化共用）。
+	 * 优先读 `/Game/Data/DA_ClassRoster`；资产缺失时返回内置三职业（战士/游荡者/牧师），
+	 * 保证没有生成资产的新检出也能车卡、也能跑回归。
+	 */
+	static const TArray<FTCClassCard>& GetAllClasses();
+
+	static const FTCClassCard* FindClassCard(FName ClassId);
+
+	/** CSV 装备槽名 → 枚举（MainHand/Armor/OffHand/Accessory，大小写不敏感） */
+	static ETCEquipSlot ParseEquipSlotName(const FString& InName);
 
 	/** 界面/日志用的简写徽标字；由种子表决定，不再硬编码守卫前缀 */
 	static FString GetCharacterBadgeChar(const FTCEntityId& EntityId);
