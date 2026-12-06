@@ -196,7 +196,7 @@
   * **单位观察**：左栏「生命 / 护甲 / 阵营 数值格 + 摘要 + 状态列表（语义竖条）」，右栏「能力 / 装备 / 物资」三块分区列表；不再把标签与段落堆在一条竖线上。
   * **通关结算**：左「通过路线（结论 + 分支竖条）」，右「本局统计」按「标签：值」拆成两列表格行。
   * **核验入口**：新增 `-TCDemoLoot`（直接打开码头补给箱搜刮面板；观察面板用 `-TCDemoInspect`）。
-  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `11/11` / `FailureCount=0`；搜刮 / 单位观察两张 1600×900 截图核验；通关结算因需真实通关流程，本轮仅代码级重构，随 M2 手玩一并核验。
+  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `11/11` / `FailureCount=0`；搜刮 / 单位观察两张 1600×900 截图核验；通关结算已用 `-TCDemoLevelComplete` 直接按账本汇总开卡完成布局核验（真实通关流程仍待 M2 手玩）。
 * **2026-12-06 第八轮（HUD 资源条规格化）**：
   * 回合经济不再是一句拼接文本，改为**资源片**：固定高 26px、左 2px 语义条、标签 9pt 加字距、数值 11pt——`移动 / 主行动 / 附赠 / 反应 / 一环` 五片同规格；可用/已用用语义色而不是符号（●/○ 那套删除）。
   * 资源片与操作按钮之间加 1px 竖分隔：左边"这一回合还有什么"，右边"能做的操作（潜行 / 回中 / 结束回合）"，两组不再混排。
@@ -291,7 +291,7 @@ TheChiBaCity/
 > **联调/截图入口（仅带参生效，不影响正常启动）**：
 > `-TCHudShot` 加载 4s 后抓一张**含 Slate UI** 的整屏图到 `Saved/Screenshots/WindowsEditor/HUDCheck.png`；
 > `-TCDemoDialogue` 自动与 `NPC_DockGuard_01` 开对话并推进两句；`-TCDemoCombat` 自动触发 `Enc_VS_DockGate` 并演示悬停预测卡片；
-> `-TCDemoInventory` / `-TCDemoCharSheet` / `-TCDemoPause` / `-TCDemoJournal` 打开对应全屏面板；`-TCDemoCrouch` 自动进入潜行姿态；
+> `-TCDemoInventory` / `-TCDemoCharSheet` / `-TCDemoPause` / `-TCDemoJournal` / `-TCDemoLoot` / `-TCDemoLevelComplete` 打开对应全屏面板；`-TCDemoCrouch` 自动进入潜行姿态；
 > `-TCDemoInspect` 给守卫挂 `Prone` 并打开右键观察面板（抓 `InspectCheck.png`）；`-TCDemoProne` 只挂倒地并抓 `ProneCheck.png`；
 > `-TCDemoImpact` 在主角前方引爆并抓 `ImpactHot/ImpactGone.png`（验证受击/爆炸特效会自行回收）；`-TCDemoFireBomb` 另增 `FireBombGone.png`（6s 后无残留）；
 > `-TCHudShotDelay=<秒>` 调整 `-TCHudShot` 的抓图时刻（默认 4s；对话「4 选项」帧约在 3.2s）；

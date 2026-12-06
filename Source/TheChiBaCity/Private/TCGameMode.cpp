@@ -787,6 +787,30 @@ void ATCGameMode::BeginPlay()
 		}, 2.0f, false);
 	}
 
+	// 通关结算核验入口：-TCDemoLevelComplete 直接按当前账本汇总开结算卡（布局核验用）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoLevelComplete")))
+	{
+		FTimerHandle DemoLevelTimer;
+		World->GetTimerManager().SetTimer(DemoLevelTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				if (ULocalPlayer* LP = PC->GetLocalPlayer())
+				{
+					if (UTCUIManagerSubsystem* UI = LP->GetSubsystem<UTCUIManagerSubsystem>())
+					{
+						UI->OpenLevelComplete(FName(TEXT("Exit_DockGate")));
+					}
+				}
+			}
+		}, 2.2f, false);
+	}
+
 	// 搜刮面板核验入口：-TCDemoLoot 直接打开补给箱的搜刮面板
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoLoot")))
 	{
