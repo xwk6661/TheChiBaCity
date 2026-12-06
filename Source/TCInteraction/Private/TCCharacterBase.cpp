@@ -18,8 +18,10 @@
 #include "TCLog.h"
 #include "TCCombatEffectActor.h"
 #include "TCFloatingCombatText.h"
+#include "TCCombatMovementComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimEnums.h"
 #include "GameplayEffectTypes.h"
 #include "Camera/CameraComponent.h"
@@ -324,6 +326,13 @@ void ATCCharacterBase::BeginPlay()
 
 	ApplyCharacterVisuals();
 	DisableAnimRootMotion();
+
+	// 战斗沿格移动：组件用 SetActorLocation 驱动位移并 DisableMovement，
+	// ABP 的 Walking locomotion 不会自播，这里用行走蒙太奇兜住视觉。
+	if (UTCCombatMovementComponent* CombatMove = FindComponentByClass<UTCCombatMovementComponent>())
+	{
+		CombatMove->OnMoveAnimStateChanged.AddDynamic(this, &ATCCharacterBase::HandleCombatMoveAnim);
+	}
 
 	if (AbilitySystemComponent)
 	{
@@ -690,6 +699,7 @@ void ATCCharacterBase::ApplyCharacterVisuals()
 			*EntityId.ToString(), *Profile.Key.ToString());
 	}
 	const bool bUsingMixamo = EffectiveProfile->Key != FName(TEXT("Default"));
+	ActiveVisualKey = EffectiveProfile->Key;
 	if (LoadedMesh)
 	{
 		if (SkelMesh->GetSkeletalMeshAsset() != LoadedMesh)
@@ -772,6 +782,57 @@ void ATCCharacterBase::DisableAnimRootMotion()
 	if (UAnimInstance* AnimInst = SkelMesh->GetAnimInstance())
 	{
 		AnimInst->SetRootMotionMode(ERootMotionMode::IgnoreRootMotion);
+	}
+}
+
+void ATCCharacterBase::HandleCombatMoveAnim(bool bMoving)
+{
+	if (bCombatMoveAnimActive == bMoving)
+	{
+		return;
+	}
+	bCombatMoveAnimActive = bMoving;
+
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	UAnimInstance* AnimInst = SkelMesh ? SkelMesh->GetAnimInstance() : nullptr;
+	if (!AnimInst)
+	{
+		return;
+	}
+
+	if (!bMoving)
+	{
+		if (CombatMoveMontage)
+		{
+			AnimInst->Montage_Stop(0.18f, CombatMoveMontage);
+			CombatMoveMontage = nullptr;
+		}
+		return;
+	}
+
+	// 行走蒙太奇走 DefaultSlot：站立 ABP 的 locomotion 在战斗位移时不会更新，
+	// 用一段循环 Walk_Fwd 兜住"角色在动但看起来在滑步"的问题。
+	const FString Key = ActiveVisualKey.IsNone() ? FString(TEXT("Default")) : ActiveVisualKey.ToString();
+	FString WalkPath;
+	if (Key == TEXT("Default"))
+	{
+		WalkPath = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd.MF_Unarmed_Walk_Fwd");
+	}
+	else
+	{
+		WalkPath = FString::Printf(
+			TEXT("/Game/Characters/Mixamo/%s/Anims/%s_MF_Unarmed_Walk_Fwd.%s_MF_Unarmed_Walk_Fwd"),
+			*Key, *Key, *Key);
+	}
+
+	if (UAnimSequence* WalkSeq = LoadObject<UAnimSequence>(nullptr, *WalkPath))
+	{
+		CombatMoveMontage = AnimInst->PlaySlotAnimationAsDynamicMontage(
+			WalkSeq, FName(TEXT("DefaultSlot")), 0.15f, 0.2f, 1.0f, 999);
+	}
+	else
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[CombatMove] 行走动画缺失：%s"), *WalkPath);
 	}
 }
 

@@ -12,6 +12,7 @@
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnCombatPathProgress, int32 /*ReachedIndex*/, FTCCellCoord /*Cell*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnCombatPathFinished, bool /*bCompleted*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnReactionWindow, bool /*bOpened*/, FTCCellCoord /*ThreatCell*/);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FTCOnCombatMoveAnimState, bool, bMoving);
 
 UCLASS(ClassGroup = (TC), meta = (BlueprintSpawnableComponent))
 class TCCOMBAT_API UTCCombatMovementComponent : public UActorComponent
@@ -51,6 +52,14 @@ public:
 	FTCOnCombatPathProgress OnPathProgress;
 	FTCOnCombatPathFinished OnPathFinished;
 	FTCOnReactionWindow OnReactionWindow;
+
+	/**
+	 * 战斗沿格移动的动画状态（true=正在走格 / false=停走或借机挂起）。
+	 * 角色侧用它播放/停止行走蒙太奇：本组件用 SetActorLocation 驱动位移，
+	 * CharacterMovement 被 DisableMovement 后会失去 Walking 状态，ABP 自带的 locomotion 不会播。
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "TC|Combat")
+	FTCOnCombatMoveAnimState OnMoveAnimStateChanged;
 
 	/** 借机攻击反应窗口时长（秒）；到期自动续走 */
 	UPROPERTY(EditAnywhere, Category = "TC|Combat")

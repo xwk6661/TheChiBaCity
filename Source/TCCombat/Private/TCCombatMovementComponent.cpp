@@ -68,6 +68,7 @@ void UTCCombatMovementComponent::StartPathMove(const TArray<FTCCellCoord>& InPat
 	bIsMoving = true;
 	bAwaitingReaction = false;
 	bSnapping = false;
+	OnMoveAnimStateChanged.Broadcast(true);
 
 	if (AActor* Owner = GetOwner())
 	{
@@ -95,6 +96,7 @@ void UTCCombatMovementComponent::StartSnapTo(const FVector& TargetWorldPos, floa
 
 	SnapTarget = TargetWorldPos;
 	FinalDestination = TargetWorldPos;
+	OnMoveAnimStateChanged.Broadcast(false);
 
 	if (DurationSeconds <= KINDA_SMALL_NUMBER)
 	{
@@ -120,6 +122,7 @@ void UTCCombatMovementComponent::StartSnapTo(const FVector& TargetWorldPos, floa
 	bIsMoving = false;
 	bAwaitingReaction = false;
 	bSnapping = true;
+	OnMoveAnimStateChanged.Broadcast(false);
 }
 
 void UTCCombatMovementComponent::FinishSnapImmediately()
@@ -131,6 +134,7 @@ void UTCCombatMovementComponent::FinishSnapImmediately()
 
 	bSnapping = false;
 	SettleAt(SnapTarget);
+	OnMoveAnimStateChanged.Broadcast(false);
 	OnPathFinished.Broadcast(true);
 }
 
@@ -143,6 +147,7 @@ void UTCCombatMovementComponent::StopMovement()
 	PathCells.Reset();
 	OpportunityCells.Reset();
 	WaypointIndex = 0;
+	OnMoveAnimStateChanged.Broadcast(false);
 
 	if (AActor* Owner = GetOwner())
 	{
@@ -178,12 +183,14 @@ void UTCCombatMovementComponent::ResumeAfterReactionWindow()
 	}
 
 	bIsMoving = true;
+	OnMoveAnimStateChanged.Broadcast(true);
 }
 
 void UTCCombatMovementComponent::FinishPath(bool bCompleted)
 {
 	bIsMoving = false;
 	bAwaitingReaction = false;
+	OnMoveAnimStateChanged.Broadcast(false);
 
 	// 最终落位到路径终点：消除"提前 2cm 进入下一段"累积的漂移，保证落在格心
 	SettleAt(FinalDestination);
@@ -206,6 +213,7 @@ void UTCCombatMovementComponent::AdvanceWaypoint()
 			// 离开威胁格：挂起移动，等待反应窗口结算
 			bIsMoving = false;
 			bAwaitingReaction = true;
+			OnMoveAnimStateChanged.Broadcast(false);
 			PendingReactionCell = EnteredCell;
 			ReactionTimer = ReactionWindowSeconds;
 			OnReactionWindow.Broadcast(true, EnteredCell);

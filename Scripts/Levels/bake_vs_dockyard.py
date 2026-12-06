@@ -381,12 +381,12 @@ def build_terrain():
         for ix, fx in enumerate([-1200, -800, -400, 0, 400, 800]):
             for iy, (fy, sy) in enumerate([(-900, 1.0), (-500, 1.0), (-100, 1.0), (300, 1.0), (700, 0.5)]):
                 spawn_deco("Env_CobbleTile_%d_%d" % (ix, iy), "floor_tile", unreal.Vector(fx, fy, 0),
-                           target_size=(400.0, 400.0 * sy, 15.0), bottom_z=-0.14,
+                           target_size=(400.0, 400.0 * sy, 15.0), bottom_z=-14.9,
                            folder="00_Terrain_And_Floors")
-        # 破损/杂草砖点缀（叠在石板之上 1cm，避免 z-fighting）
+        # 破损/杂草砖点缀（叠在石板之上 0.1cm，避免 z-fighting）
         for idx, (bx, by, byaw) in enumerate([(-1000, 500, 12.0), (300, -700, 63.0), (700, 200, -25.0)]):
             spawn_deco("Env_BrokenTile_%02d" % idx, "floor_broken", unreal.Vector(bx, by, 0),
-                       yaw=byaw, target_size=(200.0, 200.0, 15.0), bottom_z=-0.13,
+                       yaw=byaw, target_size=(200.0, 200.0, 15.0), bottom_z=-14.8,
                        folder="00_Terrain_And_Floors")
     elif _mesh_floor_400:
         for ix, fx in enumerate([-1200, -800, -400, 0, 400, 800]):
@@ -414,7 +414,7 @@ def build_terrain():
     if _cw_mesh.get("floor_wood"):
         for idx, (px, py) in enumerate([(850, 0), (1250, 0)]):
             spawn_deco("Env_PlatformDeck_%02d" % idx, "floor_wood", unreal.Vector(px, py, 0),
-                       target_size=(400.0, 400.0, 15.0), bottom_z=199.86,
+                       target_size=(400.0, 400.0, 15.0), bottom_z=185.1,
                        folder="01_Elevation_And_Links")
     for idx, (px, py) in enumerate([(640, -260), (640, 260), (1460, -260), (1460, 260)]):
         spawn_box("Env_HighGroundPiling_%02d" % idx, unreal.Vector(px, py, 50), (40, 40, 100),

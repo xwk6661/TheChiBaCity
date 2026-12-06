@@ -16,6 +16,7 @@ class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
 class UAnimInstance;
+class UAnimMontage;
 class UWidgetComponent;
 class SVerticalBox;
 struct FOnAttributeChangeData;
@@ -138,8 +139,21 @@ public:
 	/** 事件驱动刷新头顶血条/状态条（0-Tick，无头/探针模式下跳过创建） */
 	void RefreshOverheadPlate();
 
+	/** 战斗沿格移动的行走蒙太奇（本组件用 SetActorLocation 驱动位移，ABP locomotion 不会自动播） */
+	UFUNCTION()
+	void HandleCombatMoveAnim(bool bMoving);
+
 	/** 攻击动作轮换序号：连续攻击不再永远同一个空手直拳 */
 	int32 AttackAnimCycle = 0;
+
+	/** 已应用的外观档案 Key（Default / Fighter / Rogue / Cleric / GuardCaptain / GuardCrossbow） */
+	FName ActiveVisualKey;
+
+	/** 当前战斗行走蒙太奇 */
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> CombatMoveMontage;
+
+	bool bCombatMoveAnimActive = false;
 
 	/**
 	 * 禁用动画根运动（幂等）。
