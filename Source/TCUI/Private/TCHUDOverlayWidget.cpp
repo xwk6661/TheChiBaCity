@@ -25,6 +25,8 @@
 
 using namespace TCUIStyle;
 
+#define LOCTEXT_NAMESPACE "TCHUD"
+
 void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 {
 	UIManagerPtr = InArgs._UIManager;
@@ -688,36 +690,84 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 			// 4.2 战时经济条（移动力 + 主行动 + 附赠 + 反应 + 法术位 + 专注取消）
 			if (Combat.bInCombat)
 			{
+				// 资源片：统一高度 26 / 标签 9pt 加字距 / 数值 11pt / 左侧 2px 语义条
+				auto MakeEcoChip = [](const FString& Label, const FString& Value, const FLinearColor& Color, bool bActive)
+				{
+					return SNew(SBox)
+						.HeightOverride(26.f)
+						[
+							SNew(SBorder)
+							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+							.BorderBackgroundColor(Palette::HairlineSoft)
+							.Padding(FMargin(1.f))
+							[
+								SNew(SBorder)
+								.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+								.BorderBackgroundColor(Palette::PanelInset)
+								[
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().AutoWidth()
+									[
+										SNew(SBox).WidthOverride(2.f)
+										[
+											SNew(SBorder)
+											.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+											.BorderBackgroundColor(bActive ? Color : Palette::Hairline)
+										]
+									]
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 6.f, 0.f))
+									[
+										SNew(STextBlock)
+										.Text(FText::FromString(Label))
+										.ColorAndOpacity(FSlateColor(Palette::TextDim))
+										.Font(Font(9, false, 80))
+									]
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 9.f, 0.f))
+									[
+										SNew(STextBlock)
+										.Text(FText::FromString(Value))
+										.ColorAndOpacity(FSlateColor(bActive ? Color : Palette::TextDim))
+										.Font(Font(11, true, 20))
+									]
+								]
+							]
+						];
+				};
+
 				TSharedRef<SHorizontalBox> EcoRow = SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 					[
-						MakePill(FString::Printf(TEXT("移动 %d/%d"),
-							FMath::RoundToInt(Combat.MovementBudgetUnits), FMath::RoundToInt(Combat.MaxMovementUnits)),
-							Palette::PanelCard,
-							Combat.MovementBudgetUnits >= 10.f ? Palette::Success : Palette::TextDim)
+						MakeEcoChip(LOCTEXT("EcoMove", "移动").ToString(),
+							FString::Printf(TEXT("%d/%d"), FMath::RoundToInt(Combat.MovementBudgetUnits),
+								FMath::RoundToInt(Combat.MaxMovementUnits)),
+							Palette::Success, Combat.MovementBudgetUnits >= 10.f)
 					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 					[
-						MakePill(Combat.ActionPoints >= 1.f ? TEXT("● 主行动") : TEXT("○ 主行动"),
-							Palette::PanelCard, Combat.ActionPoints >= 1.f ? Palette::GoldTitle : Palette::TextDim)
+						MakeEcoChip(LOCTEXT("EcoAction", "主行动").ToString(),
+							Combat.ActionPoints >= 1.f ? TEXT("可用") : TEXT("已用"),
+							Palette::GoldTitle, Combat.ActionPoints >= 1.f)
 					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 					[
-						MakePill(Combat.BonusActionPoints >= 1.f ? TEXT("▲ 附赠动作") : TEXT("△ 附赠动作"),
-							Palette::PanelCard, Combat.BonusActionPoints >= 1.f ? Palette::BonusTeal : Palette::TextDim)
+						MakeEcoChip(LOCTEXT("EcoBonus", "附赠").ToString(),
+							Combat.BonusActionPoints >= 1.f ? TEXT("可用") : TEXT("已用"),
+							Palette::BonusTeal, Combat.BonusActionPoints >= 1.f)
 					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 					[
-						MakePill(Combat.ReactionPoints >= 1.f ? TEXT("◆ 反应") : TEXT("◇ 反应"),
-							Palette::PanelCard, Combat.ReactionPoints >= 1.f ? Palette::Stealth : Palette::TextDim)
+						MakeEcoChip(LOCTEXT("EcoReaction", "反应").ToString(),
+							Combat.ReactionPoints >= 1.f ? TEXT("可用") : TEXT("已用"),
+							Palette::Stealth, Combat.ReactionPoints >= 1.f)
 					];
 
 				if (Combat.MaxSpellSlotLv1 > 0)
 				{
-					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 					[
-						MakePill(FString::Printf(TEXT("一环法术位 %d/%d"), Combat.SpellSlotLv1, Combat.MaxSpellSlotLv1),
-							Palette::PanelCard, Combat.SpellSlotLv1 > 0 ? Palette::Arcane : Palette::TextDim)
+						MakeEcoChip(LOCTEXT("EcoSpell", "一环").ToString(),
+							FString::Printf(TEXT("%d/%d"), Combat.SpellSlotLv1, Combat.MaxSpellSlotLv1),
+							Palette::Arcane, Combat.SpellSlotLv1 > 0)
 					];
 				}
 
@@ -725,59 +775,68 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				{
 					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
 					[
-						MakeButton(TEXT("专注中 [点击取消]"), FLinearColor(0.32f, 0.24f, 0.08f, 0.95f), Palette::Warning,
+						MakeButton(TEXT("专注中 · 点击取消"), FLinearColor(0.30f, 0.22f, 0.07f, 0.95f), Palette::Warning,
 							[WeakMgr = UIManagerPtr, ActiveId = Combat.ActiveEntity]() -> FReply
 							{
 								if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnCancelConcentrationRequested.Broadcast(ActiveId);
 								return FReply::Handled();
 							},
-							true, FMargin(8.f, 2.f))
+							true, FMargin(8.f, 3.f))
 					];
 				}
 
 				if (!Combat.SelectedCombatAbilityId.IsNone())
 				{
-					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 0.f, 0.f))
+					EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 0.f, 0.f))
 					[
-						MakePill(TEXT("瞄准中：左键目标释放 · 右键/Esc 取消"),
-							FLinearColor(0.45f, 0.14f, 0.14f, 0.95f), FLinearColor(1.f, 0.85f, 0.85f))
+						MakePill(LOCTEXT("Aiming", "瞄准中 · 左键释放 / 右键取消").ToString(),
+							Palette::Danger, FLinearColor(1.f, 0.88f, 0.88f))
 					];
 				}
 
-				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.f, 0.f, 4.f, 0.f))
+				// 竖分隔：左边是"资源"，右边是"操作"
+				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.f, 0.f, 10.f, 0.f))
 				[
-					MakeButton(Combat.bIsCrouched ? TEXT("起身 [C]") : TEXT("潜行 [C]"),
-						Combat.bIsCrouched ? FLinearColor(0.16f, 0.42f, 0.30f, 1.f) : Palette::PanelCard,
-						Palette::TextBody,
+					SNew(SBox).WidthOverride(1.f).HeightOverride(20.f)
+					[
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+						.BorderBackgroundColor(Palette::Hairline)
+					]
+				];
+
+				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+				[
+					MakeGhostButton(Combat.bIsCrouched ? TEXT("起身  C") : TEXT("潜行  C"),
 						[WeakMgr = UIManagerPtr]() -> FReply
 						{
 							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnStealthActionRequested.Broadcast();
 							return FReply::Handled();
 						},
-						true, FMargin(8.f, 3.f))
+						true, FMargin(9.f, 4.f))
 				];
 
 				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 				[
-					MakeButton(TEXT("回中 [F]"), Palette::PanelCard, Palette::TextMuted,
+					MakeGhostButton(TEXT("回中  F"),
 						[WeakMgr = UIManagerPtr]() -> FReply
 						{
 							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnFocusCameraRequested.Broadcast();
 							return FReply::Handled();
 						},
-						true, FMargin(8.f, 3.f))
+						true, FMargin(9.f, 4.f))
 				];
 
 				EcoRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
 				[
-					MakeButton(TEXT("结束回合 [Space]"),
+					MakeButton(TEXT("结束回合  Space"),
 						FLinearColor(0.36f, 0.25f, 0.08f, 1.f), Palette::GoldTitle,
 						[WeakMgr = UIManagerPtr]() -> FReply
 						{
 							if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->OnEndTurnRequested.Broadcast();
 							return FReply::Handled();
 						},
-						true, FMargin(11.f, 3.f))
+						true, FMargin(12.f, 4.f))
 				];
 
 				HotbarContainer->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, 5.f))
