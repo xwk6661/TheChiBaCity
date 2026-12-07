@@ -312,6 +312,21 @@ ATCCharacterBase::ATCCharacterBase()
 	OverheadPlateComponent->SetDrawAtDesiredSize(true);
 	OverheadPlateComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	OverheadPlateComponent->SetVisibility(false);
+
+	// 低多边形武器代理：挂到手骨，随装备变化切换（项目没有正式武器网格资产）
+	MainHandProp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MainHandProp"));
+	MainHandProp->SetupAttachment(GetMesh());
+	MainHandProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MainHandProp->SetGenerateOverlapEvents(false);
+	MainHandProp->SetVisibility(false);
+	MainHandProp->SetCastShadow(true);
+
+	OffHandProp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OffHandProp"));
+	OffHandProp->SetupAttachment(GetMesh());
+	OffHandProp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OffHandProp->SetGenerateOverlapEvents(false);
+	OffHandProp->SetVisibility(false);
+	OffHandProp->SetCastShadow(true);
 }
 
 void ATCCharacterBase::OnConstruction(const FTransform& Transform)
@@ -326,6 +341,26 @@ void ATCCharacterBase::BeginPlay()
 
 	ApplyCharacterVisuals();
 	DisableAnimRootMotion();
+	BindAnimInstanceEvents();
+
+	// Mixamo 统一动画状态机：0.1s 心跳（角色基类保持 0-Tick），只在本机有渲染/骨骼时运行。
+	if (bMixamoAnimBank && !IsRunningDedicatedServer())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(
+				AnimStateTimer, this, &ATCCharacterBase::TickAnimState, 0.1f, true);
+		}
+	}
+
+	// 回合机的"动作已受理"事件：攻击/施法/投掷/闪避统一播对应动画
+	if (UWorld* World = GetWorld())
+	{
+		if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+		{
+			TurnManager->OnCombatActionPerformed.AddUObject(this, &ATCCharacterBase::HandleCombatActionPerformed);
+		}
+	}
 
 	// 战斗沿格移动：组件用 SetActorLocation 驱动位移并 DisableMovement，
 	// ABP 的 Walking locomotion 不会自播，这里用行走蒙太奇兜住视觉。
@@ -360,10 +395,10 @@ void ATCCharacterBase::BeginPlay()
 		AbilitySystemComponent->AbilityActivatedCallbacks.AddWeakLambda(this, [WeakAnimOwner](UGameplayAbility* ActivatedAbility)
 		{
 			ATCCharacterBase* Self = WeakAnimOwner.Get();
-			if (Self && Cast<UTCGameplayAbility_Attack>(ActivatedAbility))
+			if (Self && Cast<UTCGameplayAbility_Attack>(ActivatedAbility) && !Self->HasMixamoAnimBank())
 			{
-				// 轮换 4 条徒手动作用来拉开"这一击"和"上一击"的差异；
-				// 动画资产按外观档案取（Mixamo 角色 → 各自重定向副本）。
+				// 旧档案回退：轮换 4 条 Manny 徒手动作用来拉开"这一击"和"上一击"的差异。
+				// Mixamo 档案走回合机 OnCombatActionPerformed（按武器/动作槽位选播），这里不重复触发。
 				const FTCVisualProfile& Profile = ResolveVisualProfile(Self->ResolveVisualKey());
 				const TCHAR* const* AttackAnims = Profile.AttackAnims;
 				const int32 Index = Self->AttackAnimCycle % 4;
@@ -394,6 +429,7 @@ void ATCCharacterBase::BeginPlay()
 	{
 		ApplyBaseAttributes();
 		InitStarterEquipmentAndInventory();
+		RefreshWeaponVisuals();
 	}
 
 	if (HasAuthority() && AbilitySystemComponent)
@@ -445,7 +481,17 @@ void ATCCharacterBase::BeginPlay()
 						Ratio >= 0.30f ? HitProfile.HitReactAnims[2]
 						: (Ratio >= 0.15f ? HitProfile.HitReactAnims[1]
 							: HitProfile.HitReactAnims[0]);
-					Target->PlayCombatAnimAsset(HitAnim, false);
+					if (Target->HasMixamoAnimBank())
+					{
+						// Mixamo 三段受击：轻 / 中 / 重（重击动作更长，按比例不加速，读作"被打懵"）
+						const FName HitSlot = Ratio >= 0.30f ? FName(TEXT("HitH"))
+							: (Ratio >= 0.15f ? FName(TEXT("HitM")) : FName(TEXT("HitL")));
+						Target->PlayAnimSlot(HitSlot, Ratio >= 0.30f ? 1.0f : 1.1f);
+					}
+					else
+					{
+						Target->PlayCombatAnimAsset(HitAnim, false);
+					}
 					Target->RefreshOverheadPlate();
 				}, 0.14f, false);
 			}
@@ -464,6 +510,7 @@ void ATCCharacterBase::BeginPlay()
 					if (Self->EntityId == ChangedId)
 					{
 						Self->SyncArmorClassFromEquipment();
+						Self->RefreshWeaponVisuals();
 						Self->RefreshOverheadPlate();
 					}
 				}
@@ -515,6 +562,16 @@ void ATCCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		{
 			Registry->UnregisterCharacter(EntityId);
 		}
+		if (UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>())
+		{
+			TurnManager->OnCombatActionPerformed.RemoveAll(this);
+		}
+		World->GetTimerManager().ClearTimer(AnimStateTimer);
+	}
+
+	if (UAnimInstance* AnimInst = GetAnimInstanceForPlayback())
+	{
+		AnimInst->OnMontageEnded.RemoveAll(this);
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -769,6 +826,16 @@ void ATCCharacterBase::ApplyCharacterVisuals()
 			}
 		}
 	}
+
+	// Mixamo 动画库是否就绪：决定走新的统一动画状态机，还是保留旧 Manny ABP/资产回退。
+	bMixamoAnimBank = bUsingMixamo && (LoadAnimSlot(FName(TEXT("Idle"))) != nullptr);
+	if (!bMixamoAnimBank && bUsingMixamo)
+	{
+		UE_LOG(LogTCInteraction, Warning, TEXT("[Visuals] %s 缺 Mixamo 动画库（%s_TC_Idle），回退旧动画"),
+			*EntityId.ToString(), *ActiveVisualKey.ToString());
+	}
+	CurrentLocomotionSlot = NAME_None;
+	BindAnimInstanceEvents();
 }
 
 void ATCCharacterBase::DisableAnimRootMotion()
@@ -787,53 +854,9 @@ void ATCCharacterBase::DisableAnimRootMotion()
 
 void ATCCharacterBase::HandleCombatMoveAnim(bool bMoving)
 {
-	if (bCombatMoveAnimActive == bMoving)
-	{
-		return;
-	}
 	bCombatMoveAnimActive = bMoving;
-
-	USkeletalMeshComponent* SkelMesh = GetMesh();
-	UAnimInstance* AnimInst = SkelMesh ? SkelMesh->GetAnimInstance() : nullptr;
-	if (!AnimInst)
-	{
-		return;
-	}
-
-	if (!bMoving)
-	{
-		if (CombatMoveMontage)
-		{
-			AnimInst->Montage_Stop(0.18f, CombatMoveMontage);
-			CombatMoveMontage = nullptr;
-		}
-		return;
-	}
-
-	// 行走蒙太奇走 DefaultSlot：站立 ABP 的 locomotion 在战斗位移时不会更新，
-	// 用一段循环 Walk_Fwd 兜住"角色在动但看起来在滑步"的问题。
-	const FString Key = ActiveVisualKey.IsNone() ? FString(TEXT("Default")) : ActiveVisualKey.ToString();
-	FString WalkPath;
-	if (Key == TEXT("Default"))
-	{
-		WalkPath = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd.MF_Unarmed_Walk_Fwd");
-	}
-	else
-	{
-		WalkPath = FString::Printf(
-			TEXT("/Game/Characters/Mixamo/%s/Anims/%s_MF_Unarmed_Walk_Fwd.%s_MF_Unarmed_Walk_Fwd"),
-			*Key, *Key, *Key);
-	}
-
-	if (UAnimSequence* WalkSeq = LoadObject<UAnimSequence>(nullptr, *WalkPath))
-	{
-		CombatMoveMontage = AnimInst->PlaySlotAnimationAsDynamicMontage(
-			WalkSeq, FName(TEXT("DefaultSlot")), 0.15f, 0.2f, 1.0f, 999);
-	}
-	else
-	{
-		UE_LOG(LogTCInteraction, Warning, TEXT("[CombatMove] 行走动画缺失：%s"), *WalkPath);
-	}
+	// 沿格移动仍由代码驱动位移；动画交给统一移动状态机（Mixamo 走蒙太奇，旧档案走 ABP）。
+	RefreshLocomotionAnim(true);
 }
 
 void ATCCharacterBase::HandleHealthAttributeChanged(const FOnAttributeChangeData& Data)
@@ -843,6 +866,11 @@ void ATCCharacterBase::HandleHealthAttributeChanged(const FOnAttributeChangeData
 
 void ATCCharacterBase::HandleProneTagChanged(FGameplayTag Tag, int32 NewCount)
 {
+	if (NewCount <= 0 && bMixamoAnimBank && !bDeadAnimState)
+	{
+		// 起身：先播 Mixamo 起身动作，再由状态机接管移动
+		PlayAnimSlot(FName(TEXT("GetUp")), 1.15f, false, false);
+	}
 	ApplyKnockedDownPose(NewCount > 0);
 }
 
@@ -883,14 +911,36 @@ void ATCCharacterBase::ApplyDeadState(bool bDead)
 		if (bDead)
 		{
 			// 倒地姿态交给死亡动画接管
+			bDeadAnimState = true;
+			CurrentLocomotionSlot = NAME_None;
+			LocomotionMontage = nullptr;
+			ActionMontage = nullptr;
 			ApplyKnockedDownPose(false);
-			PlayCombatAnimAsset(ResolveVisualProfile(ResolveVisualKey()).DeathAnimPath, true);
+			if (bMixamoAnimBank)
+			{
+				// 前方/后方死亡：默认后方倒地更常见于被击退，按当前朝向随机感由伤害方向决定过于昂贵，
+				// 这里用 DeathF 统一，保留 DeathB 供后续受击方向扩展。
+				PlayAnimSlot(FName(TEXT("DeathF")), 1.f, false, true);
+			}
+			else
+			{
+				PlayCombatAnimAsset(ResolveVisualProfile(ResolveVisualKey()).DeathAnimPath, true);
+			}
 		}
 		else if (SkelMesh->GetAnimationMode() == EAnimationMode::AnimationSingleNode)
 		{
 			// 死亡动画是单节点冻结播放；复活时切回移动动画蓝图
+			bDeadAnimState = false;
 			SkelMesh->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 			ApplyKnockedDownPose(AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Prone));
+			BindAnimInstanceEvents();
+			CurrentLocomotionSlot = NAME_None;
+			RefreshLocomotionAnim(true);
+		}
+		else
+		{
+			bDeadAnimState = false;
+			RefreshLocomotionAnim(true);
 		}
 	}
 
@@ -973,6 +1023,327 @@ void ATCCharacterBase::PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeF
 	}
 }
 
+UAnimInstance* ATCCharacterBase::GetAnimInstanceForPlayback() const
+{
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	return SkelMesh ? SkelMesh->GetAnimInstance() : nullptr;
+}
+
+UAnimSequence* ATCCharacterBase::LoadAnimSlot(FName Slot) const
+{
+	if (ActiveVisualKey.IsNone() || ActiveVisualKey == FName(TEXT("Default")) || Slot.IsNone())
+	{
+		return nullptr;
+	}
+	const FString Key = ActiveVisualKey.ToString();
+	const FString SlotName = Slot.ToString();
+	const FString Path = FString::Printf(
+		TEXT("/Game/Characters/Mixamo/%s/Anims/%s_TC_%s.%s_TC_%s"),
+		*Key, *Key, *SlotName, *Key, *SlotName);
+	return LoadObject<UAnimSequence>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
+
+bool ATCCharacterBase::HasMixamoAnimBank() const
+{
+	return bMixamoAnimBank;
+}
+
+void ATCCharacterBase::BindAnimInstanceEvents()
+{
+	if (UAnimInstance* AnimInst = GetAnimInstanceForPlayback())
+	{
+		AnimInst->OnMontageEnded.RemoveAll(this);
+		AnimInst->OnMontageEnded.AddDynamic(this, &ATCCharacterBase::HandleActionMontageEnded);
+	}
+}
+
+UAnimMontage* ATCCharacterBase::PlayAnimSlot(FName Slot, float PlayRate, bool bLoop, bool bHoldLastFrame)
+{
+	if (!bMixamoAnimBank || IsRunningDedicatedServer())
+	{
+		return nullptr;
+	}
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	if (!SkelMesh || !SkelMesh->GetSkeletalMeshAsset())
+	{
+		return nullptr;
+	}
+	UAnimSequence* Seq = LoadAnimSlot(Slot);
+	if (!Seq)
+	{
+		return nullptr;
+	}
+
+	// 位移只由代码驱动，动画一律忽略根运动（与旧蒙太奇同一铁律）
+	DisableAnimRootMotion();
+
+	if (bHoldLastFrame)
+	{
+		SkelMesh->PlayAnimation(Seq, false);
+		return nullptr;
+	}
+
+	UAnimInstance* AnimInst = SkelMesh->GetAnimInstance();
+	if (!AnimInst)
+	{
+		return nullptr;
+	}
+	BindAnimInstanceEvents();
+	UAnimMontage* Montage = AnimInst->PlaySlotAnimationAsDynamicMontage(
+		Seq, FName(TEXT("DefaultSlot")), 0.12f, 0.18f, PlayRate, bLoop ? 999 : 1);
+	if (bLoop)
+	{
+		LocomotionMontage = Montage;
+		CurrentLocomotionSlot = Slot;
+	}
+	else if (Montage)
+	{
+		ActionMontage = Montage;
+	}
+	return Montage;
+}
+
+FName ATCCharacterBase::ResolveLocomotionSlot(float Speed2D, const FVector& LocalVelocity,
+	bool bCombat, bool bCrouched, bool bRanged) const
+{
+	static const FName Idle(TEXT("Idle"));
+	static const FName WalkF(TEXT("WalkF"));
+	static const FName WalkB(TEXT("WalkB"));
+	static const FName WalkL(TEXT("WalkL"));
+	static const FName WalkR(TEXT("WalkR"));
+	static const FName RunF(TEXT("RunF"));
+	static const FName CrouchIdle(TEXT("CrouchIdle"));
+	static const FName CrouchWalkF(TEXT("CrouchWalkF"));
+	static const FName CombatIdle(TEXT("CombatIdle"));
+	static const FName RangedIdle(TEXT("RangedIdle"));
+
+	const bool bMoving = Speed2D > 12.f;
+	if (bCrouched)
+	{
+		return bMoving ? CrouchWalkF : CrouchIdle;
+	}
+	if (bCombat)
+	{
+		// 战斗内只用持械待机/行走：弓手用瞄准待机，其余用单手武器架势。
+		if (!bMoving)
+		{
+			return bRanged ? RangedIdle : CombatIdle;
+		}
+		return WalkF;
+	}
+	if (!bMoving)
+	{
+		return Idle;
+	}
+	if (Speed2D >= 420.f)
+	{
+		return RunF;
+	}
+	// 局部速度：X 前后、Y 左右（角色朝向即 X 轴）
+	if (FMath::Abs(LocalVelocity.X) >= FMath::Abs(LocalVelocity.Y))
+	{
+		return LocalVelocity.X >= 0.f ? WalkF : WalkB;
+	}
+	return LocalVelocity.Y >= 0.f ? WalkR : WalkL;
+}
+
+void ATCCharacterBase::RefreshLocomotionAnim(bool bForce)
+{
+	if (!bMixamoAnimBank || bDeadAnimState)
+	{
+		return;
+	}
+	if (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Prone))
+	{
+		return;
+	}
+	UAnimInstance* AnimInst = GetAnimInstanceForPlayback();
+	if (!AnimInst)
+	{
+		return;
+	}
+	// 一次性动作播放期间不抢 DefaultSlot
+	if (ActionMontage && AnimInst->Montage_IsPlaying(ActionMontage))
+	{
+		return;
+	}
+
+	UTCTurnManagerSubsystem* TurnManager = GetWorld()
+		? GetWorld()->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	const bool bCombat = TurnManager && TurnManager->IsInCombat();
+	const bool bRanged = (ActiveVisualKey == FName(TEXT("GuardCrossbow")));
+	const float Speed2D = GetVelocity().Size2D();
+	const FVector LocalVelocity = GetActorTransform().InverseTransformVectorNoScale(GetVelocity());
+	const FName Slot = ResolveLocomotionSlot(Speed2D, LocalVelocity, bCombat, bIsStealthMode, bRanged);
+
+	// 武器收放：探索/潜行时收起，进战才拔出（BG3 的持械状态区分）
+	const bool bForceShowForDemo = FParse::Param(FCommandLine::Get(), TEXT("TCDemoAnim"));
+	if (MainHandProp && MainHandProp->GetStaticMesh())
+	{
+		MainHandProp->SetVisibility(bCombat || bForceShowForDemo, true);
+	}
+	if (OffHandProp && OffHandProp->GetStaticMesh())
+	{
+		OffHandProp->SetVisibility(bCombat || bForceShowForDemo, true);
+	}
+
+	if (!bForce && Slot == CurrentLocomotionSlot && LocomotionMontage && AnimInst->Montage_IsPlaying(LocomotionMontage))
+	{
+		return;
+	}
+	UAnimSequence* Seq = LoadAnimSlot(Slot);
+	if (!Seq)
+	{
+		return;
+	}
+
+	static const FName WalkF(TEXT("WalkF"));
+	static const FName WalkB(TEXT("WalkB"));
+	static const FName WalkL(TEXT("WalkL"));
+	static const FName WalkR(TEXT("WalkR"));
+	static const FName RunF(TEXT("RunF"));
+	static const FName CrouchWalkF(TEXT("CrouchWalkF"));
+
+	float Rate = 1.f;
+	if (Slot == WalkF || Slot == WalkB || Slot == WalkL || Slot == WalkR)
+	{
+		// Mixamo 标准步幅约 1.6m/s；角色基础行走 300cm/s，按比例升采样，减少脚底打滑
+		Rate = FMath::Clamp(Speed2D / 165.f, 0.8f, 2.2f);
+	}
+	else if (Slot == RunF)
+	{
+		Rate = FMath::Clamp(Speed2D / 420.f, 0.9f, 1.7f);
+	}
+	else if (Slot == CrouchWalkF)
+	{
+		Rate = FMath::Clamp(Speed2D / 120.f, 0.8f, 1.9f);
+	}
+
+	// 同一 DefaultSlot 上切换：新蒙太奇会顶掉旧的，不再先 Stop（否则会闪回 ABP 的 Manny 站姿）
+	LocomotionMontage = AnimInst->PlaySlotAnimationAsDynamicMontage(
+		Seq, FName(TEXT("DefaultSlot")), 0.18f, 0.22f, Rate, 999);
+	CurrentLocomotionSlot = Slot;
+	UE_LOG(LogTCInteraction, Log, TEXT("[Anim] %s -> %s (speed=%.0f combat=%d crouch=%d rate=%.2f)"),
+		*EntityId.ToString(), *Slot.ToString(), Speed2D, bCombat ? 1 : 0, bIsStealthMode ? 1 : 0, Rate);
+}
+
+void ATCCharacterBase::TickAnimState()
+{
+	if (!bMixamoAnimBank || bDeadAnimState)
+	{
+		return;
+	}
+	UAnimInstance* AnimInst = GetAnimInstanceForPlayback();
+	if (AnimInst && ActionMontage && AnimInst->Montage_IsPlaying(ActionMontage))
+	{
+		return;
+	}
+	RefreshLocomotionAnim(false);
+}
+
+void ATCCharacterBase::HandleActionMontageEnded(UAnimMontage* Montage, bool bInterrupted)
+{
+	if (!Montage || Montage != ActionMontage)
+	{
+		return;
+	}
+	ActionMontage = nullptr;
+	// 动作收势后立刻回到移动/战斗待机，避免停在最后一帧
+	RefreshLocomotionAnim(true);
+}
+
+void ATCCharacterBase::HandleCombatActionPerformed(FTCEntityId ActorId, FName AbilityId)
+{
+	if (!(ActorId == EntityId) || AbilityId.IsNone() || AbilityId == FName(TEXT("Move")))
+	{
+		return;
+	}
+
+	// 无 Mixamo 动画库（默认 Manny / 旧检出）：保留旧的攻击轮换回退
+	if (!bMixamoAnimBank)
+	{
+		if (AbilityId == FName(TEXT("Attack")))
+		{
+			const FTCVisualProfile& Profile = ResolveVisualProfile(ResolveVisualKey());
+			PlayCombatAnimAsset(Profile.AttackAnims[AttackAnimCycle % 4], false);
+			AttackAnimCycle = (AttackAnimCycle + 1) % 4;
+		}
+		return;
+	}
+
+	FName Slot = NAME_None;
+	float Rate = 1.f;
+	if (AbilityId == FName(TEXT("Attack")))
+	{
+		static const FName MeleeSlots[3] = {
+			FName(TEXT("Melee1")), FName(TEXT("Melee2")), FName(TEXT("Melee3")) };
+		Slot = MeleeSlots[FMath::Abs(MixamoMeleeCycle) % 3];
+		MixamoMeleeCycle = (MixamoMeleeCycle + 1) % 3;
+		Rate = 1.15f;
+	}
+	else if (AbilityId == FName(TEXT("RangedAttack")))
+	{
+		Slot = FName(TEXT("Ranged"));
+		Rate = 2.1f; // 弓/弩动作 5s，压到 ~2.4s 的攻击节奏
+	}
+	else if (AbilityId == FName(TEXT("PowerStrike")))
+	{
+		Slot = FName(TEXT("Heavy"));
+		Rate = 1.1f;
+	}
+	else if (AbilityId == FName(TEXT("Shove")))
+	{
+		Slot = FName(TEXT("Shove"));
+	}
+	else if (AbilityId == FName(TEXT("SacredFlame")))
+	{
+		Slot = FName(TEXT("Cast"));
+		Rate = 1.4f;
+	}
+	else if (AbilityId == FName(TEXT("Bless")))
+	{
+		Slot = FName(TEXT("CastLong"));
+		Rate = 1.7f;
+	}
+	else if (AbilityId == FName(TEXT("CureWounds")) || AbilityId == FName(TEXT("HealingWord")))
+	{
+		Slot = FName(TEXT("CastQuick"));
+		Rate = 1.1f;
+	}
+	else if (AbilityId == FName(TEXT("FireBomb")) || AbilityId == FName(TEXT("PoisonBomb")))
+	{
+		Slot = FName(TEXT("Throw"));
+		Rate = 1.2f;
+	}
+	else if (AbilityId == FName(TEXT("UsePotion")))
+	{
+		Slot = FName(TEXT("CastQuick"));
+	}
+	else if (AbilityId == FName(TEXT("Dash")))
+	{
+		Slot = FName(TEXT("Sprint"));
+	}
+	else if (AbilityId == FName(TEXT("Disengage")))
+	{
+		Slot = FName(TEXT("DodgeB"));
+	}
+	else if (AbilityId == FName(TEXT("Dodge")))
+	{
+		Slot = FName(TEXT("DodgeF"));
+	}
+	else if (AbilityId == FName(TEXT("Equip")))
+	{
+		Slot = FName(TEXT("Draw"));
+	}
+
+	if (!Slot.IsNone())
+	{
+		UE_LOG(LogTCInteraction, Log, TEXT("[Anim] %s action %s -> %s (rate=%.2f)"),
+			*EntityId.ToString(), *AbilityId.ToString(), *Slot.ToString(), Rate);
+		PlayAnimSlot(Slot, Rate, false, false);
+	}
+}
+
 void ATCCharacterBase::SetStealthMode(bool bEnable)
 {
 	if (!HasAuthority())
@@ -1002,7 +1373,16 @@ void ATCCharacterBase::SetStealthMode(bool bEnable)
 	UpdateLocomotionAnimInstance();
 
 	// 3. 播放过渡蒙太奇，过渡期间锁速，避免"蹲着滑行"
-	PlayStanceTransition(bEnable);
+	if (bMixamoAnimBank)
+	{
+		// Mixamo 库自带蹲伏待机/行走，直接由状态机交叉淡入，不再播旧 Manny 蹲起过渡
+		bIsStanceTransitioning = false;
+		RefreshLocomotionAnim(true);
+	}
+	else
+	{
+		PlayStanceTransition(bEnable);
+	}
 	RefreshOverheadPlate();
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Stance] %s %s（过渡 %.2fs）"),
@@ -1170,6 +1550,7 @@ void ATCCharacterBase::FinalizeDeferredInitialization()
 	InitStarterEquipmentAndInventory();
 	SyncArmorClassFromEquipment();
 	ApplyCharacterVisuals();
+	RefreshWeaponVisuals();
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Creation] %s 完成延后初始化（%s）"),
 		*EntityId.ToString(), *GetName());
@@ -1242,6 +1623,97 @@ void ATCCharacterBase::SyncArmorClassFromEquipment()
 	const int32 DexMod = UTCRuleResolver::GetAbilityModifierFromASC(AbilitySystemComponent, TCTags::Ability::Dexterity);
 	const int32 ComputedAC = UTCItemCatalog::ComputeArmorClassWithEquipment(this, EntityId, DexMod, INDEX_NONE, ETCCoverLevel::None, nullptr);
 	AttributeSet->SetArmorClass(static_cast<float>(ComputedAC));
+}
+
+void ATCCharacterBase::RefreshWeaponVisuals()
+{
+	if (!MainHandProp || !OffHandProp)
+	{
+		return;
+	}
+	USkeletalMeshComponent* SkelMesh = GetMesh();
+	UTCWorldLedgerSubsystem* Ledger = GetWorld()
+		? GetWorld()->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	if (!SkelMesh || !SkelMesh->GetSkeletalMeshAsset() || !Ledger || !EntityId.IsValid())
+	{
+		return;
+	}
+
+	const FName MainHand = Ledger->GetEquippedItem(EntityId, ETCEquipSlot::MainHand);
+
+	auto ResolveBone = [SkelMesh](const TCHAR* A, const TCHAR* B, const TCHAR* C) -> FName
+	{
+		for (const TCHAR* Candidate : { A, B, C })
+		{
+			if (SkelMesh->GetBoneIndex(FName(Candidate)) != INDEX_NONE)
+			{
+				return FName(Candidate);
+			}
+		}
+		return NAME_None;
+	};
+	const FName RightHand = ResolveBone(
+		TEXT("mixamorig_RightHand"), TEXT("mixamorig:RightHand"), TEXT("hand_r"));
+
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UMaterialInterface* PropMat = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+	auto ApplyProp = [PropMat](UStaticMeshComponent* Comp, UStaticMesh* MeshAsset, FName Bone,
+		const FVector& Scale, const FVector& Loc, const FRotator& Rot, USkeletalMeshComponent* Skel)
+	{
+		if (!Comp || !MeshAsset || Bone.IsNone() || !Skel)
+		{
+			if (Comp)
+			{
+				Comp->SetVisibility(false);
+			}
+			return;
+		}
+		Comp->SetStaticMesh(MeshAsset);
+		if (PropMat)
+		{
+			Comp->SetMaterial(0, PropMat);
+		}
+		Comp->AttachToComponent(Skel, FAttachmentTransformRules::KeepRelativeTransform, Bone);
+		Comp->SetRelativeScale3D(Scale);
+		Comp->SetRelativeLocation(Loc);
+		Comp->SetRelativeRotation(Rot);
+		Comp->SetVisibility(true, true);
+		Comp->SetHiddenInGame(false);
+	};
+
+	// 主手：长剑 / 短匕 / 钉头锤 / 轻弩（全部低多边形代理，尺寸按 100cm 基础网格缩放）
+	FVector MainScale(0.045f, 0.72f, 0.022f);
+	FVector MainLoc(0.f, 30.f, 0.f);
+	FRotator MainRot(32.f, 0.f, 0.f); // 手骨 Y 朝下，前倾 32° 让剑尖离地
+	UStaticMesh* MainMesh = Cube;
+	if (MainHand == FName(TEXT("Weapon_Dagger")))
+	{
+		MainScale = FVector(0.035f, 0.32f, 0.018f);
+		MainLoc = FVector(0.f, 14.f, 0.f);
+	}
+	else if (MainHand == FName(TEXT("Weapon_Mace")))
+	{
+		MainMesh = Cylinder;
+		MainScale = FVector(0.065f, 0.42f, 0.065f);
+		MainLoc = FVector(0.f, 18.f, 0.f);
+	}
+	else if (MainHand == FName(TEXT("Weapon_LightCrossbow")))
+	{
+		MainScale = FVector(0.07f, 0.30f, 0.10f);
+		MainLoc = FVector(0.f, 14.f, 0.f);
+		MainRot = FRotator(0.f, 0.f, 90.f);
+	}
+	else if (MainHand.IsNone())
+	{
+		MainMesh = nullptr;
+	}
+	ApplyProp(MainHandProp, MainMesh, RightHand, MainScale, MainLoc, MainRot, SkelMesh);
+
+	// 副手：本项目没有盾牌网格；圆盾代理在低模比例下像一块平板，先不显示，避免视觉噪音
+	OffHandProp->SetVisibility(false);
 }
 
 void ATCCharacterBase::InitOverheadPlate()

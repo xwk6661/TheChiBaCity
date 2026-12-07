@@ -36,6 +36,13 @@ DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnCombatImpact, FVector /*WorldLocatio
 /** 借机攻击决策提示（玩家可控反应者存在时才广播） */
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FTCOnReactionPrompt, bool /*bOpened*/, FText /*MoverName*/, int32 /*ReactorCount*/);
 
+/**
+ * 战斗动作被受理（仅 Server）：供表现层选播对应的动作动画。
+ * 与 WorldEvent.CombatAction 的区别：这个事件带 ActorId，且不依赖账本初始化，
+ * 表现层（TCInteraction）可以直接订阅；移动（Move）不广播，交给移动状态机。
+ */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnCombatActionPerformed, FTCEntityId /*ActorId*/, FName /*AbilityId*/);
+
 UCLASS()
 class TCCOMBAT_API UTCTurnManagerSubsystem : public UWorldSubsystem, public ITCCombatFeedbackSink
 {
@@ -132,6 +139,8 @@ public:
 	FTCOnCombatImpact OnCombatImpact;
 	/** 借机攻击决策提示开关 */
 	FTCOnReactionPrompt OnReactionPrompt;
+	/** 动作被受理（表现层播放动画用；Move 不广播） */
+	FTCOnCombatActionPerformed OnCombatActionPerformed;
 	FSimpleMulticastDelegate OnHoverPreviewChanged;
 
 private:

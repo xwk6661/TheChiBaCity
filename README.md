@@ -1,17 +1,18 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡（仅差本机 5 分钟双路线手玩）/ M3 核心战斗、表现层与模块化 UI 已落地`（对齐 2026-12-06 第八轮）。单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 14 动作法术（含毒瓶）、**统一视觉与结构的全套 Slate UI（车卡 / 档案 / 背包 / 暂停存读档 / 日志 / 搜刮 / 单位观察 / 通关结算 8 个全屏面板 + HUD）**、11 套无头回归、`CompileAllBlueprints` 与 7 机位视觉探针均已通过。
-> **同步基线（2026-12-06）**：编译 `Result: Succeeded`、回归 `11/11`、探针 `7/7`、**8 个全屏面板 + 战斗 HUD 均有 1600×900 实机核验图**；手玩验收口径见 [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md)，证据回收用 `Scripts/collect_playtest_log.bat`。
+> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡（仅差本机 5 分钟双路线手玩）/ M3 核心战斗、表现层、模块化 UI 与 Mixamo 动画体系已落地`（对齐 2026-12-07）。单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 14 动作法术（含毒瓶）、**统一视觉与结构的全套 Slate UI（车卡 / 档案 / 背包 / 暂停存读档 / 日志 / 搜刮 / 单位观察 / 通关结算 8 个全屏面板 + HUD）**、**5 角色 × 32 段 Mixamo 动画（160 个 AnimSequence）+ 统一移动状态机 + 动作槽位映射 + 低模武器代理**、11 套无头回归、`CompileAllBlueprints` 与 7 机位视觉探针均已通过。
+> **同步基线（2026-12-07）**：编译 `Result: Succeeded`、回归 `11/11`、探针 `7/7`（均值 97.7~123.2，黄昏调色基线）、动画 `Melee1/CombatIdle/Throw/DeathF/Crouch` 实机截图核验；手玩验收口径见 [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md)，证据回收用 `Scripts/collect_playtest_log.bat`。
+> **2026-12-07 动画全量替换**：弃用 Manny 动画内容，改由 `Scripts/Assets/anim_pipeline/` 把 Mixamo FBX 合并为 Y Bot GLB 后导入并重定向；`ATCCharacterBase` 新增 0.1s 移动状态机（探索四向走/跑、潜行、战斗持械/弩手瞄准）、回合机动作事件驱动的 14 类动作映射、受击分级/死亡定格/起身、低模武器挂件。详见 [docs/07_角色动画体系.md](docs/07_角色动画体系.md)。
 > **2026-12-04~05 实机反馈闭环（13 项）**：表现层改为真实粒子 + 伤害跳字 + 命中顿帧 + 镜头跟随/震屏；远程不再替玩家冲锋、动画禁根运动 + 格心锚定、借机攻击（含单格移动）、状态回合到期（倒地会起身）、受击特效强制回收、UI 输入遮罩、右键单位观察、战况日志记录具体动作、敌我角色种子表统一。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `D:\UnrealEngine\UE_5.6`（`F:` 布局已于 2026-12-02 移除，见 §5.3），详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
-> **更新日期**：2026-12-06
+> **更新日期**：2026-12-07
 
 ---
 
 ## 一、文档体系总览（唯一信源索引）
 
-本体系已将前期复盘经验、开工避坑清单与项目开发规划整合为 **6 份现行核心规范 + 1 份手玩验收检查单 + 1 份只读历史归档**。下级 Agent 与人类开发者一律以 `docs/01` ~ `docs/06` 与 `docs/M2_手玩检查单.md` 为准，**严禁将 `Z_参考归档` 中的 CausalWorld 业务架构直接套用于本项目**。
+本体系已将前期复盘经验、开工避坑清单与项目开发规划整合为 **7 份现行核心规范 + 1 份手玩验收检查单 + 1 份只读历史归档**。下级 Agent 与人类开发者一律以 `docs/01` ~ `docs/07` 与 `docs/M2_手玩检查单.md` 为准，**严禁将 `Z_参考归档` 中的 CausalWorld 业务架构直接套用于本项目**。
 
 | 编号 | 文档路径 | 定位与职责 | 核心读者 |
 |---|---|---|---|
@@ -22,6 +23,7 @@
 | **04** | [docs/04_场景设计与Agent关卡开发指南.md](docs/04_场景设计与Agent关卡开发指南.md) | 网格对齐空间规范、高低差/掩体/屋顶遮挡、多人出生点、Agent Editor Python 烘焙流水线与一致性巡检 | 关卡 Agent、策划、QA |
 | **05** | [docs/05_工程规范与避坑检查清单.md](docs/05_工程规范与避坑检查清单.md) | 本地环境 Gate 0–4 检查单、C++/输入/UI/动画/脚本/双闭环测试规范、症状速查与代码评审红线 | 全员、Code Reviewer |
 | **06** | [docs/06_里程碑Roadmap与Agent分发规约.md](docs/06_里程碑Roadmap与Agent分发规约.md) | M0→M5 里程碑路线（先垂直切片后横向铺系统）、可验证验收标准、下级 Agent 任务分发包模板 | 指挥者、QA |
+| **07** | [docs/07_角色动画体系.md](docs/07_角色动画体系.md) | Mixamo FBX→GLB→重定向管线、32 槽位表、移动状态机、动作映射、武器代理、动画验证与已知限制 | 动画/角色 Agent、QA |
 | **M2** | [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md) | 5 分钟双路线手玩检查单：准备 → 车卡 → 社交路线 → 战斗路线 → 面板走查 → 日志回收（含判废条件） | 指挥者、QA |
 | **Z** | [docs/Z_参考归档/CausalWorld复盘_UE工程开发与本地环境经验.md](docs/Z_参考归档/CausalWorld复盘_UE工程开发与本地环境经验.md) | 历史参考归档：仅用于查证本机环境踩坑根因；其中 CausalWorld 专属业务方案（如单写者反 GAS、7-Slot、纯徒手等）**不适用本项目** | 仅故障溯源查阅 |
 
@@ -108,7 +110,7 @@
 * **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` PASS。
 * **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行。
 * **M2 / M3 核心重构已交付**：
-  * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（34 Actor / 运行时烘焙 **200** 战斗格，2026-12-03 实测 / 4 出生点 / 6 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
+  * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（**139 Actor**（2026-12-06 环境换装后；12-03 白盒时为 34）/ 运行时烘焙 **200** 战斗格，2026-12-03 实测 / 4 出生点 / 7 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
   * **战斗规则与前后台重构**：
     * 补齐 GAS `UTCDamageExecution` (`ExecCalc`)、`UTCGE_Damage_Instant`、`UTCGE_Healing_Instant` 与 UE 5.6 `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Bless`/`Burning`/`Dodging`/`Disengaged`/`Prone`/`HighGround`），`UTCAttributeSet` 支持 `TempHealth` 优先吸收伤害与 `Dash` 移动上限翻倍；
     * 新增 `UTCCombatActionCatalog`（13 个动作与法术（**现为 14，新增 `PoisonBomb`**）：`Attack`、`RangedAttack`、`PowerStrike`、`Shove`、`SacredFlame`、`CureWounds`、`HealingWord`、`Bless`、`FireBomb` 1 格 AoE、`UsePotion`、`Dash`、`Disengage`、`Dodge`）及 `UTCItemCatalog`（14 件物品与装备系统：武器/护甲/盾牌/饰品自动重算 AC 与武器骰），并实现全 5e 优势/劣势抵消、高地 `+2`、半/3/4/全掩体、祝福 `+1d4` 与燃烧 `1d4` 回合初结算；
@@ -167,7 +169,7 @@
   * **中毒状态补玩法来源（G7-d 之二）**：`State.Condition.Poisoned` 此前只有 GE 定义、仅回归用例施加；新增投掷消耗品 **蛇涎毒瓶**（`Bomb_PoisonVial` → 动作 `PoisonBomb`，6 格射程 / 1 格 AoE，范围内单位 DC 13 体质豁免，失败受 `1d4` 毒素伤害并中毒 2 轮），与烈火瓶共用一条投掷管线（取格、预览、落点表现），毒瓶走毒绿拖尾；豁免与伤害均派生自"存档种子 → 动作种子 → 目标级子种子（`Save`/`Dmg`）"，不混入墙钟时间。
   * **死代码清理（G7-e）**：删除从未被施加的 `UTCGE_Cover_Half` / `UTCGE_Cover_ThreeQuarters`、零引用的 `UTCPassiveDirector`、`FTCGridPathFilter::bAllowFall`、`FTCGridPathResult::OpportunityAttackCells`；**`OnPlayerHUDDirty` 经核实仍被 `ATCGameMode` 订阅，保留**（审计清单里的这条是误判）。
   * **全量复验（G7-f）**：`Scripts/build.bat` → `Result: Succeeded`；`Run_Regression.bat` → SUDS Lint **0 错误 0 警告**、`Status=PASS` / `SuiteCount=11` / `FailureCount=0`；`Run_Visual_Probes.bat` → 退出码 0、`ShotCount=6`、均值 **157.8~190.7** 全部过门禁；`Saved/TheChiBaCity/SaveGames` 无测试残留。
-  * **出口区视觉盲区补位（2026-12-06 晚）**：旧 6 机位全对着码头中央/高台，出口与围栏从未入镜。新增 `Probe_07_ExitGate`——门扇是"X 向 20cm 厚、Y 向 200cm 宽"的板、正面朝西，斜角只能看到 20cm 侧边（第一版栽在这），最终改为从西侧正面平视，一帧内同时读到门扇、双侧门柱、门后围栏与出口空地；烘焙机位断言同步提到 **≥ 7**，实测 `ShotCount=7`、均值 **154~191** 全过门禁。
+  * **出口区视觉盲区补位（2026-12-06 晚）**：旧 6 机位全对着码头中央/高台，出口与围栏从未入镜。新增 `Probe_07_ExitGate`——门扇是"X 向 20cm 厚、Y 向 200cm 宽"的板、正面朝西，斜角只能看到 20cm 侧边（第一版栽在这），最终改为从西侧正面平视，一帧内同时读到门扇、双侧门柱、门后围栏与出口空地；烘焙机位断言同步提到 **≥ 7**，实测 `ShotCount=7`、均值 **154~191**（12-06 当时；12-07 黄昏调色后为 97.7~123.2）全过门禁。
   * **网格/场景搭建模式整改（2026-12-06）**：新增 `-TCGridAudit` 审计通道（导出 `Saved/GridAudit.csv`：每格坐标/层/格面/可走/困难/占格/阻挡 Actor），用真实数据定位出三类"摆放与网格不同拍"的问题并修正：
     * **箱子附近一片空白**：旧掩体摆在格线交点（`-300,±450`），120cm 的箱子离四个格心都只有 75cm，「格心 ±60」探测盒同时盖住 2×2 格心 → 一箱判死 4 格；改为对齐格心（`-225,±525`）后一箱只占 1 格。
     * **楼梯格子覆盖错乱**：旧台阶 60cm 宽 × 4 级，与 150cm 格不同拍，只有 2 个踏面落在格心（Z=45/135）、Z=90/180 不存在；改为「一格一阶」：踏面 150cm、阶高 45cm（≤60 直接跨步），四阶各 2 格，第 4 阶与高台 200cm 差 20cm。
@@ -177,7 +179,7 @@
   * **对话优先的交互（2026-12-06）**：点 NPC 直接进对话，不再先弹"交谈/扒窃/进入战斗"三选一——三条路各有去处：**扒窃**写成对话内选项「趁他絮叨，手悄悄探向他的腰带」（复用角色自身的巧手 vs 被动察觉规则，首犯升警戒、再犯入战，与菜单动作同一套逻辑，不会出现"对话能偷、菜单偷不到"）；**动手**仍由红色威胁检定承载（失败即开战）；**无对话脚本的对象**（箱子/尸体/门）继续走动词菜单兜底。`.sud` Linter 白名单同步登记 `TC_Pickpocket`。
   * **开场车卡（2026-12-06，第八轮后口径）**：关卡开始前弹「创建你的调查员」——**职业卡按 `GetAllClasses()` 的条数铺开**（内置 < `DT_Classes.csv` < `DA_ClassRoster`；当前资产 3 条：战士/游荡者/牧师，加数据即加卡，不再硬编码三张）、**六维在职业模板上做 4 点自由加点**（8–18，实时显示剩余与基础差值）、「名牌字」编辑、**右侧实时预览该配置的开局技能栏**（`AbilityIds` 顺序=槽位顺序，未定义动作标红）；确认后写入角色卡并**延后初始化**角色，结果最高优先级覆盖 CSV/资产并随存档持久化（`PlayerCard`），读档仍是所选职业。无头回归/探针/`-TCDemoSkipCreation` 自动跳过；`-TCDemoCreate=Cleric` 自动确认供截图核验。
   * **角色卡数据化（2026-12-06）**：把"按 EntityId 写死 if/else"的角色初始化全部搬到数据层——六维、熟练技能、装备栏、初始物资、可用动作集、散标签、对话接线、阵营。三条通道按优先级合并：**代码内置表 < `Content/Data/DT_Characters.csv` < `/Game/Data/DA_CharacterRoster`**，资产/CSV 缺失时自动回退内置表（回归与无资产新检出都不依赖外部文件）。`DT_Classes.csv` 现提供 3 条职业（战士/游荡者/牧师），车卡按条数铺卡、加数据即加卡；`VS_RulesIntegrity` 用"只存在于 CSV 的 `FactionTagName=Enemy`"自证通道真的生效，而不是静默回退。
-  * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，并**从 `Config/DefaultEngine.ini` 移除 `SecurityToken`**（历史提交中的旧值视为已泄露并作废；此前只做"换新值"并未真正清理）。
+  * **关闭 AndroidFileServer（2026-12-06）**：本项目不走 Android 打包，`bEnablePlugin` 改 `False`、`bAllowNetworkConnection` 改 `False`，`SecurityToken` 已换成新值（旧值 `D569...` 视为已泄露）。**说明**：`Config/DefaultEngine.ini` 里该键仍会被编辑器自动写回，但插件关闭、不监听网络，token 不参与运行；后续可评估把整段配置移到本地 `Saved/Config` 或直接删键。
 * **2026-12-06 第五轮（全界面视觉统一改版）**：
   * **设计语言落到代码**：`TCUIStyle` 重写为"深水档案盒"——近黑蓝底、1px 发丝边、只在结构线（标题下 / 选中项左 / 分区之间）用暖金；新增 `Font(字号,粗细,字距)` 统一字体入口、`MakeSectionLabel`（小字大写感 + 右侧发丝线 + 尾注）、`MakeKeycap`（键位小方块）、`MakePrimaryButton` / `MakeGhostButton`、四态按钮刷子（`GetRowButtonStyle`）与四角短角标；`MakePanel` / `MakeHeaderBar` / `MakePill` / `MakeHPBar` / `MakeActionCard` 全部按新规范重做——**所有既有面板（背包 / 角色表 / 日志 / 拾取 / 暂停 / 观察 / 通关 / 车卡）自动继承新外观**，不再各自一套色块。
   * **对话控制台二次重做**：1480 宽贴底带；顶栏 52×52 双框徽标 + 20pt 姓名 + 加字距注脚 + 键位「Esc」与幽灵按钮；正文区左「叙事」（历史低对比 11pt / 当前台词 20pt 粗体 + 金条 + 宽内边距）右「回应」（44px 行高、24px 序号方牌、尾部技能/DC/成功率/红检定标签、行尾箭头）；检定拆解改为"标签—数值"横带 + 构成一行；无分支时金色主按钮「继续」+ Space 键位提示；底栏协助/神导带状态点。**去掉写死的"码头警岗"场景副标题**（改为通用「交谈 · 第 N 句」）。
@@ -343,7 +345,8 @@ TheChiBaCity/
 | 特效强制回收 | `-TCDemoImpact` / `-TCDemoFireBomb` | `[VFXAudit] 特效触发 3.6s 后，场上残留粒子宿主：0`；`FireBombCheck`（火焰）→ `FireBombGone`（6s 后无残留） |
 | 头顶血条跟随治疗 | 代码路径 | `Health/TempHealth/MaxHealth` 属性变化即刷新铭牌（伤害、治疗、复活同一入口） |
 | 网格审计 | `-TCGridAudit` + `Saved/GridAudit.csv` | 200 格 / 192 可走 / 8 不可走（1 掩体=1 格）/ 四阶楼梯各 2 格 / 无道具顶面格；修正前 28 格不可走、楼梯仅 2 个踏面、出口自挡 2 格 |
-| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **154~191**（区间 `[12,210]`）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
+| 视觉探针 | `Run_Visual_Probes.bat` | 退出码 0，7 张图 `Probe_01~07.png` 落盘 `Saved/Screenshots/L_VS_DockyardGate/`；亮度门禁 `Probe_Summary.json` → `Status=PASS`、`ShotCount=7`、`FailureCount=0`，均值 **97.7~123.2**（黄昏调色后；区间 `[12,210]`；12-06 未调色时为 154~191）；`Probe_07_ExitGate` 正面平视门面，覆盖门扇/双侧门柱/门后围栏与出口空地 |
+| 角色动画 | `-game ... -TCDemoAnim=<Slot>` + 日志 `[Anim] <Entity> -> <Slot>` | 5×32=160 个 `<Key>_TC_<Slot>`；Hips 高度 待机 ~99cm / 重击 73~80cm / 死亡 82~87cm；`Melee1/CombatIdle/Throw/DeathF/Crouch` 截图核验；探索/战斗/潜行状态切换日志正确 |
 | 角色全量换装（2026-12-06） | `prepare_mixamo_glb.py` → `import_characters.py` → `retarget_anims.py` + 回归/探针 | 烘焙 GLB 根 `Armature` 的 0.01 缩放后，五人网格身高 **170~195cm**、脚底 `foot_z≈0`；重定向 **5×37** 资产、5 套 ABP 校验通过；无头回归 **11/11**、视觉探针 **7/7**（无粉色面片/退化骨骼）；`Scale3D is (nearly) zero` 与 `skinned mesh is not root` 警告归零 |
 | 环境全量换装（2026-12-06） | `import_causalworld.py` → `bake_vs_dockyard.py` + 回归/探针 | 34 个 CausalWorld GLB/glTF 入库（石墙/石板/栈道/箱桶/矮墙/门/吊灯/桌椅/红蓝旗帜/枯树）；掩体保留碰撞代理盒、视觉换 CausalWorld 网格；探针 **7/7** PASS（黄昏调色均值 120~170），回归 **11/11**，网格 200 格 / 困难 9 / 实体 9 / 出生点 4 / 探针 7 与换装前一致 |
 | 困难地形（2026-12-06） | `bake_vs_dockyard.py` + 回归 | 关卡烘焙 **200** 格不变、困难地形 **9 格**；`VS_NavMeshToGridAntiWallSnap` 新增断言：进入困难格代价 `10 → 20`、15 单位预算够不到、20 单位刚好够；`VS_LevelBakeAndGridCoverage` 新增"困难格 ≥ 6"接线断言 |
@@ -354,7 +357,7 @@ TheChiBaCity/
 
 ### 6.2 已知限制（当前版本）
 
-1. **角色与动画**：已全量换装 Mixamo 五人（Vanguard / Akai / Medea / Big Vegas / Ty），但动画内容仍是 UE Manny 动画的重定向副本；DevAsset 的 2317 条原生 Mixamo FBX 动画受 UE 5.6 Interchange FBX 管线限制尚未入库（需 Blender 转换或在编辑器手工导入）；暂缺武器/法术手部装备模型与专属施法/投掷蒙太奇；阵营区分色（玩家蓝 / 守卫红）在 Mixamo 角色上暂时丢失，仅靠模型区分。
+1. **角色与动画**：已全量换装 Mixamo 五人（Vanguard / Akai / Medea / Big Vegas / Ty），**动画已从"UE Manny 重定向副本"替换为 32 段原生 Mixamo 动作**（160 个 AnimSequence，管线见 [docs/07](docs/07_角色动画体系.md)）；仍缺按武器区分的动作树（长剑/匕首/钉头锤共用单手套）、弩手专用弩射击（暂用弓动作）、盾牌网格、专用饮药/受击方向；原生 2317 条 FBX 无法直导，需继续走"挑段 → GLB 合并 → 重定向"；阵营区分色（玩家蓝 / 守卫红）在 Mixamo 角色上暂时丢失，仅靠模型区分。
 2. **联机未验证**：代码路径已按 Listen Server 权威与 `AssignedPlayerIndex` 归属校验实现（单人 `NM_Standalone` 允许 P0 代控小队队友），未做 2 人 PIE 冒烟。
 3. **批处理脚本必须纯 ASCII**：`cmd` 按 OEM 码页解析 `.bat`，UTF-8/GBK 中文会被拆断并误判为重定向；`Scripts/*.bat` 已统一为纯 ASCII 英文输出；根目录交互入口 `Run_*.bat` 保留中文提示时固定 `chcp 65001` + UTF-8，两者**不得在同一文件混用代码页**。
 4. **先攻条与小队卡数值已同源（2026-12-03 复核关闭）**：两处均读同一个 `FTCCombatUnitHUDInfo`（`TCHUDOverlayWidget.cpp` 中 `Unit.Health` / `Unit.ArmorClass`），且 `RefreshFromSubsystem` 一次性重建全部容器，不存在两套缓存；`-TCDemoCombat` 截图实测先攻条与小队卡均为 `22/22 AC14`、`20/20 AC16`，原 🟡 待修项关闭。
@@ -395,6 +398,9 @@ TheChiBaCity/
 | 2026-12-06 | **剩余三面板结构化**：搜刮改表格式（行内拿取 + 页脚全部拿取）、单位观察改「数值格+状态 / 能力·装备·物资」、通关结算改「路线分支 / 统计表」；新增 `-TCDemoLoot`。验收：编译 Succeeded、回归 11/11、2 张截图核验；通关结算待手玩流程核验 | README |
 | 2026-12-06 | **M2 手玩验收配套**：`docs/M2_手玩检查单.md`（准备/车卡/社交路线/战斗路线/面板走查/日志回收，含判废条件）+ `Scripts/collect_playtest_log.bat`（一键收 Logs/摘要/探针图，规避 WMIC 黑名单与码页问题）+ `-TCDemoLevelComplete` 布局核验入口 | README/05 |
 | 2026-12-06 | **HUD 资源条规格化**：回合经济改 5 个同规格资源片（移动/主/附赠/反应/一环，左语义条+标签+数值），与操作按钮之间加竖分隔；补 HUD 的 `LOCTEXT_NAMESPACE`。验收：编译 Succeeded、回归 11/11、战斗 HUD 截图核验 | README |
+| 2026-12-07 | **动画全量替换（Mixamo 32 段 × 5 角色）**：新增 `Scripts/Assets/anim_pipeline/`（FBX→单 GLB→导入→IK 重定向），产出 160 个 `<Key>_TC_<Slot>`；`ATCCharacterBase` 加 0.1s 移动状态机（四向走/跑/潜行/战斗持械/弩手瞄准）、回合机 `OnCombatActionPerformed` 动作映射、受击分级/死亡定格/起身、低模武器挂件；新增 `-TCDemoAnim` 近景核验入口与 `docs/07`。验收：编译 Succeeded、回归 11/11、探针 7/7、Hips 高度与动作截图核验 | README/02/03/05/06/07 |
+| 2026-12-07 | **动画管线踩坑固化**：纯骨骼 FBX 无法直导；Y Bot 载体必须删重复骨架（否则轨道带哈希不绑定）；root scale 0.01；清 `RetargetSourceAsset` 才能保存；IK Rig 必须重建绑定否则 `IKRetargetProcessor:1614` 断言；单角色重定向约 4~5 分钟，建议分 5 次跑 | docs/07 |
+
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。
 2. 模块数量、回归套件数、Actor 数、亮度区间等**数字只在 README §5.5 / §6.1 定义一次**，其余文档引用不重复写死。

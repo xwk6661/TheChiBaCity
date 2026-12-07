@@ -3,6 +3,10 @@
 #include "TCGameMode.h"
 #include "TCPartyCharacter.h"
 #include "TCPlayerController.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "TCCharacterCreationSubsystem.h"
 #include "TCCharacterRoster.h"
 #include "TCItemCatalog.h"
@@ -887,6 +891,73 @@ void ATCGameMode::BeginPlay()
 		{
 			FScreenshotRequest::RequestScreenshot(TEXT("InspectCheck"), true, false);
 		}, 3.2f, false);
+	}
+
+	// 动画核验入口：-TCDemoAnim=Melee1 直接给主角播一个 Mixamo 槽位并抓图
+	// （用来肉眼确认重定向后的动作姿态/武器架势，不参与玩法结算）
+	FString DemoAnimName;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TCDemoAnim="), DemoAnimName))
+	{
+		FTimerHandle DemoAnimTimer;
+		World->GetTimerManager().SetTimer(DemoAnimTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World), DemoAnimName]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCCharacterRegistrySubsystem* Registry = W ? W->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+			ATCCharacterBase* Party = Registry
+				? Cast<ATCCharacterBase>(Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Investigator"))))
+				: nullptr;
+			if (Party)
+			{
+				// 拉近角色自带相机臂：沿用真实游戏视角看武器挂点与动作细节
+				if (USpringArmComponent* Boom = Party->FindComponentByClass<USpringArmComponent>())
+				{
+					Boom->TargetArmLength = 420.f;
+					Boom->SetRelativeRotation(FRotator(-38.f, 0.f, 0.f));
+				}
+				const bool bHold = DemoAnimName.Contains(TEXT("Death"));
+				if (Party->MainHandProp)
+				{
+					Party->MainHandProp->SetVisibility(true, true);
+				}
+				if (Party->OffHandProp)
+				{
+					Party->OffHandProp->SetVisibility(true, true);
+				}
+				Party->PlayAnimSlot(FName(*DemoAnimName), 1.f, false, bHold);
+			}
+		}, 3.0f, false);
+
+		FTimerHandle DemoAnimShotTimer;
+		World->GetTimerManager().SetTimer(DemoAnimShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("AnimCheck"), true, false);
+		}, 3.55f, false);
+	}
+
+	// 动作动画映射核验入口：-TCDemoAction=Dodge 让当前行动者提交一个真实提案
+	FString DemoActionId;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TCDemoAction="), DemoActionId))
+	{
+		FTimerHandle DemoActionTimer;
+		World->GetTimerManager().SetTimer(DemoActionTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World), DemoActionId]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCTurnManagerSubsystem* TurnManager = W ? W->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+			if (!TurnManager || !TurnManager->IsInCombat())
+			{
+				return;
+			}
+			const FTCEntityId ActiveId = TurnManager->GetActiveEntityId();
+			if (!ActiveId.IsValid())
+			{
+				return;
+			}
+			FTCCombatActionProposal Proposal;
+			Proposal.ActorId = ActiveId;
+			Proposal.AbilityId = FName(*DemoActionId);
+			Proposal.TargetEntityId = FTCEntityId::FromString(TEXT("NPC_DockGuard_01"));
+			TurnManager->SubmitProposal(Proposal, 0);
+		}, 4.0f, false);
 	}
 
 	// 受击特效时长核验入口：-TCDemoImpact 命中瞬间与 3.6s 后各抓一帧，并审计残留粒子宿主

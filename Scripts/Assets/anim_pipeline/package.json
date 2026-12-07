@@ -1,0 +1,11 @@
+{
+  "name": "tc-mixamo-anim-pipeline",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build_mixamo_anim_glb.mjs"
+  },
+  "dependencies": {
+    "three": "^0.160.0"
+  }
+}

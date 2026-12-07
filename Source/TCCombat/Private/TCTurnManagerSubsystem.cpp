@@ -2385,6 +2385,8 @@ int32 UTCTurnManagerSubsystem::PerformOpportunityAttacks(const FTCEntityId& Move
 		ReactorASC->ClearPendingCombatTarget();
 		ReactorAttrs->SetReactionPoints(0.f);
 		++Performed;
+		// 借机攻击不是玩家提案，单独广播给表现层播攻击动画
+		OnCombatActionPerformed.Broadcast(ReactorId, FName(TEXT("Attack")));
 
 		// 命中表现由 HandleWorldEventFeedback 统一排队（挥击 -> 0.16s 火花/跳字），这里不画调试连线
 		UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] 借机攻击：%s 截击脱离的 %s"), *ReactorId.ToString(), *MoverId.ToString());
@@ -2521,6 +2523,7 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	if (bHandled)
 	{
 		LogCombatAction(Entry, Proposal.AbilityId, Proposal.TargetEntityId);
+		OnCombatActionPerformed.Broadcast(Entry.EntityId, Proposal.AbilityId);
 	}
 	return bHandled;
 }

@@ -87,6 +87,7 @@
 * **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**把 14 个动作从 `if` 链迁移到 `UTCAbilityDataAsset` 数据驱动**（新增动作不再改回合机）。
 * **验收标准**：
   - [x] **核心战斗 ExecCalc、14 个战斗动作法术（新增毒瓶 `PoisonBomb`）、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` / `VS_RulesIntegrity` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
+  - [x] **角色动画全量替换（2026-12-07）**：32 段 Mixamo 动作 × 5 角色（160 个 AnimSequence）；探索四向走/跑、潜行、战斗持械/弩手瞄准、14 类动作映射、受击分级/死亡定格/起身；Hips 高度与 `-TCDemoAnim` 抓图核验；回归 11/11、探针 7/7。详见 [07_角色动画体系.md](07_角色动画体系.md)；
   - [x] **表现层与交互**：烈火瓶抛掷/爆炸、命中/治疗占位特效；对话历史与检定拆解、离开入口；背包装备标记与负重条（2026-12-03 夜间）；
   - [ ] 动作定义迁移到 `UTCAbilityDataAsset`（当前仍是 `TryHandleSpellOrUtilityProposal` 内 `if` 链，新增第 14 个动作要改 3 处）；
   - [ ] 全职业 Lv1–5 成长树、10+ 剩余控制状态（`Blinded`/`Paralyzed`/`Restrained` 等）与短/长休机制补全后完成 Gate 3 封板。

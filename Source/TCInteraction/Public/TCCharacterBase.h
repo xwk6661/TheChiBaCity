@@ -143,6 +143,22 @@ public:
 	UFUNCTION()
 	void HandleCombatMoveAnim(bool bMoving);
 
+	// ---- Mixamo 统一动画槽位（/Game/Characters/Mixamo/<Key>/Anims/<Key>_TC_<Slot>） ----
+
+	/** 解析当前外观的某个动画槽位（资产缺失返回 nullptr；Default 档案不使用 Mixamo 槽位） */
+	UAnimSequence* LoadAnimSlot(FName Slot) const;
+
+	/** 当前外观是否有完整的 Mixamo 动画库（决定走新状态机还是旧 Manny 回退） */
+	bool HasMixamoAnimBank() const;
+
+	/**
+	 * 播放一个 Mixamo 槽位动画。
+	 * @param bLoop          循环播放（Idle/Walk 等移动态）
+	 * @param bHoldLastFrame 定格在最后一帧（死亡），走单节点播放
+	 * @return 创建的动态蒙太奇（bHoldLastFrame 或资产缺失时为 nullptr）
+	 */
+	UAnimMontage* PlayAnimSlot(FName Slot, float PlayRate = 1.f, bool bLoop = false, bool bHoldLastFrame = false);
+
 	/** 攻击动作轮换序号：连续攻击不再永远同一个空手直拳 */
 	int32 AttackAnimCycle = 0;
 
@@ -154,6 +170,29 @@ public:
 	TObjectPtr<UAnimMontage> CombatMoveMontage;
 
 	bool bCombatMoveAnimActive = false;
+
+	/** 当前移动循环蒙太奇（Mixamo 状态机） */
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> LocomotionMontage;
+
+	/** 当前一次性动作蒙太奇（攻击/施法/受击）；播放期间不切移动循环 */
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> ActionMontage;
+
+	/** 当前循环槽位名，避免每帧重播 */
+	FName CurrentLocomotionSlot;
+
+	/** 0.1s 心跳，替代 Actor Tick（角色基类保持 0-Tick） */
+	FTimerHandle AnimStateTimer;
+
+	/** 当前外观有完整 Mixamo 动画库（否则走旧 Manny ABP/资产回退） */
+	bool bMixamoAnimBank = false;
+
+	/** 近战三连击轮换序号（Mixamo 槽位） */
+	int32 MixamoMeleeCycle = 0;
+
+	/** 死亡动画已接管表现（阻止移动循环覆盖尸体姿态） */
+	bool bDeadAnimState = false;
 
 	/**
 	 * 禁用动画根运动（幂等）。
@@ -169,6 +208,15 @@ public:
 
 	/** 根据当前装备栏（护甲/盾牌/饰品）重算并同步 AttributeSet::ArmorClass */
 	void SyncArmorClassFromEquipment();
+
+	/** 低多边形武器挂件：按装备主手/副手把代理网格挂到 Mixamo 手骨（无武器资产时的占位） */
+	void RefreshWeaponVisuals();
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Weapon")
+	TObjectPtr<UStaticMeshComponent> MainHandProp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TC|Weapon")
+	TObjectPtr<UStaticMeshComponent> OffHandProp;
 
 protected:
 	/** 生成时灌入 5e 属性基值（M2 由 DataTable 驱动） */
@@ -202,6 +250,28 @@ protected:
 
 	/** 播放攻击/受击/死亡动作（缺骨骼资产时安全跳过） */
 	void PlayCombatAnimAsset(const TCHAR* AssetPath, bool bFreezeFinalPose = false);
+
+	/** 状态机心跳：按速度/姿态/战斗态选移动动画并循环播放（仅 Mixamo 档案） */
+	void TickAnimState();
+
+	/** 重算并切换移动循环动画（bForce=true 时即使槽位相同也重播） */
+	void RefreshLocomotionAnim(bool bForce = false);
+
+	/** 根据局部速度/战斗态/潜行态选择移动槽位 */
+	FName ResolveLocomotionSlot(float Speed2D, const FVector& LocalVelocity, bool bCombat, bool bCrouched, bool bRanged) const;
+
+	/** 动作蒙太奇结束/被中断：清空动作态并恢复移动循环 */
+	UFUNCTION()
+	void HandleActionMontageEnded(UAnimMontage* Montage, bool bInterrupted);
+
+	/** 回合机广播的动作已受理：按 AbilityId 选播攻击/施法/投掷/闪避动画 */
+	void HandleCombatActionPerformed(FTCEntityId ActorId, FName AbilityId);
+
+	/** 绑定当前 AnimInstance 的蒙太奇结束回调（换模型后需重绑） */
+	void BindAnimInstanceEvents();
+
+	/** 当前 AnimInstance（Mesh 为空时返回 nullptr） */
+	UAnimInstance* GetAnimInstanceForPlayback() const;
 
 	/** 按潜行状态切换移动动画蓝图（站立 ABP_Unarmed <-> 蹲伏 ABP_Crouch） */
 	void UpdateLocomotionAnimInstance();
