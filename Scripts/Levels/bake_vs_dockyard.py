@@ -15,6 +15,9 @@
 # ============================================================================
 
 import math
+import os
+import time
+
 import unreal
 
 LEVEL_PATH = "/Game/Maps/L_VS_DockyardGate"
@@ -53,6 +56,9 @@ MESH_WALL_400 = "/Game/StarterContent/Architecture/Wall_400x300.Wall_400x300"
 # 资产路径固定为 /Game/Environment/CausalWorld/<Category>/<Name>/StaticMeshes/<Mesh>
 # ---------------------------------------------------------------------------
 CW_ROOT = "/Game/Environment/CausalWorld"
+# CausalWorld 的 1k 黄昏 HDRI（Interchange 已导入为 TextureCube，可直接做 SkyLight cubemap）
+HDRI_CUBEMAP = (CW_ROOT + "/Lighting/HDRI_Abbey_Dusk_Kloppenheim02_1k/"
+                "HDRI_Abbey_Dusk_Kloppenheim02_1k.HDRI_Abbey_Dusk_Kloppenheim02_1k")
 
 
 def cw(category, name, mesh=None):
@@ -148,21 +154,169 @@ for _key, _path in CW.items():
 
 
 def mesh_material(mesh_path):
-    """取静态网格第 0 槽材质，用于给白盒碰撞体套用 CausalWorld 材质。"""
+    """取静态网格第 0 槽材质，用于给白盒碰撞体套用 CausalWorld 材质 / 做分级子实例。
+
+    注意：UStaticMesh 的槽位属性叫 `static_materials`（FStaticMaterial）；`materials` 是
+    USkeletalMesh 的。2026-12-07 踩坑：这里只写了 `materials`，一直静默返回 None，
+    于是 (a) 地面底板/木桩退回 StarterContent 材质，(b) 全部 CW 装饰件的分级材质都没生成，
+    木材"浅粉"看起来像没改过——排查时先怀疑这条。
+    """
     mesh = load_opt(mesh_path)
     if not mesh:
         return None
-    try:
-        mats = mesh.get_editor_property("materials")
-        if mats:
-            return mats[0].get_editor_property("material_interface")
-    except Exception:
-        pass
+    for prop in ("static_materials", "materials"):
+        try:
+            mats = mesh.get_editor_property(prop)
+        except Exception:
+            continue
+        if not mats:
+            continue
+        for mat in mats:
+            try:
+                mi = mat.get_editor_property("material_interface")
+            except Exception:
+                mi = None
+            if mi:
+                return mi
     return None
 
 
 _mat_cw_stone = mesh_material(CW["floor_tile"]) or _mat_cobble
 _mat_cw_wood = mesh_material(CW["floor_wood_dark"]) or _mat_wood_deck
+
+# ---------------------------------------------------------------------------
+# 调色板分级（2026-12-07 风格微调）
+#
+# Interchange 导入的 GLB 材质全部派生自 /InterchangeAssets/gltf/MaterialInstances/MI_Default_Opaque，
+# 每个网格自带的 MIC 都继承 BaseColorFactor / RoughnessFactor —— 所以可以给每个网格材质挂一个
+# "分级子实例"，只改系数、不碰共享母材质与贴图（可逆、可重跑、不动导入产物）。
+#
+# 为什么要分级：16-bit 调色板本身偏亮，木材在 PPV 去饱和后呈"浅粉"（高台木栈道、侧门木板最明显）。
+# 做法是按材质族乘一个偏暖的压暗系数并抬高粗糙度（高光收敛后粉感消失）。
+# 光源件（灯笼/火把/蜡烛）与阵营旗（红/蓝编码）禁改，否则会破坏发光与队伍识别。
+# ---------------------------------------------------------------------------
+GRADED_DIR = "/Game/Environment/CausalWorld/_Graded"
+
+# 只压 BaseColorFactor，不动 RoughnessFactor。
+# 2026-12-07 实测：把粗糙度从 0.45 抬到 0.94 会把表面高光sheen 抹掉，暴露出 16-bit 调色板
+# 贴图本身的"彩虹色带"（同材质的相邻砖块取自色板的不同色阶），画面反而更乱。
+# 结论：原材质的"浅粉"有一半来自强高光反射（黄昏天光 + 低粗糙度），所以压色 + 降天光即可，
+# 粗糙度保持导入值。
+GRADE_WOOD = dict(base=(0.55, 0.45, 0.37, 1.0), roughness=0.85)
+GRADE_STONE = dict(base=(0.72, 0.70, 0.66, 1.0))
+
+GRADE_FAMILY = {}
+for _key in ("wall", "wall_half", "barrier", "barrier_half", "pillar",
+             "floor_tile", "floor_broken", "floor_weeds", "rubble"):
+    GRADE_FAMILY[_key] = "Stone"
+for _key in ("floor_wood", "floor_wood_dark", "gate", "box_large", "box_small",
+             "box_stacked", "crates", "barrel", "barrel_large", "keg",
+             "table", "chair", "stool", "shelf", "tree"):
+    GRADE_FAMILY[_key] = "Wood"
+
+# 发光件与阵营编码件不参与分级
+SKIP_GRADE = {"banner_red", "banner_blue", "torch", "candle", "lantern_hang", "lantern_stand"}
+
+_graded_cache = {}
+
+
+def ensure_mic(asset_name, parent, vec_params=None, scalar_params=None):
+    """幂等地建/更新一个材质实例（父材质变了就重挂父，参数每次覆盖写）。"""
+    if parent is None:
+        return None
+    path = GRADED_DIR + "/" + asset_name
+    mic = None
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        mic = unreal.EditorAssetLibrary.load_asset(path)
+    if mic is None:
+        try:
+            factory = unreal.MaterialInstanceConstantFactoryNew()
+            mic = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+                asset_name, GRADED_DIR, unreal.MaterialInstanceConstant, factory)
+        except Exception as exc:  # noqa: BLE001
+            log("[Grade] 创建材质实例失败 %s：%r" % (asset_name, exc))
+            return parent
+    if mic is None:
+        return parent
+    try:
+        if mic.get_editor_property("parent") != parent:
+            unreal.MaterialEditingLibrary.set_material_instance_parent(mic, parent)
+        # 清掉上一轮遗留的覆盖参数（例如早期版本设过 RoughnessFactor）：
+        # 否则"只压基色"的新配方会把旧粗糙度覆盖带着跑，画面无法复现。
+        try:
+            unreal.MaterialEditingLibrary.clear_all_material_instance_parameters(mic)
+        except Exception:
+            pass
+        for pname, value in (vec_params or {}).items():
+            unreal.MaterialEditingLibrary.set_material_instance_vector_parameter_value(mic, pname, value)
+        for pname, value in (scalar_params or {}).items():
+            unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(mic, pname, value)
+        unreal.MaterialEditingLibrary.update_material_instance(mic)
+        unreal.EditorAssetLibrary.save_loaded_asset(mic)
+        return mic
+    except Exception as exc:  # noqa: BLE001
+        log("[Grade] 材质实例参数写入失败 %s：%r" % (asset_name, exc))
+        return parent
+
+
+def deco_material(mesh_key):
+    """取该装饰件的分级材质（无配方/无基材时返回 None，即用网格自带材质）。"""
+    if mesh_key in SKIP_GRADE:
+        return None
+    family = GRADE_FAMILY.get(mesh_key)
+    if family is None:
+        return None
+    mesh_path = CW.get(mesh_key)
+    if not mesh_path:
+        return None
+    cached = _graded_cache.get(mesh_path)
+    if cached is not None:
+        return cached
+    base = mesh_material(mesh_path)
+    if base is None:
+        return None
+    recipe = GRADE_WOOD if family == "Wood" else GRADE_STONE
+    mesh_name = mesh_path.split("/")[-1].split(".")[0]
+    scalar = {}
+    if recipe.get("roughness") is not None:
+        scalar["RoughnessFactor"] = recipe["roughness"]
+    mic = ensure_mic("MI_%s_%s_Graded" % (mesh_name, family), base,
+                     vec_params={"BaseColorFactor": unreal.LinearColor(*recipe["base"])},
+                     scalar_params=scalar)
+    _graded_cache[mesh_path] = mic
+    return mic
+
+
+def environment_mic(asset_name, parent, vec_params=None):
+    """环境专用材质实例（海水/泥水），同一套 ensure_mic。"""
+    return ensure_mic(asset_name, parent, vec_params=vec_params)
+
+
+# create_asset 不会自动建目录，先确保分级材质目录存在（幂等）
+try:
+    unreal.EditorAssetLibrary.make_directory(GRADED_DIR)
+except Exception:
+    pass
+
+
+# 白盒（Engine Cube）不能套 CausalWorld 的调色板材质：这些贴图是"一整张图集"，
+# Cube 的 UV 是 0..1 全覆盖，会把整张色板（赤橙黄绿青蓝紫）铺在台阶/底板上——实测直接变彩虹台阶。
+# 因此白盒件仍用 StarterContent 的平面木纹/石纹（可正常平铺），CW 材质只给 CW 自己的网格用。
+_mat_cw_stone = _mat_cobble
+_mat_cw_wood = _mat_wood_deck
+
+# 远处海面在黄昏里必须是压暗的暗青，不能用 StarterContent 那套明亮"度假海"；
+# 泥泞洼地同理，换成偏浊的土褐，避免和真正的深水抢读。
+_mat_ocean_dusk = environment_mic("MI_Env_Ocean_Dusk", _mat_water, vec_params={
+    "Water Base Color": unreal.LinearColor(0.028, 0.042, 0.062, 1.0),
+    "Wave Crest Color": unreal.LinearColor(0.080, 0.105, 0.135, 1.0),
+})
+_mat_mud_puddle = environment_mic("MI_Env_MudPuddle", _mat_water, vec_params={
+    "Water Base Color": unreal.LinearColor(0.055, 0.048, 0.030, 1.0),
+    "Wave Crest Color": unreal.LinearColor(0.075, 0.068, 0.046, 1.0),
+})
+
+
 
 
 def ensure_box_collision(mesh_path):
@@ -298,6 +452,8 @@ def spawn_deco(name, mesh_key, location, yaw=0.0, target_size=None, target_heigh
         scale = unreal.Vector(k, k, k)
     bottom_offset = (b.origin.z - ext.z) * scale.z
     base_z = bottom_z if bottom_z is not None else location.z
+    if material is None:
+        material = deco_material(mesh_key)
     return spawn_prop(name, mesh, unreal.Vector(location.x, location.y, base_z - bottom_offset),
                       make_rot(yaw=yaw), scale, folder, collision="NoCollision",
                       material=material, affect_nav=False)
@@ -397,7 +553,8 @@ def build_terrain():
 
     # 环码头开阔海面（500m x 500m 消除地平线尽头截断，禁碰撞与导航）
     spawn_box("Env_Ocean_Water", unreal.Vector(0, 0, -100), (50000, 50000, 40),
-              "00_Terrain_And_Floors", material=_mat_water, collision="NoCollision", affect_nav=False)
+              "00_Terrain_And_Floors", material=_mat_ocean_dusk or _mat_water,
+              collision="NoCollision", affect_nav=False)
 
     # 码头木桩与护沿石柱（布置在可行走区域边缘外侧，不影响导航体素）
     piling_coords = [
@@ -413,7 +570,7 @@ def build_terrain():
     # 高台顶面木栈道贴片（无碰撞，脚踏面仍是下面的碰撞盒）
     if _cw_mesh.get("floor_wood"):
         for idx, (px, py) in enumerate([(850, 0), (1250, 0)]):
-            spawn_deco("Env_PlatformDeck_%02d" % idx, "floor_wood", unreal.Vector(px, py, 0),
+            spawn_deco("Env_PlatformDeck_%02d" % idx, "floor_wood_dark", unreal.Vector(px, py, 0),
                        target_size=(400.0, 400.0, 15.0), bottom_z=185.1,
                        folder="01_Elevation_And_Links")
     for idx, (px, py) in enumerate([(640, -260), (640, 260), (1460, -260), (1460, 260)]):
@@ -540,7 +697,7 @@ def build_difficult_terrain():
 
     spawn_box("Env_MudPuddle_00", unreal.Vector(puddle_center.x, puddle_center.y, 2),
               (puddle_size[0], puddle_size[1], 4), "00_Terrain_And_Floors",
-              material=_mat_water, collision="NoCollision", affect_nav=False)
+              material=_mat_mud_puddle or _mat_water, collision="NoCollision", affect_nav=False)
 
     zone = actor_subsystem.spawn_actor_from_class(CLS_DIFFICULT_ZONE,
                                                   unreal.Vector(puddle_center.x, puddle_center.y, 50),
@@ -699,14 +856,51 @@ def build_volumes_and_lighting():
     atmosphere = actor_subsystem.spawn_actor_from_class(unreal.SkyAtmosphere, unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0))
     atmosphere.set_actor_label("SkyAtmosphere")
     atmosphere.set_folder_path("03_Volumes_And_Lighting")
+    # 黄昏化：默认 Rayleign 散射把天顶压得很亮（正午蓝），远景海面因此发白。
+    # 降瑞利系数 + 略增米氏 -> 天更低更沉，配合暖色直射光形成黄昏轮廓光。
+    try:
+        atmo_comp = atmosphere.get_component_by_class(unreal.SkyAtmosphereComponent)
+        atmo_comp.set_editor_property("rayleigh_scattering_scale", 0.28)
+        atmo_comp.set_editor_property("mie_scattering_scale", 0.85)
+    except Exception as exc:  # noqa: BLE001
+        log("[Sky] SkyAtmosphere 黄昏化设置告警：%r" % exc)
 
     try:
         sky_component = sky.get_component_by_class(unreal.SkyLightComponent)
         sky_component.set_mobility(unreal.ComponentMobility.MOVABLE)
-        sky_component.set_editor_property("real_time_capture", True)
-        sky_component.set_intensity(0.35)
+        # ---- HDRI 补光（2026-12-07）----
+        # Interchange 把 CausalWorld 的 1k HDRI 直接导入成了 TextureCube（HDR 压缩、线性 sRGB），
+        # 因此可以原样交给 SkyLight 的 cubemap，用真实黄昏环境光而不是"实时捕获天空"那套纯色天光。
+        # 实时捕获会持续重算场景亮度（换装后容易整体发灰、且吃 GPU），这里改指定 cubemap。
+        use_hdri = False
+        try:
+            hdri = unreal.EditorAssetLibrary.load_asset(HDRI_CUBEMAP)
+        except Exception:
+            hdri = None
+        if hdri is not None:
+            try:
+                sky_component.set_editor_property("cubemap", hdri)
+                # 枚举名随版本变化，两种写法都试一遍；都不认就只靠 cubemap 自动推断源类型
+                for enum_name in ("SLS_SPECIFIED_CUBEMAP", "SPECIFIED_CUBEMAP"):
+                    enum_value = getattr(unreal.SkyLightSourceType, enum_name, None)
+                    if enum_value is not None:
+                        sky_component.set_editor_property("source_type", enum_value)
+                        break
+                use_hdri = True
+                log("[Sky] HDRI cubemap 已接管天光：%s" % HDRI_CUBEMAP.split("/")[-1])
+            except Exception as exc:  # noqa: BLE001
+                log("[Sky] HDRI 接入失败，回退实时捕获：%r" % exc)
+        try:
+            sky_component.set_editor_property("real_time_capture", not use_hdri)
+            # 下半球不补黑：海面与地形自身会反馈亮度，补黑会让码头边缘出现一条"漂浮"过渡
+            sky_component.set_editor_property("lower_hemisphere_is_black", False)
+            sky_component.set_intensity(0.62 if use_hdri else 0.35)
+        except Exception:
+            pass
         light_component = light.get_component_by_class(unreal.DirectionalLightComponent)
         light_component.set_intensity(3.0)
+        # 夕阳偏暖：冷色环境光（HDRI 天光）配暖直射，木石才不会一律发灰发粉
+        light_component.set_light_color(unreal.LinearColor(1.0, 0.86, 0.68, 1.0))
     except Exception:
         pass
 
@@ -716,8 +910,9 @@ def build_volumes_and_lighting():
     fog.set_folder_path("03_Volumes_And_Lighting")
     try:
         fog_comp = fog.get_component_by_class(unreal.ExponentialHeightFogComponent)
-        fog_comp.set_fog_density(0.014)
-        fog_comp.set_fog_inscattering_color(unreal.LinearColor(0.32, 0.40, 0.52, 1.0))
+        # 密度略增 + 散射色压暗（旧值 0.32/0.40/0.52 是"正午霾"，黄昏远景应更暗更青）
+        fog_comp.set_fog_density(0.022)
+        fog_comp.set_fog_inscattering_color(unreal.LinearColor(0.115, 0.145, 0.215, 1.0))
     except Exception:
         pass
 
@@ -763,7 +958,7 @@ def build_volumes_and_lighting():
     try:
         settings = post.get_editor_property("settings")
         settings.set_editor_property("override_auto_exposure_bias", True)
-        settings.set_editor_property("auto_exposure_bias", -2.0)
+        settings.set_editor_property("auto_exposure_bias", -1.65)
         # 风格统一配方（CausalWorld 指南）：去饱和 0.25~0.35 / 冷色 / 暗角 0.35
         try:
             settings.set_editor_property("override_color_saturation", True)
@@ -772,7 +967,7 @@ def build_volumes_and_lighting():
             settings.set_editor_property("color_contrast", unreal.Vector4(1.10, 1.10, 1.10, 1.0))
             # 16-bit 调色板资产本身偏亮：用 Color Gain 压暗约 35%，压出黄昏石港的层次
             settings.set_editor_property("override_color_gain", True)
-            settings.set_editor_property("color_gain", unreal.Vector4(0.72, 0.74, 0.80, 1.0))
+            settings.set_editor_property("color_gain", unreal.Vector4(0.74, 0.745, 0.775, 1.0))
             # WhiteTemp 单位是开尔文（默认 6500）；5200 偏冷，不能写 -0.12（会变成极端蓝）
             settings.set_editor_property("override_white_temp", True)
             settings.set_editor_property("white_temp", 5200.0)
@@ -842,6 +1037,28 @@ def build_probe_cameras():
     log("6 个固定探针机位完成")
 
 
+def save_level_with_retry(attempts=3):
+    """保存关卡并核验落盘。
+
+    2026-12-07 实测踩坑：隐藏桌面上如果还有残留的编辑器进程（os._exit 后没真正退出）或
+    杀毒/索引服务正在扫 Content，SavePackage 把 .umap 移到 Saved/*.tmp 时会拿到
+    Error Code 32（共享冲突），重试 10 次仍失败——而那 10 次重试只隔 5 秒。
+    这里用「文件修改时间是否变化」判真伪，最多重试 3 轮，失败就明确报错。
+    """
+    level_file = os.path.join(unreal.Paths.project_content_dir(), "Maps", "L_VS_DockyardGate.umap")
+    before = os.path.getmtime(level_file) if os.path.exists(level_file) else 0.0
+    for attempt in range(1, attempts + 1):
+        level_subsystem.save_current_level()
+        time.sleep(1.5)
+        after = os.path.getmtime(level_file) if os.path.exists(level_file) else 0.0
+        if after > before:
+            log("关卡已落盘（%.1f KB，第 %d 次尝试）" % (os.path.getsize(level_file) / 1024.0, attempt))
+            return True
+        log("!! 关卡保存未生效（第 %d/%d 次）：很可能是 .umap 被残留编辑器进程占用" % (attempt, attempts))
+        time.sleep(2.0)
+    raise RuntimeError("关卡保存失败：" + level_file)
+
+
 def main():
     if _CW_MISSING:
         log("[CW] 缺失资产：%s（对应位置回退 StarterContent/白盒）" % ", ".join(_CW_MISSING))
@@ -857,7 +1074,27 @@ def main():
     build_volumes_and_lighting()
     build_entities()
     build_probe_cameras()
-    level_subsystem.save_current_level()
+    # 核验分级材质真的挂上了（历史上踩过"静默返回 None，看起来像没改"的坑）
+    used_graded, used_raw = 0, 0
+    sample = []
+    for act in actor_subsystem.get_all_level_actors():
+        if act.get_class().get_name() != "StaticMeshActor":
+            continue
+        comp = act.static_mesh_component
+        if comp.get_num_materials() == 0:
+            continue
+        mat = comp.get_material(0)
+        mat_path = mat.get_path_name() if mat else ""
+        if "_Graded" in mat_path:
+            used_graded += 1
+            if len(sample) < 3:
+                sample.append("%s→%s" % (act.get_actor_label(), mat_path.split("/")[-1].split(".")[0]))
+        else:
+            used_raw += 1
+    log("[Grade] 分级材质：%d 个 Actor 已套用 / %d 个未套用（%s）"
+        % (used_graded, used_raw, "; ".join(sample)))
+
+    save_level_with_retry()
     log("烘焙完成：" + LEVEL_PATH)
 
 

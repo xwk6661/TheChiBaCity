@@ -6,9 +6,14 @@
 把进程放到独立桌面，窗口不会出现在当前桌面，同时以 BELOW_NORMAL 优先级运行。
 
 用法：
-  python Scripts/tools/run_hidden.py "<完整命令行>"
+  python Scripts/tools/run_hidden.py [--timeout=<秒>] [--grace=<秒>] "<完整命令行>"
 示例：
   python Scripts/tools/run_hidden.py '"D:\\UnrealEngine\\UE_5.6\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe" "E:\\...\\TheChiBaCity.uproject" -ExecutePythonScript="E:\\...\\bake_vs_dockyard.py" -unattended -nosplash -stdout -abslog="E:\\...\\Saved\\bake.log"'
+
+为什么需要 --timeout（2026-12-07 实测踩坑）：
+  Python 脚本收尾 os._exit(0) 后，UE 编辑器进程有时并不会真正退出（隐藏桌面上
+  Slate/渲染线程的退出路径会阻塞），WaitForSingleObject 会无限等下去，把整条流水线卡死。
+  给定 --timeout 后，超时即 TerminateProcess，返回码 124，日志与产物仍然保留。
 """
 import ctypes
 import sys
@@ -55,10 +60,23 @@ class PROCESS_INFORMATION(ctypes.Structure):
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: run_hidden.py <command_line>")
+    args = sys.argv[1:]
+    timeout_s = 0.0
+    grace_s = 5.0
+    while args and args[0].startswith("--"):
+        flag = args[0]
+        if flag.startswith("--timeout="):
+            timeout_s = float(flag.split("=", 1)[1])
+        elif flag.startswith("--grace="):
+            grace_s = float(flag.split("=", 1)[1])
+        else:
+            print("unknown flag: %s" % flag)
+            return 2
+        args = args[1:]
+    if not args:
+        print("usage: run_hidden.py [--timeout=<sec>] [--grace=<sec>] <command_line>")
         return 2
-    command_line = " ".join(sys.argv[1:])
+    command_line = " ".join(args)
     desktop_name = "TCBackgroundDesktop"
     hdesk = user32.CreateDesktopW(desktop_name, None, None, 0, GENERIC_ALL, None)
     if not hdesk:
@@ -77,9 +95,16 @@ def main():
         if not ok:
             print("CreateProcessW failed: %s" % ctypes.get_last_error())
             return 4
-        print("started pid=%d on desktop=%s" % (pi.dwProcessId, desktop_name))
+        print("started pid=%d on desktop=%s timeout=%.0fs" % (pi.dwProcessId, desktop_name, timeout_s))
         sys.stdout.flush()
-        kernel32.WaitForSingleObject(pi.hProcess, 0xFFFFFFFF)
+        wait_ms = 0xFFFFFFFF if timeout_s <= 0 else int((timeout_s + grace_s) * 1000)
+        waited = kernel32.WaitForSingleObject(pi.hProcess, wait_ms)
+        # WAIT_TIMEOUT = 0x102：脚本产物已落盘，但编辑器卡在退出路径，强制收尸
+        if waited == 0x102:
+            print("timeout after %.0fs, terminating pid=%d" % (timeout_s + grace_s, pi.dwProcessId))
+            sys.stdout.flush()
+            kernel32.TerminateProcess(pi.hProcess, 124)
+            kernel32.WaitForSingleObject(pi.hProcess, 10000)
         code = wintypes.DWORD(0)
         kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))
         kernel32.CloseHandle(pi.hThread)

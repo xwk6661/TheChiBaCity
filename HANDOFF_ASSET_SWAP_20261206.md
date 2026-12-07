@@ -135,3 +135,48 @@
 3. 实机车卡换模 + 潜行 + 战斗动画走查（M2 检查单 `docs/M2_手玩检查单.md` 顺带过一遍）
 4. （可选）Blender 引入原生 Mixamo 动画
 5. （可选）阵营区分色方案（材质实例参数/描边/肩甲挂件）
+
+---
+
+## 四、2026-12-07 上午：风格微调落地（已烘焙 + 已验证）
+
+> 目标从"继续调画面"切成"保证能跑、编辑器能开"，风格只做了低风险的一轮，细节留给人工在编辑器里收。
+
+### 4.1 做了什么
+
+| 项 | 做法 | 落点 |
+|---|---|---|
+| 木材"浅粉" | 给每个 CW 网格材质挂**分级子实例**（`BaseColorFactor` 乘色 + 可选粗糙度），不碰共享母材质与贴图 | `/Game/Environment/CausalWorld/_Graded/MI_*_Graded`（20 个） |
+| 高台踏面 | `floor_wood`（石板色相）→ `floor_wood_dark`（深木板） | `bake_vs_dockyard.py` |
+| HDRI 接天光 | Interchange 已把 1k 黄昏 HDRI 导成 **TextureCube**，直接塞 SkyLight cubemap + 关实时捕获，强度 0.62 | 同上 |
+| 天空黄昏化 | SkyAtmosphere `rayleigh=0.28 / mie=0.85`，直射光调暖 (1.0,0.86,0.68) | 同上 |
+| 远景压暗 | 雾密度 0.014→0.022、散射色压到 (0.115,0.145,0.215)；海面/泥水各建分级实例压暗 | 同上 |
+| 曝光 | PPV `auto_exposure_bias` -2.0→-1.65，ColorGain 微暖 | 同上 |
+
+### 4.2 两个坑（都写进脚本注释了，别再踩）
+
+1. **白盒 Cube 不能套 CausalWorld 材质**：CW 贴图是整张调色板图集，Cube 的 UV 是 0..1 全覆盖，台阶/底板会直接变"彩虹条纹"。白盒件继续用 StarterContent。
+2. **不要抬 RoughnessFactor 去"去粉"**：粗糙度 0.45→0.94 会抹掉高光 sheen，暴露出调色板本身的彩色色带，画面更乱。只压 BaseColorFactor。
+
+顺手修的真 bug：`mesh_material()` 原来读 `get_editor_property("materials")`（那是 SkeletalMesh 的属性），StaticMesh 上永远抛异常→静默返回 None，导致分级材质一个都没生成、地面底板退回 StarterContent。改成读 `static_materials` 后生效（烘焙日志有 `[Grade] 分级材质：69 个 Actor 已套用` 可核）。
+
+### 4.3 验证（2026-12-07 10:33~10:51）
+
+- 视觉探针 **7/7 PASS**，均值 98~123（比换装前 120~190 暗一档，符合黄昏设定，仍远高于 12 的暗场门禁）
+- 无头回归 **11/11 PASS**，`FailureCount=0`；网格 200 格 / 困难 9 / 实体 9 / 出生点 4 / 探针 7 与换装前一致
+- SUDS Lint 0 错误 0 警告
+- 新增 `Scripts/tools/verify_editor_boot.py`：编辑器开机自检（资产 7 项 + 关卡可打开 + Actor 数），结果 `Saved/verify_editor_boot.txt` = **PASS**，日志无 out-of-date / 模块加载失败
+
+### 4.4 环境问题（P1，交人工处理）：命令行增量编译现在会失败
+
+- 现象：`build.bat` 所有编译动作 0.2s 内 `Exited with error code 5`、**cl 无任何输出**；同一份 `.rsp` 手动 `cl.exe @rsp` 却能编过（exit 0、生成 obj）。
+- 已排除：代码语法（手动编译通过）、沙箱开关、单线程（`-MaxParallelActions=1` 同样失败）、Defender 实时防护（本机已关）。
+- 判断：是"从 Agent 进程树里拉起 cl"这一层的环境问题，不是工程问题。
+- 处理建议：**在你自己的资源管理器 / VS / 终端里双击 `Scripts\build.bat`** 编一次即可；工程侧无需改动。
+- 当前二进制与源码一致：`TCGameMode.cpp` 今天临时加的演示延迟参数已回退，未留下需要重编的改动。
+
+### 4.5 剩余可调（留给人工）
+
+- 木材色带：CausalWorld 的贴图是调色板图集，`floor_wood` 的踏面偏"砖红"，可在编辑器里直接改 `_Graded` 实例的 BaseColorFactor，或换网格。
+- 海面亮度主要来自天光反射，改 base color 影响有限；要更暗就压 SkyLight 或换材质。
+- 阵营区分色（问题 4）仍未做；建议做法：Mixamo 材质同为 Interchange MIC，可挂"描边/脚踏色环"而不是染全身。
