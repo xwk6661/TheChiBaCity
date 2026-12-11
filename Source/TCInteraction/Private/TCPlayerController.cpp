@@ -10,6 +10,7 @@
 #include "TCAttributeSet.h"
 #include "TCCombatActionCatalog.h"
 #include "TCItemCatalog.h"
+#include "TCProgressionSubsystem.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCCombatMovementComponent.h"
 #include "TCInteractableActor.h"
@@ -39,6 +40,7 @@
 #include "TimerManager.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
 
 ATCPlayerController::ATCPlayerController()
 {
@@ -60,6 +62,9 @@ void ATCPlayerController::BeginPlay()
 
 	if (IsLocalController())
 	{
+		// 视觉探针/截图入口由外部 SetHoverPreview 注入固定预览，鼠标未悬停时不要清掉它
+		bFreezeHoverPreview = FParse::Param(FCommandLine::Get(), TEXT("TCFreezeHoverPreview"));
+
 		EnsureInputAssets();
 
 		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
@@ -190,6 +195,8 @@ void ATCPlayerController::EnsureInputAssets()
 	RightClickAction = MakeBoolAction(TEXT("IA_TC_RightClick"));
 	InteractAction = MakeBoolAction(TEXT("IA_TC_Interact"));
 	CrouchAction = MakeBoolAction(TEXT("IA_TC_Crouch"));
+	ShortRestAction = MakeBoolAction(TEXT("IA_TC_ShortRest"));
+	LongRestAction = MakeBoolAction(TEXT("IA_TC_LongRest"));
 	EndTurnAction = MakeBoolAction(TEXT("IA_TC_EndTurn"));
 	FocusCameraAction = MakeBoolAction(TEXT("IA_TC_FocusCamera"));
 	SwitchPartyAction = MakeBoolAction(TEXT("IA_TC_SwitchParty"));
@@ -228,6 +235,8 @@ void ATCPlayerController::EnsureInputAssets()
 	DefaultContext->MapKey(RightClickAction, EKeys::RightMouseButton);
 	DefaultContext->MapKey(InteractAction, EKeys::E);
 	DefaultContext->MapKey(CrouchAction, EKeys::C);
+	DefaultContext->MapKey(ShortRestAction, EKeys::G);
+	DefaultContext->MapKey(LongRestAction, EKeys::H);
 	DefaultContext->MapKey(EndTurnAction, EKeys::SpaceBar);
 	DefaultContext->MapKey(FocusCameraAction, EKeys::F);
 	DefaultContext->MapKey(SwitchPartyAction, EKeys::Tab);
@@ -252,7 +261,7 @@ void ATCPlayerController::EnsureInputAssets()
 		DefaultContext->MapKey(HotkeyActions[i], HotkeyKeys[i]);
 	}
 
-	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（CRPG 镜头 + 1-9/0 战斗热键 + I/K/J/Esc 面板）"));
+	UE_LOG(LogTCInteraction, Log, TEXT("[Input] 运行时 IMC 装配完成（CRPG 镜头 + 1-9/0 战斗热键 + I/K/J/Esc 面板 + G 短休 / H 长休）"));
 }
 
 void ATCPlayerController::SetupInputComponent()
@@ -272,6 +281,8 @@ void ATCPlayerController::SetupInputComponent()
 	EnhancedInput->BindAction(RightClickAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleRightClick);
 	EnhancedInput->BindAction(InteractAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleInteract);
 	EnhancedInput->BindAction(CrouchAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleCrouch);
+	EnhancedInput->BindAction(ShortRestAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleShortRest);
+	EnhancedInput->BindAction(LongRestAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleLongRest);
 	EnhancedInput->BindAction(EndTurnAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleEndTurn);
 	EnhancedInput->BindAction(FocusCameraAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleFocusCamera);
 	EnhancedInput->BindAction(SwitchPartyAction, ETriggerEvent::Started, this, &ATCPlayerController::HandleSwitchPartyMember);
@@ -405,7 +416,15 @@ void ATCPlayerController::SetSelectedCombatAbility(FName NewAbilityId)
 
 void ATCPlayerController::ToggleAttackTargetingMode()
 {
-	SelectCombatAction(FName(TEXT("Attack")));
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+	const bool bPreferRanged = ControlledChar->GetTCAbilitySystem()
+		&& ControlledChar->GetTCAbilitySystem()->HasMatchingGameplayTag(TCTags::Combat::Ranged);
+	SelectCombatAction(UTCCombatActionCatalog::GetDefaultAttackActionId(
+		this, ControlledChar->GetEntityId(), bPreferRanged));
 }
 
 void ATCPlayerController::SelectCombatAction(FName AbilityId)
@@ -463,6 +482,10 @@ void ATCPlayerController::SelectCombatAction(FName AbilityId)
 void ATCPlayerController::UpdateCombatHoverPreview()
 {
 	if (!IsLocalController())
+	{
+		return;
+	}
+	if (bFreezeHoverPreview)
 	{
 		return;
 	}
@@ -556,10 +579,15 @@ void ATCPlayerController::UpdateCombatHoverPreview()
 		const ITCCombatant* HoverCombatant = Cast<ITCCombatant>(HoverActor);
 		if (HoverCombatant && HoverCombatant->GetFactionTag() != ControlledChar->GetFactionTag())
 		{
-			const FName DefaultAtk = (ControlledChar->GetTCAbilitySystem()
-				&& ControlledChar->GetTCAbilitySystem()->HasMatchingGameplayTag(TCTags::Combat::Ranged))
-				? FName(TEXT("RangedAttack"))
-				: FName(TEXT("Attack"));
+			const bool bPreferRanged = ControlledChar->GetTCAbilitySystem()
+				&& ControlledChar->GetTCAbilitySystem()->HasMatchingGameplayTag(TCTags::Combat::Ranged);
+			const FName DefaultAtk = UTCCombatActionCatalog::GetDefaultAttackActionId(
+				this, ControlledChar->GetEntityId(), bPreferRanged);
+			if (DefaultAtk.IsNone())
+			{
+				TurnManager->ClearHoverPreview();
+				return;
+			}
 			const FTCCombatHoverPreview Prev = TurnManager->PreviewCombatTarget(
 				ControlledChar->GetEntityId(), DefaultAtk, HoveredEntity, HoveredCell);
 			TurnManager->SetHoverPreview(Prev);
@@ -645,7 +673,7 @@ void ATCPlayerController::HandleClick()
 					const bool bWantsAlly = (Def && Def->TargetMode == ETCCombatTargetMode::Ally);
 					if ((bWantsAlly && !bHostileTarget) || (!bWantsAlly && bHostileTarget))
 					{
-						if (ChosenAbility == FName(TEXT("Attack")) || ChosenAbility == FName(TEXT("RangedAttack")) || ChosenAbility == FName(TEXT("PowerStrike")))
+						if (Def && UTCCombatActionCatalog::IsMeleeAction(*Def))
 						{
 							Server_AttackOrApproachTarget(HitChar->GetEntityId(), ChosenAbility);
 						}
@@ -840,6 +868,26 @@ void ATCPlayerController::HandleCrouch()
 	}
 
 	Server_SetCrouch(!ControlledChar->IsStealthMode());
+}
+
+void ATCPlayerController::HandleShortRest()
+{
+	if (IsWorldInputBlocked())
+	{
+		return;
+	}
+
+	Server_RequestShortRest();
+}
+
+void ATCPlayerController::HandleLongRest()
+{
+	if (IsWorldInputBlocked())
+	{
+		return;
+	}
+
+	Server_RequestLongRest();
 }
 
 void ATCPlayerController::HandleEndTurn()
@@ -1309,6 +1357,60 @@ void ATCPlayerController::Server_SetCrouch_Implementation(bool bCrouch)
 	OnPlayerHUDDirty.Broadcast();
 }
 
+void ATCPlayerController::Server_RequestShortRest_Implementation()
+{
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCProgressionSubsystem* Progression = World ? World->GetSubsystem<UTCProgressionSubsystem>() : nullptr;
+	if (!Progression)
+	{
+		return;
+	}
+
+	FText Message;
+	const bool bOk = Progression->RequestShortRest(ControlledChar->GetEntityId(), Message);
+	if (!bOk)
+	{
+		if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(this))
+		{
+			Sink->PushCombatFeedback(Message, true);
+		}
+	}
+	OnPlayerHUDDirty.Broadcast();
+}
+
+void ATCPlayerController::Server_RequestLongRest_Implementation()
+{
+	ATCCharacterBase* ControlledChar = nullptr;
+	if (!ResolveControlledCharacter(ControlledChar))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UTCProgressionSubsystem* Progression = World ? World->GetSubsystem<UTCProgressionSubsystem>() : nullptr;
+	if (!Progression)
+	{
+		return;
+	}
+
+	FText Message;
+	const bool bOk = Progression->RequestLongRest(ControlledChar->GetEntityId(), Message);
+	if (!bOk)
+	{
+		if (ITCCombatFeedbackSink* Sink = TCGetCombatFeedbackSink(this))
+		{
+			Sink->PushCombatFeedback(Message, true);
+		}
+	}
+	OnPlayerHUDDirty.Broadcast();
+}
+
 void ATCPlayerController::Server_EquipItem_Implementation(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId)
 {
 	UWorld* World = GetWorld();
@@ -1745,7 +1847,14 @@ void ATCPlayerController::Server_DebugAction_Implementation()
 
 	FTCCombatActionProposal Proposal;
 	Proposal.ActorId = ControlledChar->GetEntityId();
-	Proposal.AbilityId = FName(TEXT("Attack"));
+	const bool bPreferRanged = ControlledChar->GetTCAbilitySystem()
+		&& ControlledChar->GetTCAbilitySystem()->HasMatchingGameplayTag(TCTags::Combat::Ranged);
+	Proposal.AbilityId = UTCCombatActionCatalog::GetDefaultAttackActionId(
+		this, ControlledChar->GetEntityId(), bPreferRanged);
+	if (Proposal.AbilityId.IsNone())
+	{
+		return;
+	}
 	Proposal.TargetEntityId = BestTarget;
 	TurnManager->SubmitProposal(Proposal, PlayerIndex);
 }
@@ -1945,7 +2054,14 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 
 	// 未显式选招（智能点击）时按"接近 + 近战"处理；远程只有在技能栏明确选中时才用，
 	// 否则玩家点一下远处的敌人，角色会莫名其妙掏弩射击或反向冲过去。
-	const FName EffectiveAbility = !AbilityId.IsNone() ? AbilityId : FName(TEXT("Attack"));
+	const bool bPreferRanged = SourceASC->HasMatchingGameplayTag(TCTags::Combat::Ranged);
+	const FName EffectiveAbility = !AbilityId.IsNone()
+		? AbilityId
+		: UTCCombatActionCatalog::GetDefaultAttackActionId(this, ControlledChar->GetEntityId(), bPreferRanged);
+	if (EffectiveAbility.IsNone())
+	{
+		return;
+	}
 	const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(EffectiveAbility);
 	const int32 ReachCells = Def ? FMath::Max(1, Def->RangeCells) : 1;
 
@@ -1970,9 +2086,7 @@ void ATCPlayerController::Server_AttackOrApproachTarget_Implementation(const FTC
 
 	// 只有"必须贴身"的动作才允许自动走近。远程射击/法术超出射程时一律原地提示，
 	// 绝不替玩家把角色一路挪到敌人身边（旧实现只按距离判断，导致按下射击却冲到脸上）。
-	const bool bMeleeAction = (EffectiveAbility == FName(TEXT("Attack")))
-		|| (EffectiveAbility == FName(TEXT("PowerStrike")))
-		|| (EffectiveAbility == FName(TEXT("Shove")));
+	const bool bMeleeAction = Def && UTCCombatActionCatalog::IsMeleeAction(*Def);
 	if (!bMeleeAction)
 	{
 		const FText ActionName = Def ? Def->DisplayName : FText::FromName(EffectiveAbility);

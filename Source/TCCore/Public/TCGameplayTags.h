@@ -174,6 +174,15 @@ namespace TCTags
 
 		/** 读档完成：所有分片回灌之后发出，UI / 相机 / 跟随等派生状态据此重建 */
 		TCCORE_API extern FNativeGameplayTag SaveLoaded;
+
+		/** 角色升级：PayloadInt = 新等级（小队共享经验，全队同时升级） */
+		TCCORE_API extern FNativeGameplayTag LevelUp;
+
+		/** 短休完成：PayloadInt = 全队恢复的生命总值 */
+		TCCORE_API extern FNativeGameplayTag ShortRest;
+
+		/** 长休完成：PayloadInt = 全队恢复的生命总值（并重置短休次数） */
+		TCCORE_API extern FNativeGameplayTag LongRest;
 	}
 
 	namespace Cue

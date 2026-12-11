@@ -131,6 +131,19 @@ public:
 	/** 战斗/探索通用使用消耗品（例如治疗药水） */
 	bool UseConsumableItem(const FTCEntityId& ActorId, FName ItemId);
 
+	/**
+	 * AI 专用：对相邻、且已两次死亡豁免失败的倒地小队成员补刀。
+	 * 消耗主行动，不进行命中判定；只允许近战单位执行，避免远程 AI 隔墙处决。
+	 */
+	bool TryFinishDownedTarget(const FTCEntityId& ActorId, const FTCEntityId& TargetId);
+
+	/**
+	 * 解析某单位消耗品应扣减的容器：小队成员共用 Player_Inventory，
+	 * 敌方/中立单位各自使用自己的容器 Container_<EntityId>（阵亡后可搜刮）。
+	 * 消耗品结算与 AI 判断必须共用同一口径，否则敌人会误扣玩家共享背包里的物资。
+	 */
+	FName ResolveItemContainer(const FTCEntityId& EntityId) const;
+
 	FTCOnCombatPhaseChanged OnCombatPhaseChanged;
 	FTCOnTurnStarted OnTurnStarted;
 	FTCOnTurnEnded OnTurnEnded;
@@ -166,6 +179,12 @@ private:
 
 	/** 参战单位阵亡后的下一帧收尾：战斗是否结束 / 当前行动者是否需要让出回合（见 SyncCombatantAlive） */
 	void OnCombatantDeathDeferred();
+
+	/** 广播/记录一次死亡豁免结果（HUD 提示 + 单位头顶浮动文字） */
+	void ReportDeathSave(const FTCEntityId& EntityId, ETCDeathSaveResult Result);
+
+	/** 广播/记录一次终结一击（与死亡豁免分开，避免把处决误报成掷骰结果） */
+	void ReportFinishingBlow(const FTCEntityId& AttackerId, const FTCEntityId& TargetId, ETCDeathSaveResult Result);
 
 	/** 世界事件的战斗逻辑侧处理（与纯表现层的 HandleWorldEventFeedback 分离，无头下也执行） */
 	void HandleWorldEventCombat(const FTCWorldEvent& Event);

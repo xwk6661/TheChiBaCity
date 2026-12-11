@@ -97,7 +97,8 @@ public:
 
 	virtual bool ConvertDeadNPCToCorpse(const FTCEntityId& EntityId) = 0;
 
-	virtual void AdvanceQuestStage(FName QuestId, FName StageId) = 0;
+	/** 推进任务阶段；CompletedStageRewardXP / CompletedStageId 描述"刚完成的阶段"，供成长系统发奖。 */
+	virtual void AdvanceQuestStage(FName QuestId, FName StageId, int32 CompletedStageRewardXP = 0, FName CompletedStageId = NAME_None) = 0;
 
 	virtual void EmitWorldEvent(const FTCWorldEvent& Event) = 0;
 };
@@ -180,6 +181,22 @@ public:
 	virtual int32 GetInitiativeBonus() const = 0;
 
 	virtual bool IsCombatAlive() const = 0;
+
+	/** 倒地濒死（HP 归零但未阵亡）：不可行动、可被治疗救起，回合开始需掷死亡豁免 */
+	virtual bool IsDowned() const { return false; }
+
+	/** 倒地单位回合开始时结算一次死亡豁免（默认无操作，供 AI/中立实现忽略） */
+	virtual ETCDeathSaveResult RollDeathSave() { return ETCDeathSaveResult::None; }
+
+	virtual int32 GetDeathSaveFailures() const { return 0; }
+
+	virtual bool IsDeathSaveStable() const { return false; }
+
+	/**
+	 * 对倒地单位补上致命一击（AI 在目标已两次豁免失败时使用）。
+	 * 返回 Failure / Dead；非倒地或无权结算返回 None。
+	 */
+	virtual ETCDeathSaveResult ApplyFinishingBlow(int32 FailureCount) { return ETCDeathSaveResult::None; }
 
 	virtual FGameplayTag GetFactionTag() const = 0;
 

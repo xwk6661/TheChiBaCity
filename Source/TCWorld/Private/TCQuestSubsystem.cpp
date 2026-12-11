@@ -80,12 +80,14 @@ void UTCQuestSubsystem::RegisterBuiltinQuests()
 			TEXT("通过码头警岗有三条路：搜寻账房凭证说服守卫放行、扒窃 / 搜刮取得铁门钥匙，或正面击败守卫。"));
 		BreakThrough.CompletionFact = FName(TEXT("DockGate_Open"));
 		BreakThrough.NextStageId = FName(TEXT("LeaveDock"));
+		BreakThrough.RewardXP = 150;
 
 		FTCQuestStage& LeaveDock = MainQuest->Stages.AddDefaulted_GetRef();
 		LeaveDock.StageId = FName(TEXT("LeaveDock"));
 		LeaveDock.Description = FText::FromString(TEXT("铁门已开启，穿过东北角闸口即可离开码头。"));
 		LeaveDock.CompletionFact = FName(TEXT("VS_DockGate_Cleared"));
 		LeaveDock.NextStageId = FName(TEXT("Done"));
+		LeaveDock.RewardXP = 200;
 
 		FTCQuestStage& Done = MainQuest->Stages.AddDefaulted_GetRef();
 		Done.StageId = FName(TEXT("Done"));
@@ -105,10 +107,12 @@ void UTCQuestSubsystem::RegisterBuiltinQuests()
 		FindClue.Description = FText::FromString(TEXT("守卫队长视线不时飘向西南侧的补给箱，那里或许藏着通行线索。"));
 		FindClue.CompletionFact = FName(TEXT("Clue_DockLedger"));
 		FindClue.NextStageId = FName(TEXT("Obtained"));
+		FindClue.RewardXP = 75;
 
 		FTCQuestStage& Obtained = LedgerQuest->Stages.AddDefaulted_GetRef();
 		Obtained.StageId = FName(TEXT("Obtained"));
 		Obtained.Description = FText::FromString(TEXT("已取得「夜班账房凭证」，与码头守卫的白色游说检定已解锁。"));
+		Obtained.RewardXP = 50;
 
 		RegisterQuest(LedgerQuest);
 	}
@@ -142,7 +146,7 @@ void UTCQuestSubsystem::RegisterQuest(UTCQuestDataAsset* Quest)
 	}
 }
 
-bool UTCQuestSubsystem::AdvanceStage(FName QuestId, FName StageId)
+bool UTCQuestSubsystem::AdvanceStage(FName QuestId, FName StageId, int32 CompletedStageRewardXP, FName CompletedStageId)
 {
 	const TObjectPtr<UTCQuestDataAsset>* QuestPtr = Quests.Find(QuestId);
 	if (!QuestPtr || !*QuestPtr)
@@ -151,7 +155,7 @@ bool UTCQuestSubsystem::AdvanceStage(FName QuestId, FName StageId)
 		CurrentStages.Add(QuestId, StageId);
 		if (ITCWorldLedgerService* Ledger = TCGetWorldLedgerService(this))
 		{
-			Ledger->AdvanceQuestStage(QuestId, StageId);
+			Ledger->AdvanceQuestStage(QuestId, StageId, CompletedStageRewardXP, CompletedStageId);
 		}
 		return true;
 	}
@@ -167,7 +171,7 @@ bool UTCQuestSubsystem::AdvanceStage(FName QuestId, FName StageId)
 
 	if (ITCWorldLedgerService* Ledger = TCGetWorldLedgerService(this))
 	{
-		Ledger->AdvanceQuestStage(QuestId, StageId);
+		Ledger->AdvanceQuestStage(QuestId, StageId, CompletedStageRewardXP, CompletedStageId);
 	}
 
 	UE_LOG(LogTCWorld, Log, TEXT("[Quest] %s -> %s"), *QuestId.ToString(), *StageId.ToString());
@@ -215,7 +219,7 @@ int32 UTCQuestSubsystem::ReconcileWithLedger()
 				break;
 			}
 
-			if (!AdvanceStage(QuestId, Stage->NextStageId))
+			if (!AdvanceStage(QuestId, Stage->NextStageId, Stage->RewardXP, Stage->StageId))
 			{
 				break;
 			}
@@ -319,7 +323,7 @@ int32 UTCQuestSubsystem::ProcessWorldEvent(const FTCWorldEvent& Event)
 			}
 		}
 
-		if (AdvanceStage(QuestId, Stage->NextStageId))
+		if (AdvanceStage(QuestId, Stage->NextStageId, Stage->RewardXP, Stage->StageId))
 		{
 			++Advanced;
 		}

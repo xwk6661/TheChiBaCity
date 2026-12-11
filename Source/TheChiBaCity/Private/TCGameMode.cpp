@@ -10,6 +10,7 @@
 #include "TCCharacterCreationSubsystem.h"
 #include "TCCharacterRoster.h"
 #include "TCItemCatalog.h"
+#include "TCCombatActionCatalog.h"
 #include "TCExplorationMovementComponent.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCCombatEffectActor.h"
@@ -17,10 +18,13 @@
 #include "TCGameplayTags.h"
 #include "TCCoreTypes.h"
 #include "TCAbilitySystemComponent.h"
+#include "TCAttributeSet.h"
 #include "TCSceneSetupSubsystem.h"
 #include "TCDialogueManagerSubsystem.h"
 #include "TCCharacterRegistrySubsystem.h"
+#include "TCWorldLedgerSubsystem.h"
 #include "TCCharacterBase.h"
+#include "TCInterfaces.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCBenchmarkRunnerSubsystem.h"
 #include "TCVisualProbeSubsystem.h"
@@ -552,6 +556,20 @@ void ATCGameMode::BeginPlay()
 						}
 					});
 
+					// 全灭结算卡「重新开始本关」：重载当前关卡（全新一局，重置本关进度）
+					UIManager->OnRestartLevelRequested.RemoveAll(this);
+					UIManager->OnRestartLevelRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							if (UWorld* World = PC->GetWorld())
+							{
+								const FString LevelName = UGameplayStatics::GetCurrentLevelName(World, true);
+								UGameplayStatics::OpenLevel(World, FName(*LevelName));
+							}
+						}
+					});
+
 					UIManager->OnStealthActionRequested.RemoveAll(this);
 					UIManager->OnStealthActionRequested.AddWeakLambda(this, [WeakPC]()
 					{
@@ -561,6 +579,24 @@ void ATCGameMode::BeginPlay()
 							{
 								PC->Server_SetCrouch(!Char->bIsCrouched);
 							}
+						}
+					});
+
+					UIManager->OnShortRestRequested.RemoveAll(this);
+					UIManager->OnShortRestRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_RequestShortRest();
+						}
+					});
+
+					UIManager->OnLongRestRequested.RemoveAll(this);
+					UIManager->OnLongRestRequested.AddWeakLambda(this, [WeakPC]()
+					{
+						if (ATCPlayerController* PC = WeakPC.Get())
+						{
+							PC->Server_RequestLongRest();
 						}
 					});
 
@@ -672,7 +708,7 @@ void ATCGameMode::BeginPlay()
 					Party->SetStealthMode(true);
 				}
 			}
-		}, 2.0f, false);
+		}, 3.0f, false);
 	}
 
 	// 战斗 HUD 核验入口：-TCDemoCombat 自动触发码头遭遇战（截图/联调用）
@@ -706,6 +742,158 @@ void ATCGameMode::BeginPlay()
 				TurnManager->SetHoverPreview(DemoPrev);
 			}
 		}, 2.0f, false);
+	}
+
+	// 技能表现核验入口：-TCDemoSpell=SacredFlame/Bless/HealingWord...
+	// 自动把回合推进到持有该技能的角色，提交一次真实提案后抓图，验证动作表 VfxStyle 的实机表现。
+	FString DemoSpellId;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TCDemoSpell="), DemoSpellId) && !DemoSpellId.IsEmpty())
+	{
+		const FName SpellId(*DemoSpellId);
+		FTimerHandle SpellStartTimer;
+		World->GetTimerManager().SetTimer(SpellStartTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			if (UWorld* W = WeakWorld.Get())
+			{
+				if (UTCTurnManagerSubsystem* TurnManager = W->GetSubsystem<UTCTurnManagerSubsystem>())
+				{
+					if (!TurnManager->IsInCombat())
+					{
+						TurnManager->StartEncounter(
+							FName(TEXT("Enc_VS_DockGate")),
+							FTCEntityId::FromString(TEXT("Party_Investigator")), false);
+					}
+				}
+			}
+		}, 2.0f, false);
+
+		TSharedPtr<FTimerHandle> SpellTryTimer = MakeShared<FTimerHandle>();
+		TSharedPtr<int32> SpellAttempts = MakeShared<int32>(0);
+		World->GetTimerManager().SetTimer(*SpellTryTimer,
+			[WeakWorld = TWeakObjectPtr<UWorld>(World), SpellId, SpellTryTimer, SpellAttempts]()
+			{
+				UWorld* W = WeakWorld.Get();
+				UTCTurnManagerSubsystem* TurnManager = W ? W->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+				if (!W || !TurnManager || !TurnManager->IsInCombat())
+				{
+					return;
+				}
+				if (++(*SpellAttempts) > 40)
+				{
+					W->GetTimerManager().ClearTimer(*SpellTryTimer);
+					return;
+				}
+
+				const FTCEntityId ActiveId = TurnManager->GetActiveEntityId();
+				const FTCCharacterSeed* Seed = UTCItemCatalog::FindCharacterSeed(ActiveId);
+				if (!Seed || !Seed->AbilityIds.Contains(SpellId))
+				{
+					// 演示专用：快速轮转到持有目标技能的角色，不改变真实提案与结算路径
+					TurnManager->ForceEndActiveTurn();
+					return;
+				}
+
+				const FTCCombatActionDef* Def = UTCCombatActionCatalog::FindActionDef(SpellId);
+				if (!Def)
+				{
+					W->GetTimerManager().ClearTimer(*SpellTryTimer);
+					return;
+				}
+
+				FTCCombatActionProposal Proposal;
+				Proposal.ActorId = ActiveId;
+				Proposal.AbilityId = SpellId;
+				Proposal.TargetEntityId = (Def->TargetMode == ETCCombatTargetMode::Hostile)
+					? FTCEntityId::FromString(TEXT("NPC_DockGuard_01"))
+					: ActiveId;
+				if (!TurnManager->SubmitProposal(Proposal, 0))
+				{
+					return;
+				}
+
+				W->GetTimerManager().ClearTimer(*SpellTryTimer);
+				FTimerHandle SpellShotTimer;
+				W->GetTimerManager().SetTimer(SpellShotTimer, [SpellId]()
+				{
+					const FString ShotName = FString::Printf(TEXT("SpellCheck_%s"), *SpellId.ToString());
+					FScreenshotRequest::RequestScreenshot(ShotName, true, false);
+				}, 0.75f, false);
+			}, 0.4f, true);
+	}
+
+	// 无视掩体文案核验入口：-TCDemoCoverIgnore 固定用牧师对守卫做圣火术悬停，
+	// 不依赖先攻顺序，便于截图确认预览卡显示「无视掩体」而不是「全掩体阻挡」。
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoCoverIgnore")))
+	{
+		FTimerHandle CoverStartTimer;
+		World->GetTimerManager().SetTimer(CoverStartTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			if (UWorld* W = WeakWorld.Get())
+			{
+				if (UTCTurnManagerSubsystem* TurnManager = W->GetSubsystem<UTCTurnManagerSubsystem>())
+				{
+					TurnManager->StartEncounter(
+						FName(TEXT("Enc_VS_DockGate")),
+						FTCEntityId::FromString(TEXT("Party_Investigator")), false);
+				}
+			}
+		}, 2.0f, false);
+
+		FTimerHandle CoverPreviewTimer;
+		World->GetTimerManager().SetTimer(CoverPreviewTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCTurnManagerSubsystem* TurnManager = W ? W->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+			if (!TurnManager || !TurnManager->IsInCombat())
+			{
+				return;
+			}
+			const FTCCombatHoverPreview Preview = TurnManager->PreviewCombatTarget(
+				FTCEntityId::FromString(TEXT("Party_Cleric")),
+				FName(TEXT("SacredFlame")),
+				FTCEntityId::FromString(TEXT("NPC_DockGuard_01")),
+				FTCCellCoord::Invalid());
+			TurnManager->SetHoverPreview(Preview);
+		}, 2.8f, false);
+
+		FTimerHandle CoverShotTimer;
+		World->GetTimerManager().SetTimer(CoverShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("CoverIgnoreCheck"), true, false);
+		}, 3.6f, false);
+	}
+
+	// 倒地濒死核验入口：-TCDemoDowned 开战后把牧师打成倒地（截图核验"濒死"铭牌 / 可被救起）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDowned")))
+	{
+		FTimerHandle DownedCombatTimer;
+		World->GetTimerManager().SetTimer(DownedCombatTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			if (UWorld* W = WeakWorld.Get())
+			{
+				if (UTCTurnManagerSubsystem* TurnManager = W->GetSubsystem<UTCTurnManagerSubsystem>())
+				{
+					TurnManager->StartEncounter(
+						FName(TEXT("Enc_VS_DockGate")),
+						FTCEntityId::FromString(TEXT("Party_Investigator")), false);
+				}
+			}
+		}, 2.0f, false);
+
+		FTimerHandle DownedApplyTimer;
+		World->GetTimerManager().SetTimer(DownedApplyTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			UTCCharacterRegistrySubsystem* Registry = W ? W->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+			ATCCharacterBase* Cleric = Registry
+				? Cast<ATCCharacterBase>(Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Cleric"))))
+				: nullptr;
+			if (Cleric && Cleric->GetAttributeSet())
+			{
+				FGameplayEffectContextHandle Ctx;
+				Cleric->GetAttributeSet()->ApplyDirectDamage(Cleric->GetAttributeSet()->GetMaxHealth() + 50.f, Ctx);
+			}
+		}, 3.4f, false);
 	}
 
 	// 烈火瓶表现核验入口：-TCDemoFireBomb 播一次"抛掷→落点爆炸"并抓图
@@ -810,6 +998,49 @@ void ATCGameMode::BeginPlay()
 					{
 						UI->OpenLevelComplete(FName(TEXT("Exit_DockGate")));
 					}
+				}
+			}
+		}, 2.2f, false);
+	}
+
+	// 全灭结算核验入口：-TCDemoDefeat 直接打开失败结算卡（布局核验用）
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDefeat")))
+	{
+		FTimerHandle DemoDefeatTimer;
+		World->GetTimerManager().SetTimer(DemoDefeatTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
+		{
+			UWorld* W = WeakWorld.Get();
+			if (!W)
+			{
+				return;
+			}
+			if (APlayerController* PC = W->GetFirstPlayerController())
+			{
+				// 清空小队生命，令核验截图呈现真实的全灭统计（SetHealth 不改死亡标签/尸体）
+				if (UTCCharacterRegistrySubsystem* Reg = W->GetSubsystem<UTCCharacterRegistrySubsystem>())
+				{
+					for (const FTCEntityId& Id : Reg->GetAllEntityIds())
+					{
+						if (const ITCCombatant* Combatant = Cast<ITCCombatant>(Reg->FindCharacter(Id)))
+						{
+							if (Combatant->GetAssignedPlayerIndex() >= 0)
+							{
+								if (UTCAttributeSet* Attrs = Reg->FindAttributeSet(Id))
+								{
+									Attrs->SetHealth(0.f);
+								}
+							}
+						}
+					}
+				}
+				// 走真实事件路径触发失败卡：CombatEnded=0 → UI.HandleWorldEvent → MaybeOpenDefeat → 面板，
+				// 同时校验"世界事件绑定 → 全灭检测 → 面板"整条链路（而非直接调 OpenDefeat）。
+				if (UTCWorldLedgerSubsystem* Ledger = W->GetSubsystem<UTCWorldLedgerSubsystem>())
+				{
+					FTCWorldEvent DefeatEvent;
+					DefeatEvent.EventTag = TCTags::WorldEvent::CombatEnded;
+					DefeatEvent.PayloadInt = 0;
+					Ledger->EmitWorldEvent(DefeatEvent);
 				}
 			}
 		}, 2.2f, false);
@@ -1004,6 +1235,49 @@ void ATCGameMode::BeginPlay()
 		}, 2.0f, false);
 	}
 
+	// 技能表现族核验入口：-TCDemoAbilityFx=Radiant/Buff/Shove，在主角前方直接播放对应 VFX。
+	// 只用于截图确认粒子/光照质感，与真实结算解耦；真实结算仍走 TCDemoSpell 或手玩。
+	FString DemoAbilityFx;
+	if (FParse::Value(FCommandLine::Get(), TEXT("TCDemoAbilityFx="), DemoAbilityFx))
+	{
+		FTimerHandle AbilityFxTimer;
+		World->GetTimerManager().SetTimer(AbilityFxTimer,
+			[WeakWorld = TWeakObjectPtr<UWorld>(World), DemoAbilityFx]()
+			{
+				UWorld* W = WeakWorld.Get();
+				UTCCharacterRegistrySubsystem* Registry = W ? W->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+				AActor* Caster = Registry
+					? Registry->FindCharacter(FTCEntityId::FromString(TEXT("Party_Investigator")))
+					: nullptr;
+				if (!Caster)
+				{
+					return;
+				}
+
+				const FVector Center = Caster->GetActorLocation()
+					+ Caster->GetActorForwardVector() * 150.f
+					+ FVector(0.f, 0.f, 20.f);
+				if (DemoAbilityFx.Equals(TEXT("Radiant"), ESearchCase::IgnoreCase))
+				{
+					TCCombatVFX::PlayRadiantImpact(W, Center);
+				}
+				else if (DemoAbilityFx.Equals(TEXT("Buff"), ESearchCase::IgnoreCase))
+				{
+					TCCombatVFX::PlayBuffAura(W, Center);
+				}
+				else if (DemoAbilityFx.Equals(TEXT("Shove"), ESearchCase::IgnoreCase))
+				{
+					TCCombatVFX::PlayShoveImpact(W, Center);
+				}
+			}, 2.4f, false);
+
+		FTimerHandle AbilityFxShotTimer;
+		World->GetTimerManager().SetTimer(AbilityFxShotTimer, []()
+		{
+			FScreenshotRequest::RequestScreenshot(TEXT("AbilityFxCheck"), true, false);
+		}, 2.55f, false);
+	}
+
 	// 倒地表现核验入口：-TCDemoProne 给守卫挂 Prone 并抓图（验证"推倒有表现"）
 	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoProne")))
 	{
@@ -1036,8 +1310,11 @@ void ATCGameMode::BeginPlay()
 		}, 2.8f, false);
 	}
 
-	// 对话 UI 核验入口：-TCDemoDialogue 自动与码头守卫开一段对话（仅用于截图/联调）
-	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogue")))
+	// 对话 UI 核验入口：-TCDemoDialogue 展示检定结果；-TCDemoDialogueVoice 停在内心旁白；
+	// -TCDemoDialogueChoices 停在主选项列表，便于核验回应卡信息层次。
+	if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogue"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogueVoice"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogueChoices")))
 	{
 		FTimerHandle DemoDialogueTimer;
 		World->GetTimerManager().SetTimer(DemoDialogueTimer, [WeakWorld = TWeakObjectPtr<UWorld>(World)]()
@@ -1054,6 +1331,12 @@ void ATCGameMode::BeginPlay()
 			DialogueManager->StartDialogueByPath(
 				TEXT("/Game/Dialogue/D_VS_GateGuard.D_VS_GateGuard"),
 				FName(TEXT("D_VS_GateGuard")), Speaker, Initiator);
+
+			if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogueVoice")))
+			{
+				DialogueManager->ContinueDialogue(Initiator);
+				return;
+			}
 
 			// 推进两句，露出三个选项卡片（截图核验用）
 			FTimerHandle ContinueTimer;
@@ -1073,6 +1356,25 @@ void ATCGameMode::BeginPlay()
 								if (UTCDialogueManagerSubsystem* Manager2 = W3->GetSubsystem<UTCDialogueManagerSubsystem>())
 								{
 									Manager2->ContinueDialogue(Initiator);
+									for (int32 Step = 0; Step < 6; ++Step)
+									{
+										const FTCDialogueClientView& StepView = Manager2->GetClientView();
+										const bool bHasChoices = StepView.Choices.ContainsByPredicate(
+											[](const FTCDialogueChoiceVM& Choice)
+											{
+												return !Choice.bIsImplicitContinue;
+											});
+										if (bHasChoices || !Manager2->IsDialogueActive())
+										{
+											break;
+										}
+										Manager2->ContinueDialogue(Initiator);
+									}
+
+								if (FParse::Param(FCommandLine::Get(), TEXT("TCDemoDialogueChoices")))
+								{
+									return;
+								}
 
 									// 再进一步：直接投一次白色游说检定，让"检定拆解横幅"出现在截图里
 									FTimerHandle RollTimer;
@@ -1101,8 +1403,8 @@ void ATCGameMode::BeginPlay()
 						}, 0.6f, false);
 					}
 				}
-			}, 0.6f, false);
-		}, 2.0f, false);
+			}, 0.4f, false);
+		}, 3.0f, false);
 	}
 
 	// 视觉探针入口：-TCVisualProbes 逐机位截图后自动退出（需真实 RHI，禁止 -nullrhi）

@@ -3,6 +3,7 @@
 #include "TCHUDOverlayWidget.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCUIStyle.h"
+#include "TCCombatActionCatalog.h"
 #include "TCInventoryPanel.h"
 #include "TCCharacterSheetPanel.h"
 #include "TCQuestJournalPanel.h"
@@ -10,10 +11,12 @@
 #include "TCPauseMenuPanel.h"
 #include "TCUnitInspectPanel.h"
 #include "TCLevelCompletePanel.h"
+#include "TCDefeatPanel.h"
 #include "TCCharacterCreationPanel.h"
 #include "TCDialogueConsoleWidget.h"
 #include "Styling/AppStyle.h"
 #include "Styling/CoreStyle.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Layout/SBorder.h"
@@ -26,6 +29,17 @@
 using namespace TCUIStyle;
 
 #define LOCTEXT_NAMESPACE "TCHUD"
+
+namespace
+{
+	/** 选中槽的呼吸描边：Slate 每帧求值，不占游戏 Tick。 */
+	float PulseAlpha(float MinAlpha, float MaxAlpha, float Speed)
+	{
+		const double Now = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetCurrentTime() : 0.0;
+		const float Wave = 0.5f + 0.5f * FMath::Sin(static_cast<float>(Now) * Speed);
+		return FMath::Lerp(MinAlpha, MaxAlpha, Wave);
+	}
+}
 
 void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 {
@@ -288,7 +302,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 								SNew(STextBlock)
 								.Text(FText::FromString(Unit.bAlive
 									? FString::Printf(TEXT("%.0f/%.0f · AC %d"), Unit.Health, Unit.MaxHealth, Unit.ArmorClass)
-									: TEXT("已阵亡")))
+									: (Unit.bDowned ? TEXT("濒死 · 待救") : TEXT("已阵亡"))))
 								.ColorAndOpacity(FSlateColor(Palette::TextMuted))
 							]
 						]
@@ -301,7 +315,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				MakePanel(InitiativeRow, Palette::GoldBorder, FMargin(10.f, 6.f))
 			];
 		}
-		else if (Combat.LastCombatOutcome >= 0)
+		// 全灭时由失败结算卡统一呈现，不再叠加顶部"战斗失利"横幅（避免同义重复遮挡）
+		else if (Combat.LastCombatOutcome >= 0
+			&& !(Combat.LastCombatOutcome == 0 && TopModal == ETCModalType::Defeat))
 		{
 			const bool bWin = (Combat.LastCombatOutcome == 1);
 			TopRibbonContainer->AddSlot().AutoHeight()
@@ -385,6 +401,36 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					},
 					true, FMargin(9.f, 4.f))
 			];
+
+		if (!Combat.bInCombat && !bDialogueActive && !bBlockingModalOpen)
+		{
+			MenuStrip->AddSlot().AutoWidth().Padding(FMargin(5.f, 0.f, 5.f, 0.f))
+			[
+				MakeButton(
+					FString::Printf(TEXT("短休 %d/%d [G]"), Combat.ShortRestCharges, Combat.MaxShortRestCharges),
+					Combat.ShortRestCharges > 0 ? Palette::PanelCard : Palette::PanelInset,
+					Combat.ShortRestCharges > 0 ? Palette::Success : Palette::TextDim,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->RequestShortRest();
+						return FReply::Handled();
+					},
+					Combat.ShortRestCharges > 0, FMargin(9.f, 4.f))
+			];
+
+			MenuStrip->AddSlot().AutoWidth().Padding(FMargin(5.f, 0.f, 5.f, 0.f))
+			[
+				MakeButton(
+					TEXT("长休 [H]"),
+					Palette::PanelCard, Palette::GoldTitle,
+					[WeakMgr = UIManagerPtr]() -> FReply
+					{
+						if (UTCUIManagerSubsystem* M = WeakMgr.Get()) M->RequestLongRest();
+						return FReply::Handled();
+					},
+					true, FMargin(9.f, 4.f))
+			];
+		}
 
 		ObjectiveContainer->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 		[
@@ -476,9 +522,18 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 							.Text(FText::FromString(Unit.bAlive
 								? FString::Printf(TEXT("%.0f / %.0f%s"), Unit.Health, Unit.MaxHealth,
 									Unit.TempHealth > 0.f ? *FString::Printf(TEXT(" (+%.0f)"), Unit.TempHealth) : TEXT(""))
-								: TEXT("已倒下")))
+								: (Unit.bDowned ? TEXT("濒死 · 待救") : TEXT("已倒下"))))
 							.ColorAndOpacity(FSlateColor(Palette::TextMuted))
 							.Font(Font(10))
+						]
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(Unit.XPToNextLevel > 0
+								? FString::Printf(TEXT("Lv.%d · XP %d/%d"), Unit.Level, Unit.XPIntoLevel, Unit.XPIntoLevel + Unit.XPToNextLevel)
+								: FString::Printf(TEXT("Lv.%d · 满级"), Unit.Level)))
+							.ColorAndOpacity(FSlateColor(Palette::GoldTitle.CopyWithNewOpacity(0.72f)))
+							.Font(Font(9, false, 30))
 						]
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -579,7 +634,11 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 			if (Combat.bInCombat && Combat.HoverPreview.bValid)
 			{
 				const FTCCombatHoverPreview& Prev = Combat.HoverPreview;
+				const FTCCombatActionDef* PrevDef = UTCCombatActionCatalog::FindActionDef(Prev.AbilityId);
+				const FLinearColor PreviewAccent = PrevDef ? PrevDef->AccentColor : Palette::GoldBorder;
 				TSharedRef<SHorizontalBox> PrevRow = SNew(SHorizontalBox);
+				TSharedRef<SHorizontalBox> PrevDetailRow = SNew(SHorizontalBox);
+				bool bHasPrevDetail = false;
 
 				if (Prev.bIsMovePreview)
 				{
@@ -621,7 +680,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 					PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
-						MakePill(Prev.ActionTitle.ToString(), Palette::GoldBadge, Palette::GoldTitle)
+						MakePill(Prev.ActionTitle.ToString(), PreviewAccent.CopyWithNewOpacity(0.34f), Palette::GoldTitle)
 					];
 					PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 					[
@@ -632,44 +691,95 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 					if (Prev.bExecutable)
 					{
-						const FLinearColor HitColor = Prev.HitChancePct >= 65
+						const FLinearColor RollColor = Prev.HitChancePct >= 65
 							? Palette::Success
 							: (Prev.HitChancePct >= 45 ? Palette::Warning : Palette::Danger);
+						// 攻击类显示"命中%"，豁免类显示"豁免 DC / 生效%"或"范围效果"（避免炸弹出现"命中 0%"）
+						FString MainRollLabel;
+						FLinearColor MainRollColor = RollColor;
+						if (Prev.bIsSavingThrow)
+						{
+							if (Prev.SaveDC > 0)
+							{
+								MainRollLabel = FString::Printf(TEXT("豁免 DC %d · 生效 %d%%"), Prev.SaveDC, Prev.HitChancePct);
+							}
+							else
+							{
+								MainRollLabel = TEXT("范围效果");
+								MainRollColor = Palette::TextMuted;
+							}
+						}
+						else
+						{
+							MainRollLabel = FString::Printf(TEXT("命中 %d%%"), Prev.HitChancePct);
+						}
 						PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 						[
-							MakePill(FString::Printf(TEXT("命中 %d%%"), Prev.HitChancePct), Palette::PanelCard, HitColor)
+							MakePill(MainRollLabel, Palette::PanelCard, MainRollColor)
 						];
 
 						if (Prev.AdvantageMode != ETCAdvantageMode::Normal)
 						{
-							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 							[
 								MakePill(Prev.AdvantageMode == ETCAdvantageMode::Advantage ? TEXT("优势(2d20取高)") : TEXT("劣势(2d20取低)"),
 									Palette::PanelInset,
 									Prev.AdvantageMode == ETCAdvantageMode::Advantage ? Palette::Success : Palette::Danger)
 							];
+							bHasPrevDetail = true;
+
+							// 具体来源（近身远程 / 中毒 / 回避 / 倒地…），让玩家明白优劣势从哪来
+							FString ReasonLabel;
+							for (const FTCModifierBreakdown& Mod : Prev.Modifiers)
+							{
+								const bool bMatch = (Prev.AdvantageMode == ETCAdvantageMode::Advantage)
+									? Mod.bGrantsAdvantage : Mod.bGrantsDisadvantage;
+								if (bMatch)
+								{
+									ReasonLabel = Mod.SourceLabel.ToString();
+									break;
+								}
+							}
+							if (!ReasonLabel.IsEmpty())
+							{
+								PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+								[
+									MakePill(ReasonLabel, Palette::PanelInset, Palette::TextMuted)
+								];
+							}
 						}
 						if (Prev.bHighGround)
 						{
-							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 							[
 								MakePill(TEXT("高地 +2"), FLinearColor(0.14f, 0.28f, 0.18f, 0.95f), Palette::Success)
 							];
+							bHasPrevDetail = true;
 						}
-						if (Prev.CoverLevel != ETCCoverLevel::None)
+						if (Prev.CoverLevel != ETCCoverLevel::None && PrevDef && PrevDef->bIgnoreCover)
 						{
-							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+							[
+								MakePill(TEXT("无视掩体"), Palette::PanelInset, Palette::Stealth)
+							];
+							bHasPrevDetail = true;
+						}
+						else if (Prev.CoverLevel != ETCCoverLevel::None)
+						{
+							PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 							[
 								MakePill(FormatCoverName(Prev.CoverLevel), Palette::PanelInset, Palette::Warning)
 							];
+							bHasPrevDetail = true;
 						}
 						if (!Prev.EffectDiceText.IsEmpty())
 						{
-							PrevRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
+							PrevDetailRow->AddSlot().AutoWidth().VAlign(VAlign_Center)
 							[
 								MakePill(FString::Printf(TEXT("%s (%d~%d)"), *Prev.EffectDiceText, Prev.MinEffect, Prev.MaxEffect),
 									Palette::PanelCard, Palette::TextBody)
 							];
+							bHasPrevDetail = true;
 						}
 					}
 					else
@@ -681,9 +791,22 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					}
 				}
 
+				TSharedRef<SVerticalBox> PrevContent = SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						PrevRow
+					];
+				if (bHasPrevDetail)
+				{
+					PrevContent->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+					[
+						PrevDetailRow
+					];
+				}
+
 				HotbarContainer->AddSlot().AutoHeight().HAlign(HAlign_Center).Padding(FMargin(0.f, 0.f, 0.f, 6.f))
 				[
-					MakePanel(PrevRow, Prev.bExecutable ? Palette::GoldBorder : Palette::Danger, FMargin(10.f, 5.f))
+					MakePanel(PrevContent, Prev.bExecutable ? PreviewAccent.CopyWithNewOpacity(0.85f) : Palette::Danger, FMargin(10.f, 5.f))
 				];
 			}
 
@@ -862,8 +985,8 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				}
 				else
 				{
-					// 非战时允许：武器攻击（左键直接进战）与允许战外使用的消耗品/治疗
-					bAvailable = (Act.bAllowOutOfCombat || Act.AbilityId == FName(TEXT("Attack")) || Act.AbilityId == FName(TEXT("RangedAttack")));
+					// 非战时允许：GAS 攻击可直接进战，消耗品/治疗由动作表显式放行。
+					bAvailable = Act.bAllowOutOfCombat || Act.ExecutionKind == ETCAbilityExecutionKind::GasAttack;
 				}
 
 				const FLinearColor SlotTint = bTargeted
@@ -876,6 +999,7 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				const FString CostBadge = (Act.CostType == ETCActionCostType::BonusAction)
 					? TEXT("附")
 					: (Act.SpellLevel > 0 ? TEXT("1环") : TEXT("主"));
+				const FLinearColor IconAccent = bAvailable ? Act.AccentColor : Palette::TextDim;
 
 				BarRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 5.f, 0.f))
 				[
@@ -883,13 +1007,22 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 					[
 						SNew(SBorder)
 						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-						.BorderBackgroundColor(bTargeted ? Palette::Gold
-							: (bAvailable ? Palette::Hairline : Palette::HairlineSoft))
+						.BorderBackgroundColor_Lambda([bTargeted, bAvailable, Accent = Act.AccentColor]() -> FSlateColor
+						{
+							if (bTargeted)
+							{
+								FLinearColor Gold = Palette::Gold;
+								Gold.A = PulseAlpha(0.55f, 1.f, 4.2f);
+								return FSlateColor(Gold);
+							}
+							return FSlateColor(bAvailable ? Accent.CopyWithNewOpacity(0.72f) : Palette::HairlineSoft);
+						})
 						.Padding(FMargin(1.f))
 						[
 							SNew(SButton)
 							.ButtonStyle(&GetRowButtonStyle())
-							.ContentPadding(FMargin(6.f, 4.f))
+							.ButtonColorAndOpacity(SlotTint)
+							.ContentPadding(FMargin(6.f, 5.f))
 							.IsEnabled(bAvailable)
 							.ToolTipText(FText::FromString(FString::Printf(TEXT("%s\n%s\n效果：%s"),
 								*Act.DisplayName.ToString(), *Act.ShortDescription.ToString(), *Act.DamageOrEffectText)))
@@ -903,9 +1036,33 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 								+ SVerticalBox::Slot().AutoHeight()
 								[
 									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 5.f, 0.f))
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
 									[
-										MakeKeycap(FString::FromInt(SlotIdx < 9 ? SlotIdx + 1 : 0), bTargeted)
+										SNew(SBox).WidthOverride(28.f).HeightOverride(28.f)
+										[
+											SNew(SOverlay)
+											+ SOverlay::Slot()
+											[
+												MakeIconBadge(Act.IconBadge, IconAccent, 28.f, bTargeted)
+											]
+											+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top)
+											[
+												SNew(SBox).WidthOverride(13.f).HeightOverride(12.f)
+												[
+													SNew(SBorder)
+													.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+													.BorderBackgroundColor(Palette::Void.CopyWithNewOpacity(0.94f))
+													.HAlign(HAlign_Center)
+													.VAlign(VAlign_Center)
+													[
+														SNew(STextBlock)
+														.Text(FText::FromString(FString::FromInt(SlotIdx < 9 ? SlotIdx + 1 : 0)))
+														.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle : Palette::TextMuted))
+														.Font(Font(8, true))
+													]
+												]
+											]
+										]
 									]
 									+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 									[
@@ -913,17 +1070,37 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 										.Text(Act.DisplayName)
 										.ColorAndOpacity(FSlateColor(bTargeted ? Palette::GoldTitle
 											: (bAvailable ? Palette::TextBody : Palette::TextDim)))
-										.Font(Font(10, true, 10))
+										.Font(Font(Act.DisplayName.ToString().Len() > 4 ? 9 : 10, true, 10))
 										.AutoWrapText(true)
 									]
 								]
-								+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 3.f, 0.f, 0.f))
+								+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
 								[
-									SNew(STextBlock)
-									.Text(FText::FromString(FString::Printf(TEXT("%s · %s"), *CostBadge, *Act.DamageOrEffectText)))
-									.ColorAndOpacity(FSlateColor(Palette::TextDim))
-									.Font(Font(9))
-									.AutoWrapText(true)
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+									[
+										SNew(STextBlock)
+										.Text(FText::FromString(CostBadge))
+										.ColorAndOpacity(FSlateColor(bAvailable ? Act.AccentColor : Palette::TextDim))
+										.Font(Font(9, true, 30))
+									]
+									+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(5.f, 0.f))
+									[
+										SNew(SBox).WidthOverride(1.f).HeightOverride(9.f)
+										[
+											SNew(SBorder)
+											.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+											.BorderBackgroundColor(bAvailable ? Palette::Hairline : Palette::HairlineSoft)
+										]
+									]
+									+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+									[
+										SNew(STextBlock)
+										.Text(FText::FromString(Act.DamageOrEffectText))
+										.ColorAndOpacity(FSlateColor(bAvailable ? Palette::TextMuted : Palette::TextDim))
+										.Font(Font(9))
+										.AutoWrapText(false)
+									]
 								]
 							]
 						]
@@ -1053,6 +1230,9 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				break;
 			case ETCModalType::LevelComplete:
 				ActiveModalWidget = SNew(STCLevelCompletePanel).UIManager(Manager);
+				break;
+			case ETCModalType::Defeat:
+				ActiveModalWidget = SNew(STCDefeatPanel).UIManager(Manager);
 				break;
 			case ETCModalType::CharacterCreation:
 				ActiveModalWidget = SNew(STCCharacterCreationPanel).UIManager(Manager);

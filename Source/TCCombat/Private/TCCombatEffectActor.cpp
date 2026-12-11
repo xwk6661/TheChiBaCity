@@ -500,6 +500,77 @@ namespace TCCombatVFX
 		PlayCueAt(World, CUE_HEAL, Center, 0.45f);
 	}
 
+	void PlayRadiantImpact(const UObject* WorldContext, const FVector& Center)
+	{
+		if (!IsEnabled(WorldContext))
+		{
+			return;
+		}
+		UWorld* World = ResolveWorld(WorldContext);
+
+		// 圣火以暖金爆点 + 火苗 + 光雾为主，避免 StarterContent 电火花的冷蓝色抢占观感
+		SpawnFX(World, FX_Explosion, Center, 0.30f, 0.55f);
+		SpawnFX(World, FX_Fire, Center, 0.60f, 0.55f);
+		SpawnFX(World, FX_Steam, Center, 0.45f, 0.6f);
+		if (ATCCombatEffectActor* Flash = SpawnEffect(WorldContext, Center))
+		{
+			Flash->StartFlash(Center, FLinearColor(1.f, 0.86f, 0.42f), 2400.f, 0.30f);
+		}
+		PlayCueAt(World, CUE_HEAL, Center, 0.32f);
+	}
+
+	void PlayRadiantFizzle(const UObject* WorldContext, const FVector& Center)
+	{
+		if (!IsEnabled(WorldContext))
+		{
+			return;
+		}
+		UWorld* World = ResolveWorld(WorldContext);
+
+		SpawnFX(World, FX_Explosion, Center, 0.10f, 0.30f);
+		SpawnFX(World, FX_Steam, Center, 0.55f, 0.5f);
+		if (ATCCombatEffectActor* Flash = SpawnEffect(WorldContext, Center))
+		{
+			Flash->StartFlash(Center, FLinearColor(1.f, 0.86f, 0.42f), 520.f, 0.18f);
+		}
+	}
+
+	void PlayBuffAura(const UObject* WorldContext, const FVector& Center)
+	{
+		if (!IsEnabled(WorldContext))
+		{
+			return;
+		}
+		UWorld* World = ResolveWorld(WorldContext);
+
+		SpawnFX(World, FX_Explosion, Center - FVector(0.f, 0.f, 35.f), 0.14f, 0.45f);
+		SpawnFX(World, FX_Fire, Center - FVector(0.f, 0.f, 45.f), 0.32f, 0.6f);
+		SpawnFX(World, FX_Steam, Center - FVector(0.f, 0.f, 50.f), 0.9f, 0.8f);
+		if (ATCCombatEffectActor* Flash = SpawnEffect(WorldContext, Center))
+		{
+			Flash->StartFlash(Center, FLinearColor(0.96f, 0.82f, 0.40f), 1000.f, 0.45f);
+		}
+		PlayCueAt(World, CUE_HEAL, Center, 0.28f);
+	}
+
+	void PlayShoveImpact(const UObject* WorldContext, const FVector& Center)
+	{
+		if (!IsEnabled(WorldContext))
+		{
+			return;
+		}
+		UWorld* World = ResolveWorld(WorldContext);
+
+		SpawnFX(World, FX_Dust, Center - FVector(0.f, 0.f, 55.f), 1.35f, 0.95f);
+		SpawnFX(World, FX_Sparks, Center, 1.15f, 0.55f);
+		SpawnFX(World, FX_Smoke, Center - FVector(0.f, 0.f, 20.f), 0.4f, 0.7f);
+		if (ATCCombatEffectActor* Flash = SpawnEffect(WorldContext, Center))
+		{
+			Flash->StartFlash(Center, FLinearColor(0.92f, 0.88f, 0.74f), 1100.f, 0.32f);
+		}
+		PlayCueAt(World, CUE_IMPACT, Center, 0.38f);
+	}
+
 	void PlayExplosion(const UObject* WorldContext, const FVector& Center, float RadiusCm)
 	{
 		if (!IsEnabled(WorldContext))

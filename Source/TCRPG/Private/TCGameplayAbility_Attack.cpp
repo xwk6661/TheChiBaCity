@@ -125,8 +125,13 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 	const bool bRangedUnitTag = SourceASC->HasMatchingGameplayTag(TCTags::Combat::Ranged);
 	const FName EffectiveAbilityId = !RequestedAbilityId.IsNone()
 		? RequestedAbilityId
-		: (bRangedUnitTag ? FName(TEXT("RangedAttack")) : FName(TEXT("Attack")));
-	const bool bIsPowerStrike = (EffectiveAbilityId == FName(TEXT("PowerStrike")));
+		: UTCCombatActionCatalog::GetDefaultAttackActionId(this, AttackerId, bRangedUnitTag);
+	if (EffectiveAbilityId.IsNone())
+	{
+		UE_LOG(LogTCRPG, Warning, TEXT("[Attack] %s 没有可用的 GAS 攻击动作"), *AttackerId.ToString());
+		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
+		return;
+	}
 
 	const FTCCombatActionDef* ActionDef = UTCCombatActionCatalog::FindActionDef(EffectiveAbilityId);
 	const int32 EffectiveRange = ActionDef ? FMath::Max(1, ActionDef->RangeCells) : (bRangedUnitTag ? 8 : 1);
@@ -235,6 +240,7 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 			MissEvent.InstigatorId = AttackerId;
 			MissEvent.TargetId = TargetId;
 			MissEvent.PayloadInt = HitTotal;
+			MissEvent.PayloadDetail = EffectiveAbilityId;
 			MissEvent.PayloadName = FName(*FString::Printf(TEXT("%sd20(%d)+%d=%d_vs_AC%d"),
 				*AdvTag, HitDie, Formula.AttackBonus + BlessBonus, HitTotal, Formula.TargetAC));
 			Ledger->EmitWorldEvent(MissEvent);
@@ -269,33 +275,29 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		TargetAttributes->ApplyDirectDamage(static_cast<float>(Damage), MakeEffectContext(Handle, ActorInfo));
 	}
 
-	// 震荡猛击附加效果：目标体质豁免（DC = 8 + 熟练 + 力量调整值），失败倒地 1 轮
-	bool bAppliedProne = false;
-	if (bIsPowerStrike && TargetASC && TargetAttributes->GetHealth() > 0.f)
+	// 命中附加状态：由动作表声明状态 Id / 豁免属性 / DC 公式 / 轮数。
+	bool bAppliedHitStatus = false;
+	if (ActionDef && !ActionDef->HitStatusId.IsNone() && TargetASC && TargetAttributes->GetHealth() > 0.f)
 	{
-		const int32 StrMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Strength);
-		const int32 Prof = FMath::RoundToInt(SourceASC->GetNumericAttribute(UTCAttributeSet::GetProficiencyBonusAttribute()));
-		const int32 SaveDC = 8 + Prof + StrMod;
-		const int32 TargetConMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, TCTags::Ability::Constitution);
-		const int32 SaveRoll = FTCDeterministicRandom::RollDie(20, FTCDeterministicRandom::DeriveSubSeed(AttackSeed, FName(TEXT("PowerStrikeSave"))));
-		if (SaveRoll + TargetConMod < SaveDC)
+		bool bApplyStatus = true;
+		if (ActionDef->HitStatusSaveAbilityTag.IsValid())
 		{
-			const FGameplayEffectContextHandle ProneCtx = SourceASC->MakeEffectContext();
-			const FActiveGameplayEffectHandle ProneHandle = SourceASC->ApplyGameplayEffectToTarget(
-				UTCGE_Status_Prone::StaticClass()->GetDefaultObject<UGameplayEffect>(), TargetASC, 1.f, ProneCtx);
-			if (ProneHandle.IsValid())
-			{
-				FTCTurnEffectSpec Spec;
-				Spec.InstanceId = FGuid::NewGuid();
-				Spec.StatusId = FName(TEXT("Prone"));
-				Spec.ConditionTag = TCTags::State::Prone;
-				Spec.SourceId = AttackerId;
-				Spec.TargetId = TargetId;
-				Spec.RemainingRounds = 1;
-				Spec.TickPhase = ETCTurnTickPhase::OnTargetTurnEnd;
-				TargetASC->RegisterTurnEffect(Spec, ProneHandle);
-				bAppliedProne = true;
-			}
+			const int32 SaveDC = UTCCombatActionCatalog::ResolveSaveDC(
+				SourceASC, ActionDef->HitStatusSaveDCAbilityTag,
+				ActionDef->HitStatusSaveDCFormula, ActionDef->HitStatusFixedSaveDC);
+			const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(
+				TargetASC, ActionDef->HitStatusSaveAbilityTag);
+			const int32 SaveRoll = FTCDeterministicRandom::RollDie(
+				20, FTCDeterministicRandom::DeriveSubSeed(AttackSeed, FName(TEXT("HitStatusSave"))));
+			bApplyStatus = (SaveRoll + SaveMod) < SaveDC;
+		}
+
+		if (bApplyStatus)
+		{
+			bAppliedHitStatus = UTCCombatActionCatalog::ApplyActionStatus(
+				SourceASC, TargetASC, AttackerId, TargetId,
+				ActionDef->HitStatusId, ActionDef->HitStatusRounds,
+				ActionDef->HitStatusTickPhase, false);
 		}
 	}
 
@@ -306,6 +308,7 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		HitEvent.InstigatorId = AttackerId;
 		HitEvent.TargetId = TargetId;
 		HitEvent.PayloadInt = Damage;
+		HitEvent.PayloadDetail = EffectiveAbilityId;
 		HitEvent.PayloadName = FName(*FString::Printf(TEXT("%s%sd20(%d)+%d=%d_vs_AC%d"),
 			bCrit ? TEXT("CRIT_") : TEXT(""), *Formula.WeaponName, HitDie, Formula.AttackBonus + BlessBonus, HitTotal, Formula.TargetAC));
 		Ledger->EmitWorldEvent(HitEvent);
@@ -318,11 +321,14 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 		HitDie, Formula.AttackBonus + BlessBonus, HitTotal, Formula.TargetAC, Formula.bHighGround ? 2 : 0,
 		Damage, TargetAttributes->GetHealth());
 
-	const FString ProneSuffix = bAppliedProne ? TEXT(" · 目标倒地!") : TEXT("");
+	const FString StatusSuffix = bAppliedHitStatus && ActionDef
+		? FString::Printf(TEXT(" · 目标%s!"),
+			*UTCCombatActionCatalog::GetStatusDisplayName(ActionDef->HitStatusId).ToString())
+		: TEXT("");
 	PushCombatFeedback(this, FText::Format(
 		bCrit ? NSLOCTEXT("TC", "AttackCrit", "{0}暴击！造成 {1} 点伤害{2}")
 		      : NSLOCTEXT("TC", "AttackHit", "{0}命中，造成 {1} 点伤害{2}"),
-		FText::FromString(AdvTag), FText::AsNumber(Damage), FText::FromString(ProneSuffix)), false);
+		FText::FromString(AdvTag), FText::AsNumber(Damage), FText::FromString(StatusSuffix)), false);
 
 	EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
 }

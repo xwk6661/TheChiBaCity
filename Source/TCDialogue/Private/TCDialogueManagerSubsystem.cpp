@@ -24,6 +24,118 @@ namespace
 	static const FName AssistHelp(TEXT("Help"));
 	static const FName AssistGuidance(TEXT("Guidance"));
 
+	FName NormalizeSkillTag(FName Skill)
+	{
+		if (Skill.IsNone())
+		{
+			return NAME_None;
+		}
+
+		const FString Raw = Skill.ToString();
+		const FString Local = Raw.StartsWith(TEXT("Skill.")) ? Raw.RightChop(6) : Raw;
+		return FName(*FString::Printf(TEXT("Skill.%s"), *Local));
+	}
+
+	struct FSkillVoiceProfile
+	{
+		const TCHAR* Name;
+		const TCHAR* SkillName;
+		FLinearColor Color;
+	};
+
+	const TMap<FName, FSkillVoiceProfile>& GetSkillVoiceProfiles()
+	{
+		static const TMap<FName, FSkillVoiceProfile> Profiles = {
+			{ FName(TEXT("Skill.Athletics")), { TEXT("肌肉记忆"), TEXT("运动"), FLinearColor(0.85f, 0.35f, 0.30f, 1.f) } },
+			{ FName(TEXT("Skill.Acrobatics")), { TEXT("平衡感"), TEXT("体操"), FLinearColor(0.45f, 0.80f, 0.55f, 1.f) } },
+			{ FName(TEXT("Skill.SleightOfHand")), { TEXT("指尖"), TEXT("巧手"), FLinearColor(0.40f, 0.75f, 0.65f, 1.f) } },
+			{ FName(TEXT("Skill.Stealth")), { TEXT("阴影"), TEXT("隐匿"), FLinearColor(0.35f, 0.45f, 0.60f, 1.f) } },
+			{ FName(TEXT("Skill.Arcana")), { TEXT("符文低语"), TEXT("奥秘"), FLinearColor(0.60f, 0.45f, 0.90f, 1.f) } },
+			{ FName(TEXT("Skill.History")), { TEXT("旧日回声"), TEXT("历史"), FLinearColor(0.70f, 0.60f, 0.40f, 1.f) } },
+			{ FName(TEXT("Skill.Investigation")), { TEXT("细节癖"), TEXT("调查"), FLinearColor(0.55f, 0.65f, 0.85f, 1.f) } },
+			{ FName(TEXT("Skill.Nature")), { TEXT("野性直觉"), TEXT("自然"), FLinearColor(0.40f, 0.70f, 0.40f, 1.f) } },
+			{ FName(TEXT("Skill.Religion")), { TEXT("祷词"), TEXT("宗教"), FLinearColor(0.85f, 0.80f, 0.55f, 1.f) } },
+			{ FName(TEXT("Skill.AnimalHandling")), { TEXT("兽语"), TEXT("驯兽"), FLinearColor(0.65f, 0.55f, 0.35f, 1.f) } },
+			{ FName(TEXT("Skill.Insight")), { TEXT("读心"), TEXT("洞悉"), FLinearColor(0.50f, 0.70f, 0.95f, 1.f) } },
+			{ FName(TEXT("Skill.Medicine")), { TEXT("脉搏"), TEXT("医药"), FLinearColor(0.85f, 0.90f, 0.90f, 1.f) } },
+			{ FName(TEXT("Skill.Perception")), { TEXT("余光"), TEXT("察觉"), FLinearColor(0.90f, 0.75f, 0.35f, 1.f) } },
+			{ FName(TEXT("Skill.Survival")), { TEXT("野外"), TEXT("生存"), FLinearColor(0.55f, 0.60f, 0.35f, 1.f) } },
+			{ FName(TEXT("Skill.Deception")), { TEXT("面具"), TEXT("欺瞒"), FLinearColor(0.70f, 0.45f, 0.75f, 1.f) } },
+			{ FName(TEXT("Skill.Intimidation")), { TEXT("压迫感"), TEXT("威吓"), FLinearColor(0.80f, 0.30f, 0.35f, 1.f) } },
+			{ FName(TEXT("Skill.Performance")), { TEXT("舞台"), TEXT("表演"), FLinearColor(0.90f, 0.55f, 0.75f, 1.f) } },
+			{ FName(TEXT("Skill.Persuasion")), { TEXT("分寸"), TEXT("游说"), FLinearColor(0.95f, 0.80f, 0.45f, 1.f) } }
+		};
+		return Profiles;
+	}
+
+	const TArray<FName>& GetSkillVoiceOrder()
+	{
+		static const TArray<FName> SkillOrder = {
+			FName(TEXT("Skill.Athletics")), FName(TEXT("Skill.Acrobatics")), FName(TEXT("Skill.SleightOfHand")),
+			FName(TEXT("Skill.Stealth")), FName(TEXT("Skill.Arcana")), FName(TEXT("Skill.History")),
+			FName(TEXT("Skill.Investigation")), FName(TEXT("Skill.Nature")), FName(TEXT("Skill.Religion")),
+			FName(TEXT("Skill.AnimalHandling")), FName(TEXT("Skill.Insight")), FName(TEXT("Skill.Medicine")),
+			FName(TEXT("Skill.Perception")), FName(TEXT("Skill.Survival")), FName(TEXT("Skill.Deception")),
+			FName(TEXT("Skill.Intimidation")), FName(TEXT("Skill.Performance")), FName(TEXT("Skill.Persuasion"))
+		};
+		return SkillOrder;
+	}
+
+	bool ResolveSkillVoice(FName SkillTag, FString& OutVoiceName, FLinearColor& OutColor)
+	{
+		if (const FSkillVoiceProfile* Found = GetSkillVoiceProfiles().Find(NormalizeSkillTag(SkillTag)))
+		{
+			OutVoiceName = Found->Name;
+			OutColor = Found->Color;
+			return true;
+		}
+
+		return false;
+	}
+
+	void BuildMindVoices(
+		ITCRuleQueryService* Rules,
+		const FTCEntityId& Owner,
+		FName ActiveSkillTag,
+		TArray<FTCDialogueVoiceVM>& OutVoices)
+	{
+		OutVoices.Reset();
+		if (!Rules)
+		{
+			return;
+		}
+
+		for (const FName& SkillTagName : GetSkillVoiceOrder())
+		{
+			const FSkillVoiceProfile* Profile = GetSkillVoiceProfiles().Find(SkillTagName);
+			const FGameplayTag SkillTag = FGameplayTag::RequestGameplayTag(SkillTagName, false);
+			if (!Profile || !SkillTag.IsValid())
+			{
+				continue;
+			}
+
+			FTCDialogueVoiceVM Voice;
+			Voice.SkillTag = SkillTagName;
+			Voice.VoiceName = Profile->Name;
+			Voice.SkillName = Profile->SkillName;
+			Voice.PersonalityColor = Profile->Color;
+			TArray<FTCModifierBreakdown> Breakdown;
+			Voice.Modifier = Rules->GetSkillModifier(Owner, SkillTag, Breakdown);
+			Voice.PassiveScore = Rules->GetPassiveSkillScore(Owner, SkillTag);
+			Voice.bActive = (SkillTagName == ActiveSkillTag);
+			OutVoices.Add(Voice);
+		}
+
+		OutVoices.Sort([](const FTCDialogueVoiceVM& A, const FTCDialogueVoiceVM& B)
+		{
+			if (A.PassiveScore != B.PassiveScore)
+			{
+				return A.PassiveScore > B.PassiveScore;
+			}
+			return A.SkillTag.LexicalLess(B.SkillTag);
+		});
+	}
+
 	FName ExtractNameFromSUDSValue(const FSUDSValue& Value)
 	{
 		switch (Value.GetType())
@@ -335,6 +447,10 @@ bool UTCDialogueManagerSubsystem::StartDialogue(USUDSScript* Script, FName Dialo
 	DecisionOwner = InitiatorId;
 	ClientView.History.Reset();
 	ClientView.bHasLastRoll = false;
+	ClientView.LastRollSkillTag = NAME_None;
+	ClientView.LastRollVoiceName.Reset();
+	ClientView.LastRollVoiceColor = FLinearColor::White;
+	ClientView.LastRollCheckType = ETCCheckType::White;
 	ActiveAssists.Reset();
 
 	Dialogue->Start();
@@ -505,13 +621,39 @@ void UTCDialogueManagerSubsystem::RebuildView()
 	NewView.History = SavedHistory;
 	NewView.LastRoll = ClientView.LastRoll;
 	NewView.bHasLastRoll = ClientView.bHasLastRoll;
+	NewView.LastRollSkillTag = ClientView.LastRollSkillTag;
+	NewView.LastRollVoiceName = ClientView.LastRollVoiceName;
+	NewView.LastRollVoiceColor = ClientView.LastRollVoiceColor;
+	NewView.LastRollCheckType = ClientView.LastRollCheckType;
 	NewView.bHelpActive = ActiveAssists.Contains(AssistHelp);
 	NewView.bGuidanceActive = ActiveAssists.Contains(AssistGuidance);
 
 	const bool bIsPassiveLine = ReadSpeakerBoolMetadata(FName(TEXT("IsPassive")));
-	const FLinearColor VoiceColor = ParseHexColor(ReadSpeakerMetadata(FName(TEXT("VoiceColor"))));
-
 	ITCRuleQueryService* Rules = TCGetRuleQueryService(this);
+	const FName PassiveSkillTag = NormalizeSkillTag(ReadSpeakerMetadata(FName(TEXT("Skill"))));
+	const FName ActiveVoiceSkill = bIsPassiveLine
+		? PassiveSkillTag
+		: NormalizeSkillTag(ClientView.LastRollSkillTag);
+	BuildMindVoices(Rules, DecisionOwner, ActiveVoiceSkill, NewView.MindVoices);
+	FString VoiceName;
+	FLinearColor VoiceColor = FLinearColor::White;
+	ResolveSkillVoice(PassiveSkillTag, VoiceName, VoiceColor);
+	const FName ExplicitVoiceName = ReadSpeakerMetadata(FName(TEXT("VoiceName")));
+	if (!ExplicitVoiceName.IsNone())
+	{
+		VoiceName = ExplicitVoiceName.ToString();
+	}
+	const FName VoiceColorHex = ReadSpeakerMetadata(FName(TEXT("VoiceColor")));
+	if (!VoiceColorHex.IsNone())
+	{
+		VoiceColor = ParseHexColor(VoiceColorHex);
+	}
+	const int32 PassiveDC = FCString::Atoi(*ReadSpeakerMetadata(FName(TEXT("PassiveDC"))).ToString());
+	int32 PassiveScore = 0;
+	if (bIsPassiveLine && Rules && !PassiveSkillTag.IsNone())
+	{
+		PassiveScore = Rules->GetPassiveSkillScore(DecisionOwner, FGameplayTag::RequestGameplayTag(PassiveSkillTag, false));
+	}
 	const TArray<FSUDSScriptEdge>& Choices = Dialogue->GetChoices();
 
 	UE_LOG(LogTCDialogue, Log, TEXT("[Dialogue] 视图重建：选项 %d 个（台词「%s」）"),
@@ -535,6 +677,7 @@ void UTCDialogueManagerSubsystem::RebuildView()
 				ChoiceVM.bIsRedCheck = Def->CheckType == ETCCheckType::Red;
 				ChoiceVM.SkillId = Def->SkillTag.GetTagName();
 				ChoiceVM.DC = Def->DC;
+				ResolveSkillVoice(ChoiceVM.SkillId, ChoiceVM.VoiceName, ChoiceVM.PersonalityColor);
 
 				TArray<FTCModifierBreakdown> Breakdown;
 				int32 TotalBonus = 0;
@@ -586,22 +729,25 @@ void UTCDialogueManagerSubsystem::RebuildView()
 
 		if (!bDuplicate)
 		{
-			PushHistoryLine(NewView.SpeakerName, NewView.LineText, bIsPassiveLine, VoiceColor);
+			FTCDialogueLine NewLine;
+			NewLine.SpeakerName = NewView.SpeakerName;
+			NewLine.LineText = NewView.LineText;
+			NewLine.bIsPassive = bIsPassiveLine;
+			NewLine.VoiceColor = VoiceColor;
+			NewLine.VoiceName = bIsPassiveLine ? VoiceName : FString();
+			NewLine.SkillTag = bIsPassiveLine ? PassiveSkillTag : NAME_None;
+			NewLine.PassiveDC = bIsPassiveLine ? PassiveDC : 0;
+			NewLine.PassiveScore = bIsPassiveLine ? PassiveScore : 0;
+			PushHistoryLine(NewLine);
 		}
 	}
 
 	OnViewUpdated.Broadcast(ClientView);
 }
 
-void UTCDialogueManagerSubsystem::PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive, const FLinearColor& VoiceColor)
+void UTCDialogueManagerSubsystem::PushHistoryLine(const FTCDialogueLine& Line)
 {
-	FTCDialogueLine HistoryLine;
-	HistoryLine.SpeakerName = Speaker;
-	HistoryLine.LineText = Line;
-	HistoryLine.bIsPassive = bIsPassive;
-	HistoryLine.VoiceColor = VoiceColor;
-
-	ClientView.History.Add(HistoryLine);
+	ClientView.History.Add(Line);
 	if (ClientView.History.Num() > MaxHistoryLines)
 	{
 		ClientView.History.RemoveAt(0, ClientView.History.Num() - MaxHistoryLines);
@@ -839,6 +985,10 @@ bool UTCDialogueManagerSubsystem::SelectChoice(int32 ChoiceIndex, const FTCEntit
 
 			ClientView.LastRoll = Result;
 			ClientView.bHasLastRoll = true;
+			ClientView.LastRollSkillTag = Def->SkillTag.GetTagName();
+			ClientView.LastRollCheckType = Def->CheckType;
+			ResolveSkillVoice(ClientView.LastRollSkillTag,
+				ClientView.LastRollVoiceName, ClientView.LastRollVoiceColor);
 
 			if (Dialogue)
 			{
@@ -964,6 +1114,10 @@ bool UTCDialogueManagerSubsystem::ResolveVariable(FName VariableName, FSUDSValue
 			{
 				const int32 PassiveScore = Rules->GetPassiveSkillScore(DecisionOwner, SkillTag);
 				const int32 DC = FCString::Atoi(*DcPart);
+				UE_LOG(LogTCDialogue, Verbose, TEXT("[Dialogue] %s 被动 %d >= DC %d -> %s（决策者 %s）"),
+					*VariableName.ToString(), PassiveScore, DC,
+					PassiveScore >= DC ? TEXT("通过") : TEXT("未通过"),
+					*DecisionOwner.ToString());
 				OutValue = FSUDSValue(PassiveScore >= DC);
 				return true;
 			}

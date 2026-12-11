@@ -1,6 +1,6 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 //
-// 现代 CRPG 对话控制台（神界：原罪 / 正义之怒 / Underrail 一类布局）。
+// 技能人格化对话控制台：左叙事承担普通台词与内心声线，右回应按技能人格组织。
 //
 // 与旧实现（挤在 HUD 里的纵向堆叠卡片）的差别：
 //   1) 版式分栏——左侧「说话人 + 叙事正文 + 检定拆解」，右侧「回应列表」，
@@ -17,6 +17,7 @@
 #include "Widgets/DeclarativeSyntaxSupport.h"
 
 class UTCUIManagerSubsystem;
+class SScrollBox;
 struct FTCDialogueChoiceVM;
 struct FTCDialogueClientView;
 
@@ -28,9 +29,11 @@ public:
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
+	virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override;
 
 private:
 	TSharedRef<SWidget> MakeSpeakerBlock(const FTCDialogueClientView& View);
+	TSharedRef<SWidget> MakeMindCabinet(const FTCDialogueClientView& View);
 	TSharedRef<SWidget> MakeNarrativeBlock(const FTCDialogueClientView& View);
 	TSharedRef<SWidget> MakeChoiceRow(int32 BadgeNumber, const FTCDialogueChoiceVM& Choice);
 	TSharedRef<SWidget> MakeResponsesBlock(const FTCDialogueClientView& View);
@@ -42,4 +45,6 @@ private:
 	void ToggleAssist(FName AssistId) const;
 
 	TWeakObjectPtr<UTCUIManagerSubsystem> UIManager;
+	TSharedPtr<SScrollBox> NarrativeScroll;
+	int32 PendingAutoScrollFrames = 0;
 };

@@ -26,6 +26,8 @@ enum class ETCModalType : uint8
 	UnitInspect,
 	/** 关卡 / 垂直切片通关结算卡（由 WorldEvent.LevelCompleted 打开） */
 	LevelComplete,
+	/** 战斗全灭失败结算卡（由 CombatEnded 且小队全灭时打开） */
+	Defeat,
 	/** 开场车卡（关卡开始前选职业/姓名，确认后关闭且不再打开） */
 	CharacterCreation
 };
@@ -46,6 +48,24 @@ struct TCUI_API FTCLevelCompleteView
 	UPROPERTY(BlueprintReadOnly) FString FooterHint;
 };
 
+/** 战斗全灭结算卡 ViewModel：只读快照，提供读档/重开入口 */
+USTRUCT(BlueprintType)
+struct TCUI_API FTCDefeatView
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) FString Title;
+	UPROPERTY(BlueprintReadOnly) FString Subtitle;
+	/** 本次全灭的原因归纳（例如最后阵亡队员 / 战斗地点） */
+	UPROPERTY(BlueprintReadOnly) FString ReasonLine;
+	UPROPERTY(BlueprintReadOnly) TArray<FString> StatLines;
+	/** 最近的自动存档位（1-3）；0 = 无可用自动存档 */
+	UPROPERTY(BlueprintReadOnly) int32 LatestAutoSlot = 0;
+	/** 最近自动存档的摘要文本（时间 · 地图），无存档时为空 */
+	UPROPERTY(BlueprintReadOnly) FString LatestAutoSummary;
+	UPROPERTY(BlueprintReadOnly) FString FooterHint;
+};
+
 /** 角色状态列表条目（仅渲染用只读快照） */
 USTRUCT(BlueprintType)
 struct TCUI_API FTCCombatUnitHUDInfo
@@ -56,6 +76,9 @@ struct TCUI_API FTCCombatUnitHUDInfo
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PlayerIndex = -1;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString DisplayName;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FString ClassName;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 Level = 1;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 XPIntoLevel = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 XPToNextLevel = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float MaxHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") float TempHealth = 0.f;
@@ -66,6 +89,7 @@ struct TCUI_API FTCCombatUnitHUDInfo
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 SpellSlotLv1 = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 MaxSpellSlotLv1 = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bAlive = true;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bDowned = false;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsActiveTurn = false;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsCrouched = false;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsConcentrating = false;
@@ -101,6 +125,11 @@ struct TCUI_API FTCCombatHUDView
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PartyGoldGP = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FName SelectedCombatAbilityId;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") FTCCombatHoverPreview HoverPreview;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PartyLevel = 1;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PartyXPIntoLevel = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 PartyXPToNextLevel = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 ShortRestCharges = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") int32 MaxShortRestCharges = 2;
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FTCCombatActionDef> HotbarActions;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FTCCombatUnitHUDInfo> Units;
@@ -222,6 +251,9 @@ struct TCUI_API FTCCharacterSheetView
 	UPROPERTY(BlueprintReadOnly) FString DisplayName;
 	UPROPERTY(BlueprintReadOnly) FString ClassName;
 	UPROPERTY(BlueprintReadOnly) int32 Level = 1;
+	UPROPERTY(BlueprintReadOnly) int32 XPIntoLevel = 0;
+	UPROPERTY(BlueprintReadOnly) int32 XPToNextLevel = 0;
+	UPROPERTY(BlueprintReadOnly) int32 TotalXP = 0;
 	UPROPERTY(BlueprintReadOnly) FString BackgroundName;
 	UPROPERTY(BlueprintReadOnly) FString Summary;
 
@@ -308,6 +340,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIDialogueChoiceSelected, int32 /*Choic
 DECLARE_MULTICAST_DELEGATE(FTCOnUIDialogueContinued);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIDialogueAssistToggled, FName /*AssistId*/);
 DECLARE_MULTICAST_DELEGATE(FTCOnUIEndTurnRequested);
+DECLARE_MULTICAST_DELEGATE(FTCOnUIShortRestRequested);
+DECLARE_MULTICAST_DELEGATE(FTCOnUILongRestRequested);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FTCOnUIVerbSelected, FTCEntityId /*TargetId*/, FName /*VerbId*/);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnUIPartyMemberSelected, FTCEntityId /*EntityId*/);
 DECLARE_MULTICAST_DELEGATE(FTCOnUIActionRequested);
@@ -368,6 +402,16 @@ public:
 	FTCOnUICharacterCreationSkipped OnCharacterCreationSkipped;
 	void CloseLevelComplete() { CloseModal(ETCModalType::LevelComplete); }
 	const FTCLevelCompleteView& GetLevelCompleteView() const { return LevelCompleteView; }
+
+	/** 战斗全灭结算卡：由 CombatEnded 且小队全灭时自动打开，提供读档 / 重开入口 */
+	bool OpenDefeat();
+	/** 若小队已全灭则打开失败卡；返回是否处于失败卡状态（供控制器在战斗结束时触发） */
+	bool MaybeOpenDefeat();
+	void CloseDefeat() { CloseModal(ETCModalType::Defeat); }
+	const FTCDefeatView& GetDefeatView() const { return DefeatView; }
+
+	/** 失败卡「重新开始本关」：广播给 GameMode 重新加载当前关卡 */
+	FTCOnUIActionRequested OnRestartLevelRequested;
 
 	/** 暂停菜单存档位列表：3 个手动位在前、3 个自动存档位在后 */
 	TArray<FTCSaveSlotVM> BuildSaveSlotViews() const;
@@ -461,6 +505,12 @@ public:
 	/** 借机攻击决策提示（复用动词菜单通道，1/2 热键与点击都可作答） */
 	void HandleReactionPrompt(bool bOpened, FText MoverName, int32 ReactorCount);
 
+	/** HUD「短休 [G]」按钮入口：广播给 GameMode → PlayerController Server RPC。 */
+	void RequestShortRest();
+
+	/** HUD「长休 [H]」按钮入口：广播给 GameMode → PlayerController Server RPC。 */
+	void RequestLongRest();
+
 	bool IsVerbMenuOpen() const { return bVerbMenuOpen; }
 
 	const FTCEntityId& GetVerbMenuTargetId() const { return VerbMenuTargetId; }
@@ -471,6 +521,8 @@ public:
 	FTCOnUIDialogueChoiceSelected OnDialogueChoiceSelected;
 	FTCOnUIDialogueContinued OnDialogueContinued;
 	FTCOnUIDialogueAssistToggled OnDialogueAssistToggled;
+	FTCOnUIShortRestRequested OnShortRestRequested;
+	FTCOnUILongRestRequested OnLongRestRequested;
 	/** 玩家主动离开当前对话（Esc / 顶部按钮）→ 控制器发 Server_EndDialogue */
 	FSimpleMulticastDelegate OnDialogueExitRequested;
 	FTCOnUIEndTurnRequested OnEndTurnRequested;
@@ -508,6 +560,9 @@ private:
 
 	/** 当前通关结算卡快照 */
 	FTCLevelCompleteView LevelCompleteView;
+
+	/** 当前战斗全灭结算卡快照 */
+	FTCDefeatView DefeatView;
 
 	/** 等待二次确认的覆盖 / 删除存档位（INDEX_NONE = 无） */
 	int32 PendingSaveConfirmSlot = INDEX_NONE;

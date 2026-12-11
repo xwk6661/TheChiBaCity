@@ -161,6 +161,9 @@ namespace TCTags
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(StatusChanged, "WorldEvent.StatusChanged", "状态挂载/解除");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(LevelCompleted, "WorldEvent.LevelCompleted", "关卡/切片完成（PayloadName = ExitId）");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(SaveLoaded, "WorldEvent.SaveLoaded", "读档完成");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(LevelUp, "WorldEvent.LevelUp", "角色升级（PayloadInt = 新等级）");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(ShortRest, "WorldEvent.ShortRest", "短休完成（PayloadInt = 恢复生命）");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(LongRest, "WorldEvent.LongRest", "长休完成（PayloadInt = 恢复生命）");
 	}
 
 	namespace Cue

@@ -11,6 +11,7 @@
 #include "TCSaveSubsystem.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCGameplayTags.h"
+#include "TCInterfaces.h"
 #include "Engine/World.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -129,6 +130,12 @@ bool UTCCombatAndUISuite::RunSuite(UWorld* World, FString& OutDetails)
 			Check(AtkPrev.bValid && AtkPrev.HitChancePct >= 5 && AtkPrev.HitChancePct <= 99,
 				TEXT("远程攻击悬停预测未返回有效命中率"));
 
+			// 豁免类 / AoE 预览：必须标记 bIsSavingThrow，避免 UI 把"豁免失败率"误标成"命中%"
+			const FTCCombatHoverPreview FlamePrev = TurnManager->PreviewCombatTarget(InvId, FName(TEXT("SacredFlame")), GuardId, FTCCellCoord::Invalid());
+			Check(FlamePrev.bIsSavingThrow && FlamePrev.SaveDC > 0, TEXT("圣火术预览未标记为豁免类或缺少 SaveDC"));
+			const FTCCombatHoverPreview BombPrev = TurnManager->PreviewCombatTarget(InvId, FName(TEXT("FireBomb")), GuardId, FTCCellCoord::Invalid());
+			Check(BombPrev.bIsSavingThrow && BombPrev.SaveDC == 0, TEXT("烈火瓶预览未标记为范围效果（SaveDC 应为 0）"));
+
 			const FTCEntityId ActiveId = TurnManager->GetActiveEntityId();
 			UTCAttributeSet* ActiveAttrs = Registry->FindAttributeSet(ActiveId);
 			const int32 ActivePlayerIdx = TurnManager->GetActivePlayerIndex();
@@ -210,7 +217,214 @@ bool UTCCombatAndUISuite::RunSuite(UWorld* World, FString& OutDetails)
 		}
 	}
 
+	// 3.4 敌方消耗品自持：敌人用药/炸弹必须从自身容器扣减，绝不能误扣队伍共享背包
+	{
+		UTCAttributeSet* GuardAttrs = Registry->FindAttributeSet(GuardId);
+		const FName PartyBag(TEXT("Player_Inventory"));
+		const FName GuardBag = TurnManager->ResolveItemContainer(GuardId);
+
+		// 容器解析口径：小队 -> 共享背包，敌人 -> 自身容器
+		Check(TurnManager->ResolveItemContainer(InvId) == PartyBag, TEXT("小队单位的消耗品容器应解析为共享背包"));
+		Check(GuardBag == FName(TEXT("Container_NPC_DockGuard_01")), TEXT("敌方单位的消耗品容器应解析为自身容器"));
+
+		// 数据接线：敌人角色种子应配置爆弹/药水，AI 才有料可用
+		if (const FTCCharacterSeed* GuardSeed = UTCItemCatalog::FindCharacterSeed(GuardId))
+		{
+			bool bSeedHasBomb = false;
+			bool bSeedHasPotion = false;
+			for (const TPair<FName, int32>& Stack : GuardSeed->StartingItems)
+			{
+				if (Stack.Key == FName(TEXT("Bomb_AlchemistFire")) || Stack.Key == FName(TEXT("Bomb_PoisonVial")))
+				{
+					bSeedHasBomb = true;
+				}
+				if (Stack.Key == FName(TEXT("Potion_Healing")))
+				{
+					bSeedHasPotion = true;
+				}
+			}
+			Check(bSeedHasBomb && bSeedHasPotion, TEXT("敌方角色种子未同时配置爆弹与治疗药水"));
+		}
+		else
+		{
+			Check(false, TEXT("未能读取敌方角色种子"));
+		}
+
+		if (GuardAttrs)
+		{
+			// 战外自由使用：敌人饮用药水应从自身容器扣、玩家背包不变
+			const int32 PlayerPotionsBefore = Ledger->GetItemCount(PartyBag, FName(TEXT("Potion_Healing")));
+			Ledger->AddItemToContainer(GuardBag, FName(TEXT("Potion_Healing")), 1);
+			const int32 GuardPotionsBefore = Ledger->GetItemCount(GuardBag, FName(TEXT("Potion_Healing")));
+			GuardAttrs->SetHealth(FMath::Max(1.f, GuardAttrs->GetHealth() - 8.f));
+			const float GuardDamagedHP = GuardAttrs->GetHealth();
+			Check(TurnManager->UseConsumableItem(GuardId, FName(TEXT("Potion_Healing"))), TEXT("敌方战外饮用药水失败"));
+			Check(Ledger->GetItemCount(GuardBag, FName(TEXT("Potion_Healing"))) == GuardPotionsBefore - 1,
+				TEXT("敌方战外用药未从自身容器扣减"));
+			Check(Ledger->GetItemCount(PartyBag, FName(TEXT("Potion_Healing"))) == PlayerPotionsBefore,
+				TEXT("敌方战外用药误扣了玩家共享背包"));
+			Check(GuardAttrs->GetHealth() > GuardDamagedHP, TEXT("敌方战外用药未恢复生命值"));
+
+			// 战斗中：进入 Guard_01 的回合，以 -1 提交敌方用药提案，验证战斗路径同样扣自身容器
+			if (!TurnManager->IsInCombat())
+			{
+				TurnManager->StartEncounter(FName(TEXT("Enc_VS_DockGate")), InvId, false);
+			}
+			int32 GuardSafety = 16;
+			while (TurnManager->IsInCombat() && TurnManager->GetActiveEntityId() != GuardId && GuardSafety-- > 0)
+			{
+				TurnManager->ForceEndActiveTurn();
+			}
+			if (TurnManager->IsInCombat() && TurnManager->GetActiveEntityId() == GuardId)
+			{
+				const int32 PlayerPotionsMid = Ledger->GetItemCount(PartyBag, FName(TEXT("Potion_Healing")));
+				Ledger->AddItemToContainer(GuardBag, FName(TEXT("Potion_Healing")), 1);
+				const int32 GuardPotionsMid = Ledger->GetItemCount(GuardBag, FName(TEXT("Potion_Healing")));
+				GuardAttrs->SetBonusActionPoints(1.f);
+				FTCCombatActionProposal EnemyPotion;
+				EnemyPotion.ActorId = GuardId;
+				EnemyPotion.AbilityId = FName(TEXT("UsePotion"));
+				EnemyPotion.TargetEntityId = GuardId;
+				Check(TurnManager->SubmitProposal(EnemyPotion, -1), TEXT("敌方回合饮用药水提案被拒"));
+				Check(Ledger->GetItemCount(GuardBag, FName(TEXT("Potion_Healing"))) == GuardPotionsMid - 1,
+					TEXT("敌方战斗用药未从自身容器扣减"));
+				Check(Ledger->GetItemCount(PartyBag, FName(TEXT("Potion_Healing"))) == PlayerPotionsMid,
+					TEXT("敌方战斗用药误扣了玩家共享背包"));
+			}
+			else
+			{
+				Check(false, TEXT("推进回合未能到达 Guard_01 的回合，无法验证战斗用药路径"));
+			}
+			if (TurnManager->IsInCombat())
+			{
+				TurnManager->EndCombat();
+			}
+		}
+	}
+
+	// 3.5 近身远程劣势（5e）：远程攻击者贴身敌人时应劣势，拉开后不应再被判近身劣势
+	{
+		AActor* AttackerActor = Registry->FindCharacter(InvId);
+		const ITCCombatant* SelfC = Cast<ITCCombatant>(AttackerActor);
+		AActor* HostileActor = nullptr;
+		const ITCCombatant* HostileC = nullptr;
+		if (AttackerActor && SelfC)
+		{
+			for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+			{
+				AActor* A = Registry->FindCharacter(Id);
+				const ITCCombatant* C = Cast<ITCCombatant>(A);
+				if (A && C && C->IsCombatAlive() && C->GetFactionTag() != SelfC->GetFactionTag())
+				{
+					HostileActor = A;
+					HostileC = C;
+					break;
+				}
+			}
+		}
+		Check(AttackerActor && HostileActor, TEXT("近身远程用例缺少攻击者或存活敌人"));
+		if (AttackerActor && HostileActor && HostileC)
+		{
+			auto HasMeleeRangedDisadv = [](const FTCResolvedAttackFormula& F) -> bool
+			{
+				for (const FTCModifierBreakdown& M : F.Modifiers)
+				{
+					if (M.bGrantsDisadvantage && M.SourceLabel.ToString().Contains(TEXT("近身远程")))
+					{
+						return true;
+					}
+				}
+				return false;
+			};
+
+			const FVector SavedAttacker = AttackerActor->GetActorLocation();
+			const FVector SavedHostile = HostileActor->GetActorLocation();
+			const FTCEntityId HostileId = HostileC->GetEntityId();
+
+			FTCVisionResult Vision;
+			Vision.bHasLineOfSight = true;
+			Vision.Cover = ETCCoverLevel::None;
+			Vision.bHighGroundBonus = false;
+
+			// 贴身：应触发近身远程劣势
+			AttackerActor->SetActorLocation(SavedHostile + FVector(TCGridConstants::CellSizeCm * 0.6f, 0.f, 0.f));
+			const FTCResolvedAttackFormula Near = UTCCombatActionCatalog::ResolveAttackFormula(
+				World, InvId, HostileId, FName(TEXT("RangedAttack")), Vision);
+			Check(HasMeleeRangedDisadv(Near), TEXT("远程攻击贴身敌人未施加近身劣势"));
+			Check(Near.AdvMode == ETCAdvantageMode::Disadvantage, TEXT("近身远程劣势未体现在 AdvMode"));
+
+			// 拉开：不应再有近身远程劣势
+			AttackerActor->SetActorLocation(SavedHostile + FVector(0.f, TCGridConstants::CellSizeCm * 25.f, 0.f));
+			const FTCResolvedAttackFormula Far = UTCCombatActionCatalog::ResolveAttackFormula(
+				World, InvId, HostileId, FName(TEXT("RangedAttack")), Vision);
+			Check(!HasMeleeRangedDisadv(Far), TEXT("拉开距离后仍被判近身远程劣势"));
+
+			AttackerActor->SetActorLocation(SavedAttacker);
+			HostileActor->SetActorLocation(SavedHostile);
+		}
+	}
+
 	// 4. UI ViewModel 与模态栈检查
+	// 4.0 战斗技能目录一致性：ID 唯一 + 显示名非空（UI / 日志 / 数据表共用同一张表，防止名称割裂）
+	{
+		const TArray<FTCCombatActionDef>& Defs = UTCCombatActionCatalog::GetAllActionDefs();
+		Check(Defs.Num() > 0, TEXT("战斗动作目录为空"));
+		TSet<FName> SeenIds;
+		for (const FTCCombatActionDef& Def : Defs)
+		{
+			Check(Def.AbilityId != NAME_None, TEXT("战斗动作存在空 ID"));
+			Check(!Def.DisplayName.IsEmpty(),
+				FString::Printf(TEXT("战斗动作 %s 缺少显示名"), *Def.AbilityId.ToString()));
+			Check(!SeenIds.Contains(Def.AbilityId),
+				FString::Printf(TEXT("战斗动作 ID 重复：%s"), *Def.AbilityId.ToString()));
+			Check(Def.AnimationSlots.Num() > 0,
+				FString::Printf(TEXT("战斗动作 %s 缺少动画槽（新增动作必须数据驱动表现）"), *Def.AbilityId.ToString()));
+			Check(Def.VfxStyle != ETCAbilityVfxStyle::None,
+				FString::Printf(TEXT("战斗动作 %s 缺少 VFX 表现族"), *Def.AbilityId.ToString()));
+			SeenIds.Add(Def.AbilityId);
+		}
+
+		const FTCCombatActionDef* PowerStrike = UTCCombatActionCatalog::FindActionDef(FName(TEXT("PowerStrike")));
+		Check(PowerStrike && PowerStrike->ExecutionKind == ETCAbilityExecutionKind::GasAttack
+			&& PowerStrike->HitStatusId == FName(TEXT("Prone"))
+			&& PowerStrike->HitStatusSaveAbilityTag == TCTags::Ability::Constitution
+			&& PowerStrike->HitStatusRounds == 1,
+			TEXT("震荡猛击未从动作表声明命中倒地 / 体质豁免 / 1 轮"));
+
+		const FTCCombatActionDef* Shove = UTCCombatActionCatalog::FindActionDef(FName(TEXT("Shove")));
+		Check(Shove && Shove->ExecutionKind == ETCAbilityExecutionKind::OpposedSkill
+			&& Shove->OpposedAttackerSkill == TCTags::Skill::Athletics
+			&& Shove->OpposedDefenderSkills.Num() == 2
+			&& Shove->AppliedStatusId == FName(TEXT("Prone")),
+			TEXT("推撞未从动作表声明运动对抗与倒地状态"));
+
+		const FTCCombatActionDef* SacredFlame = UTCCombatActionCatalog::FindActionDef(FName(TEXT("SacredFlame")));
+		Check(SacredFlame && SacredFlame->ExecutionKind == ETCAbilityExecutionKind::SavingThrowDamage
+			&& SacredFlame->PayloadDice.Count == 1 && SacredFlame->PayloadDice.Sides == 8
+			&& SacredFlame->bIgnoreCover,
+			TEXT("圣火术未从动作表声明 1d8 / 敏捷豁免 / 无视掩体"));
+
+		const FTCCombatActionDef* FireBomb = UTCCombatActionCatalog::FindActionDef(FName(TEXT("FireBomb")));
+		Check(FireBomb && FireBomb->ExecutionKind == ETCAbilityExecutionKind::ThrownAoE
+			&& FireBomb->PayloadDice.Sides == 6
+			&& FireBomb->PayloadDice.DamageTypeTag == TCTags::Damage::Fire
+			&& FireBomb->AppliedStatusId == FName(TEXT("Burning")),
+			TEXT("烈火瓶未从动作表声明 1d6 火焰 / 燃烧"));
+
+		const FTCCombatActionDef* PoisonBomb = UTCCombatActionCatalog::FindActionDef(FName(TEXT("PoisonBomb")));
+		Check(PoisonBomb && PoisonBomb->ExecutionKind == ETCAbilityExecutionKind::ThrownAoE
+			&& PoisonBomb->PayloadDice.Sides == 4
+			&& PoisonBomb->SaveDCFormula == ETCSaveDCFormula::Fixed && PoisonBomb->FixedSaveDC == 13
+			&& PoisonBomb->AppliedStatusId == FName(TEXT("Poisoned")) && PoisonBomb->StatusRounds == 2,
+			TEXT("毒瓶未从动作表声明 1d4 / DC13 体质 / 中毒 2 轮"));
+
+		const FTCCombatActionDef* UsePotion = UTCCombatActionCatalog::FindActionDef(FName(TEXT("UsePotion")));
+		Check(UsePotion && UsePotion->ExecutionKind == ETCAbilityExecutionKind::SelfHeal
+			&& UsePotion->HealDice.Count == 2 && UsePotion->HealDice.Sides == 4
+			&& UsePotion->HealDice.FlatBonus == 2,
+			TEXT("治疗药水未从动作表声明 2d4+2"));
+	}
+
 	if (APlayerController* PC = World->GetFirstPlayerController())
 	{
 		if (ULocalPlayer* LP = PC->GetLocalPlayer())
@@ -243,13 +457,63 @@ bool UTCCombatAndUISuite::RunSuite(UWorld* World, FString& OutDetails)
 				Check(!UI->OpenModal(ETCModalType::Inventory), TEXT("对话进行中未阻止打开背包模态"));
 				UI->CloseAllModals();
 				Check(!UI->HasBlockingModal(), TEXT("关闭全部模态后仍残留遮罩"));
+
+				// 全灭结算卡：MaybeOpenDefeat 检测小队全灭并弹出失败卡；Esc 不关闭；存活时不误判。
+				// 用 SetHealth(0) 模拟全灭（直接写属性不触发 OnDamaged/尸体转换），测后立即复原。
+				UI->CloseAllModals();
+				TArray<UTCAttributeSet*> PartyAttrs;
+				TArray<float> SavedHP;
+				for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+				{
+					if (const ITCCombatant* C = Cast<ITCCombatant>(Registry->FindCharacter(Id)))
+					{
+						if (C->GetAssignedPlayerIndex() >= 0)
+						{
+							if (UTCAttributeSet* A = Registry->FindAttributeSet(Id))
+							{
+								PartyAttrs.Add(A);
+								SavedHP.Add(A->GetHealth());
+								A->SetHealth(0.f);
+							}
+						}
+					}
+				}
+				Check(PartyAttrs.Num() > 0, TEXT("全灭用例未找到可清零的小队成员属性集"));
+
+				// 全灭 → 应弹失败卡
+				Check(UI->MaybeOpenDefeat(), TEXT("小队全灭时 MaybeOpenDefeat 应返回 true 并弹卡"));
+				Check(UI->IsModalOpen(ETCModalType::Defeat), TEXT("小队全灭后未弹出失败结算卡"));
+				Check(UI->HasBlockingModal(), TEXT("失败结算卡应为挡世界的阻塞模态"));
+				Check(!UI->GetDefeatView().Title.IsEmpty(), TEXT("失败结算卡标题为空"));
+				Check(UI->GetDefeatView().StatLines.Num() > 0, TEXT("失败结算卡统计行未生成"));
+
+				// 幂等：全灭时再调一次不应重复压栈
+				Check(UI->MaybeOpenDefeat(), TEXT("全灭时重复 MaybeOpenDefeat 应幂等返回 true"));
+				Check(UI->GetModalDepth() == 1, TEXT("失败卡被重复压栈"));
+
+				// Esc 不关闭（游戏结束级阻塞）
+				UI->HandleEscapePressed();
+				Check(UI->IsModalOpen(ETCModalType::Defeat), TEXT("Esc 不应关闭失败结算卡（必须读档或重开）"));
+
+				// 复原生命后关闭
+				for (int32 Index = 0; Index < PartyAttrs.Num(); ++Index)
+				{
+					PartyAttrs[Index]->SetHealth(SavedHP[Index]);
+				}
+				UI->CloseDefeat();
+				Check(!UI->HasBlockingModal(), TEXT("关闭失败结算卡后仍残留遮罩"));
+
+				// 小队存活时不应误判为全灭
+				Check(!UI->MaybeOpenDefeat(), TEXT("小队存活时 MaybeOpenDefeat 不应弹卡"));
+				Check(!UI->IsModalOpen(ETCModalType::Defeat), TEXT("小队存活时被误判为全灭"));
+				UI->CloseAllModals();
 			}
 		}
 	}
 
 	if (Failures.Num() == 0)
 	{
-		OutDetails = TEXT("ExecCalc/TempHP/装备AC存档/战斗经济与悬停预测/18技能角色表与UI模态全部通过");
+		OutDetails = TEXT("ExecCalc/TempHP/装备AC存档/战斗经济与悬停预测/近身远程劣势/敌方消耗品自持(容器/战斗与战外用药)/18技能角色表/UI模态/技能目录一致性/战斗全灭失败结算全部通过");
 		return true;
 	}
 

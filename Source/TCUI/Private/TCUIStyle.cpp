@@ -31,6 +31,22 @@ namespace TCUIStyle
 		return UTCItemCatalog::GetCharacterBadgeChar(Id);
 	}
 
+	FString GetDialogueSpeakerBadgeChar(const FText& SpeakerName, const FTCEntityId& DecisionOwner)
+	{
+		const FString Raw = SpeakerName.ToString();
+		if (Raw == TEXT("Guard") || Raw.Contains(TEXT("守卫")))
+		{
+			return TEXT("卫");
+		}
+		if (Raw == TEXT("Player") || Raw == TEXT("调查员"))
+		{
+			return GetEntityBadgeChar(DecisionOwner);
+		}
+
+		const FString Formatted = FormatSpeakerName(SpeakerName);
+		return Formatted.IsEmpty() ? GetEntityBadgeChar(DecisionOwner) : Formatted.Left(1);
+	}
+
 	FString FormatSpeakerName(const FText& SpeakerName)
 	{
 		const FString Raw = SpeakerName.ToString();
@@ -185,6 +201,45 @@ namespace TCUIStyle
 					.Text(FText::FromString(Key))
 					.ColorAndOpacity(FSlateColor(TextColor))
 					.Font(Font(10, true, 40))
+				]
+			];
+	}
+
+	TSharedRef<SWidget> MakeIconBadge(
+		const FString& Glyph,
+		const FLinearColor& Accent,
+		float SizePx,
+		bool bHighlighted)
+	{
+		const FLinearColor Frame = bHighlighted
+			? Palette::Gold
+			: FLinearColor(Accent.R, Accent.G, Accent.B, FMath::Clamp(Accent.A, 0.45f, 0.95f));
+		const FLinearColor Fill = bHighlighted
+			? FLinearColor(0.22f, 0.17f, 0.07f, 1.f)
+			: FLinearColor(Accent.R * 0.16f, Accent.G * 0.16f, Accent.B * 0.16f, 0.98f);
+		const FLinearColor TextColor = bHighlighted ? Palette::GoldTitle : Accent;
+		const int32 FontSize = SizePx >= 26.f ? 13 : (SizePx >= 22.f ? 11 : 10);
+
+		return SNew(SBox)
+			.WidthOverride(SizePx)
+			.HeightOverride(SizePx)
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(Frame)
+				.Padding(FMargin(1.f))
+				[
+					SNew(SBorder)
+					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+					.BorderBackgroundColor(Fill)
+					.HAlign(HAlign_Center)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Glyph.IsEmpty() ? TEXT("?") : Glyph))
+						.ColorAndOpacity(FSlateColor(TextColor))
+						.Font(Font(FontSize, true, 20))
+					]
 				]
 			];
 	}

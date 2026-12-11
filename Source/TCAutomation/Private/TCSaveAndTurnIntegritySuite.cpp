@@ -561,17 +561,24 @@ bool UTCSaveAndTurnIntegritySuite::RunSuite(UWorld* World, FString& OutDetails)
 
 			// 事实成立 → 对账推进一格，并广播一次 QuestAdvanced
 			int32 QuestEvents = 0;
+			int32 LastQuestRewardXP = 0;
+			FName LastCompletedStage = NAME_None;
 			const FDelegateHandle QuestEventHandle = Ledger->OnWorldEventEmitted.AddLambda(
-				[&QuestEvents](const FTCWorldEvent& Event)
+				[&QuestEvents, &LastQuestRewardXP, &LastCompletedStage](const FTCWorldEvent& Event)
 				{
 					if (Event.EventTag == TCTags::WorldEvent::QuestAdvanced)
 					{
 						++QuestEvents;
+						LastQuestRewardXP = Event.PayloadInt;
+						LastCompletedStage = Event.PayloadDetail;
 					}
 				});
 			Ledger->SetFact(GateOpenFact, 1);
 			const int32 AdvancedCount = Quests->ReconcileWithLedger();
 			Check(AdvancedCount == 1 && QuestEvents == 1, FString::Printf(TEXT("铁门开启后主线应推进 1 个阶段，实际 %d / 事件 %d"), AdvancedCount, QuestEvents));
+			Check(LastQuestRewardXP == 150 && LastCompletedStage == FName(TEXT("BreakThrough")),
+				FString::Printf(TEXT("QuestAdvanced 的完成阶段奖励不对：%d / %s"),
+					LastQuestRewardXP, *LastCompletedStage.ToString()));
 			Check(Quests->GetCurrentStage(MainQuestId) == FName(TEXT("LeaveDock")) && !Quests->IsQuestCompleted(MainQuestId),
 				TEXT("铁门开启后主线没有走到 LeaveDock"));
 			Check(Quests->ReconcileWithLedger() == 0, TEXT("重复对账又推进了阶段（对账不幂等）"));

@@ -85,7 +85,7 @@ public:
 	virtual void RecordDialogueCheckAttempt(FName CheckId, const FTCEntityId& EntityId, int32 SkillRank, bool bPassed, bool bUnlocked) override;
 	virtual bool MoveItem(FName FromContainer, FName ToContainer, FName ItemId, int32 Count) override;
 	virtual bool ConvertDeadNPCToCorpse(const FTCEntityId& EntityId) override;
-	virtual void AdvanceQuestStage(FName QuestId, FName StageId) override;
+	virtual void AdvanceQuestStage(FName QuestId, FName StageId, int32 CompletedStageRewardXP = 0, FName CompletedStageId = NAME_None) override;
 	virtual void EmitWorldEvent(const FTCWorldEvent& Event) override;
 
 	// ---- ITCSaveParticipant ----

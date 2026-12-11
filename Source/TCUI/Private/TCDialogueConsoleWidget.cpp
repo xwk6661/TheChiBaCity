@@ -1,11 +1,11 @@
 // Copyright TheChiBaCity. All Rights Reserved.
 //
-// 现代 CRPG 对话控制台（神界：原罪 / 正义之怒 / Underrail 一类布局）。
+// 技能人格化对话控制台（极乐迪斯科式内心声线 × BG3 检定选项）。
 //
 // 版式（2026-12-06 二次重做）：
 //   顶  → 说话人：52×52 双框徽标牌 + 姓名（20 粗）+ 场景注脚（10 加字距）+ 状态 + 离开
 //   中  → 左「叙事」：历史（淡）/ 当前台词（20 粗，左金条，宽内边距）/ 检定拆解
-//         右「回应」：44px 行高、序号方牌、尾部检定标签、悬停整行亮起
+//         右「回应」：序号 + 技能人格 + 白/红检定 + DC + 成功率，正文独立成行
 //   底  → 协助 / 神导（状态点）+ 键位小方块提示
 // 原则：不用高饱和色块表达层级；靠字号、明度、发丝线与留白。
 
@@ -21,6 +21,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Text/STextBlock.h"
@@ -35,6 +36,8 @@ void STCDialogueConsoleWidget::Construct(const FArguments& InArgs)
 
 	const UTCUIManagerSubsystem* Manager = UIManager.Get();
 	const FTCDialogueClientView View = Manager ? Manager->GetDialogueView() : FTCDialogueClientView();
+	// 只有存在历史区时才需要短时 Tick 来把滚动条送到末尾。
+	SetCanTick(View.History.Num() >= 2);
 
 	const int32 SelectableChoices = View.Choices.FilterByPredicate([](const FTCDialogueChoiceVM& Choice)
 	{
@@ -45,6 +48,10 @@ void STCDialogueConsoleWidget::Construct(const FArguments& InArgs)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			MakeSpeakerBlock(View)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(26.f, 0.f, 26.f, 12.f))
+		[
+			MakeMindCabinet(View)
 		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
@@ -114,11 +121,37 @@ void STCDialogueConsoleWidget::Construct(const FArguments& InArgs)
 	];
 }
 
+void STCDialogueConsoleWidget::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
+{
+	SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+
+	if (NarrativeScroll.IsValid() && PendingAutoScrollFrames > 0)
+	{
+		NarrativeScroll->ScrollToEnd();
+		--PendingAutoScrollFrames;
+		if (PendingAutoScrollFrames == 0)
+		{
+			SetCanTick(false);
+		}
+	}
+}
+
 TSharedRef<SWidget> STCDialogueConsoleWidget::MakeSpeakerBlock(const FTCDialogueClientView& View)
 {
-	const FString Badge = GetEntityBadgeChar(View.DecisionOwner);
-	const FString Speaker = FormatSpeakerName(View.SpeakerName);
+	const FTCDialogueLine* CurrentLine = View.History.Num() > 0 ? &View.History.Last() : nullptr;
+	const bool bVoiceLine = CurrentLine && CurrentLine->bIsPassive && !CurrentLine->VoiceName.IsEmpty();
+	const FString Badge = bVoiceLine
+		? CurrentLine->VoiceName.Left(1)
+		: GetDialogueSpeakerBadgeChar(View.SpeakerName, View.DecisionOwner);
+	const FString Speaker = bVoiceLine ? CurrentLine->VoiceName : FormatSpeakerName(View.SpeakerName);
+	const FLinearColor SpeakerColor = bVoiceLine ? CurrentLine->VoiceColor : Palette::TextBody;
+	const FLinearColor PortraitAccent = bVoiceLine ? CurrentLine->VoiceColor : Palette::Gold;
 	const int32 LineNumber = FMath::Max(1, View.History.Num());
+	const FString SpeakerSubtitle = bVoiceLine
+		? FString::Printf(TEXT("内 心 声 线  ·  %s  ·  被动 %d / DC %d"),
+			*FormatSkillName(CurrentLine->SkillTag.ToString()),
+			CurrentLine->PassiveScore, CurrentLine->PassiveDC)
+		: FString::Printf(TEXT("交 谈  ·  第 %d 句"), LineNumber);
 
 	TSharedRef<SHorizontalBox> StateRow = SNew(SHorizontalBox);
 	if (View.bHelpActive)
@@ -143,12 +176,14 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeSpeakerBlock(const FTCDialogue
 		[
 			SNew(SBorder)
 			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-			.BorderBackgroundColor(Palette::Gold)
+			.BorderBackgroundColor(PortraitAccent)
 			.Padding(FMargin(1.f))
 			[
 				SNew(SBorder)
 				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(FLinearColor(0.115f, 0.100f, 0.062f, 1.f))
+				.BorderBackgroundColor(bVoiceLine
+					? PortraitAccent.CopyWithNewOpacity(0.16f)
+					: FLinearColor(0.115f, 0.100f, 0.062f, 1.f))
 				.Padding(FMargin(3.f))
 				[
 					SNew(SBorder)
@@ -159,7 +194,7 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeSpeakerBlock(const FTCDialogue
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Badge))
-						.ColorAndOpacity(FSlateColor(Palette::GoldTitle))
+						.ColorAndOpacity(FSlateColor(bVoiceLine ? SpeakerColor : Palette::GoldTitle))
 						.Font(Font(22, true))
 					]
 				]
@@ -180,14 +215,14 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeSpeakerBlock(const FTCDialogue
 			[
 				SNew(STextBlock)
 				.Text(FText::FromString(Speaker))
-				.ColorAndOpacity(FSlateColor(Palette::TextBody))
+				.ColorAndOpacity(FSlateColor(SpeakerColor))
 				.Font(Font(20, true, 40))
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
 			[
 				SNew(STextBlock)
-				.Text(FText::FromString(FString::Printf(TEXT("交 谈  ·  第 %d 句"), LineNumber)))
-				.ColorAndOpacity(FSlateColor(Palette::TextDim))
+				.Text(FText::FromString(SpeakerSubtitle))
+				.ColorAndOpacity(FSlateColor(bVoiceLine ? SpeakerColor.CopyWithNewOpacity(0.78f) : Palette::TextDim))
 				.Font(Font(10, false, 90))
 			]
 		]
@@ -213,32 +248,140 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeSpeakerBlock(const FTCDialogue
 		];
 }
 
+TSharedRef<SWidget> STCDialogueConsoleWidget::MakeMindCabinet(const FTCDialogueClientView& View)
+{
+	if (View.MindVoices.Num() == 0)
+	{
+		return SNew(SSpacer);
+	}
+
+	// 只让最可能被这幕调用的六条声线占据视线；当前发声声线始终保留。
+	constexpr int32 VisibleCount = 6;
+	TArray<const FTCDialogueVoiceVM*> Shown;
+	for (int32 Index = 0; Index < FMath::Min(VisibleCount, View.MindVoices.Num()); ++Index)
+	{
+		Shown.Add(&View.MindVoices[Index]);
+	}
+
+	const FTCDialogueVoiceVM* ActiveVoice = View.MindVoices.FindByPredicate(
+		[](const FTCDialogueVoiceVM& Voice) { return Voice.bActive; });
+	const bool bActiveAlreadyShown = ActiveVoice && Shown.Contains(ActiveVoice);
+	if (ActiveVoice && !bActiveAlreadyShown)
+	{
+		Shown.Last() = ActiveVoice;
+	}
+
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+		[
+			SNew(SBox).WidthOverride(72.f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("MindCabinetLabel", "心 智"))
+					.ColorAndOpacity(FSlateColor(Palette::TextMuted))
+					.Font(Font(10, true, 120))
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+				[
+					SNew(STextBlock)
+					.Text(LOCTEXT("MindCabinetLabel2", "内 阁"))
+					.ColorAndOpacity(FSlateColor(Palette::TextDim))
+					.Font(Font(9, false, 120))
+				]
+			]
+		];
+
+	for (int32 Index = 0; Index < Shown.Num(); ++Index)
+	{
+		const FTCDialogueVoiceVM& Voice = *Shown[Index];
+		const FLinearColor Accent = Voice.bActive
+			? Voice.PersonalityColor
+			: Voice.PersonalityColor.CopyWithNewOpacity(0.72f);
+		Row->AddSlot().FillWidth(1.f).VAlign(VAlign_Fill).Padding(FMargin(Index == 0 ? 0.f : 5.f, 0.f, 0.f, 0.f))
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+			.BorderBackgroundColor(Voice.bActive ? Accent : Palette::HairlineSoft)
+			.Padding(FMargin(1.f))
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(Voice.bActive
+					? FLinearColor(Accent.R * 0.17f, Accent.G * 0.17f, Accent.B * 0.17f, 1.f)
+					: Palette::PanelInset)
+				.Padding(FMargin(8.f, 6.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Fill).Padding(FMargin(0.f, 0.f, 7.f, 0.f))
+					[
+						SNew(SBox).WidthOverride(Voice.bActive ? 3.f : 2.f)
+						[
+							SNew(SBorder)
+							.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+							.BorderBackgroundColor(Accent)
+						]
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(Voice.VoiceName))
+							.ColorAndOpacity(FSlateColor(Accent))
+							.Font(Font(11, true, 20))
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 2.f, 0.f, 0.f))
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("%s · 被动 %d"),
+								*Voice.SkillName, Voice.PassiveScore)))
+							.ColorAndOpacity(FSlateColor(Voice.bActive
+								? Accent.CopyWithNewOpacity(0.78f)
+								: Palette::TextDim))
+							.Font(Font(9, false, 30))
+						]
+					]
+				]
+			]
+		];
+	}
+
+	return Row;
+}
+
 TSharedRef<SWidget> STCDialogueConsoleWidget::MakeNarrativeBlock(const FTCDialogueClientView& View)
 {
 	TSharedRef<SVerticalBox> Column = SNew(SVerticalBox);
+	const int32 HistoryCount = View.History.Num();
 
 	Column->AddSlot().AutoHeight()
 	[
 		MakeSectionLabel(LOCTEXT("NarrativeLabel", "叙 事").ToString(),
-			View.History.Num() > 1
-				? FString::Printf(TEXT("前 %d 句"), FMath::Min(View.History.Num() - 1, 3))
+			HistoryCount > 1
+				? FString::Printf(TEXT("前 %d 句 · 滚轮回看"), HistoryCount - 1)
 				: FString())
 	];
 
-	// 历史台词：低对比、小字号，只用来"接住上一句"，不跟当前台词抢焦点
-	const int32 HistoryCount = View.History.Num();
+	// 历史台词：固定上限高度内滚动，长对话不会把控制台一路顶出屏幕。
 	if (HistoryCount >= 2)
 	{
-		const int32 FirstHistoryIdx = FMath::Max(0, HistoryCount - 4);
-		for (int32 HistoryIdx = FirstHistoryIdx; HistoryIdx < HistoryCount - 1; ++HistoryIdx)
+		TSharedRef<SVerticalBox> HistoryRows = SNew(SVerticalBox);
+		for (int32 HistoryIdx = 0; HistoryIdx < HistoryCount - 1; ++HistoryIdx)
 		{
 			const FTCDialogueLine& Line = View.History[HistoryIdx];
-			Column->AddSlot().AutoHeight().Padding(FMargin(0.f, 7.f, 0.f, 0.f))
+			const FString HistorySpeaker = Line.bIsPassive && !Line.VoiceName.IsEmpty()
+				? Line.VoiceName
+				: FormatSpeakerName(Line.SpeakerName);
+			HistoryRows->AddSlot().AutoHeight().Padding(FMargin(0.f, HistoryIdx == 0 ? 0.f : 7.f, 6.f, 0.f))
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 10.f, 0.f))
 				[
-					SNew(SBox).WidthOverride(1.f).HeightOverride(16.f)
+					SNew(SBox).WidthOverride(Line.bIsPassive ? 2.f : 1.f).HeightOverride(16.f)
 					[
 						SNew(SBorder)
 						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
@@ -249,27 +392,46 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeNarrativeBlock(const FTCDialog
 				[
 					SNew(STextBlock)
 					.Text(FText::FromString(FString::Printf(TEXT("%s：%s"),
-						*FormatSpeakerName(Line.SpeakerName), *Line.LineText.ToString())))
+						*HistorySpeaker, *Line.LineText.ToString())))
 					.ColorAndOpacity(FSlateColor(Line.bIsPassive ? Line.VoiceColor.CopyWithNewOpacity(0.75f) : Palette::TextDim))
 					.Font(Font(11))
 					.AutoWrapText(true)
 				]
 			];
 		}
+
+		Column->AddSlot().AutoHeight().Padding(FMargin(0.f, 9.f, 0.f, 0.f))
+		[
+			SNew(SBox).MaxDesiredHeight(186.f)
+			[
+				SAssignNew(NarrativeScroll, SScrollBox)
+				+ SScrollBox::Slot()
+				[
+					HistoryRows
+				]
+			]
+		];
+
+		// 控制台会随对话视图重建；布局完成后滚到末尾，让新台词始终位于视线内。
+		PendingAutoScrollFrames = 2;
 	}
 
-	// 当前台词：整块抬起来，20pt 粗体 + 左金条 + 上下留白
-	const bool bCurrentIsPassive = HistoryCount > 0 && View.History.Last().bIsPassive;
-	const FLinearColor LineColor = bCurrentIsPassive ? View.History.Last().VoiceColor : Palette::TextBody;
+	// 当前台词：内心声线先亮明"谁在说话"，再以人格色抬出台词。
+	const FTCDialogueLine* CurrentLine = HistoryCount > 0 ? &View.History.Last() : nullptr;
+	const bool bCurrentIsPassive = CurrentLine && CurrentLine->bIsPassive;
+	const FLinearColor LineColor = bCurrentIsPassive ? CurrentLine->VoiceColor : Palette::TextBody;
+	const FLinearColor LineAccent = bCurrentIsPassive ? CurrentLine->VoiceColor : Palette::Gold;
 
 	Column->AddSlot().AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 0.f))
 	[
 		SNew(SBorder)
 		.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-		.BorderBackgroundColor(Palette::PanelInset)
+		.BorderBackgroundColor(bCurrentIsPassive
+			? CurrentLine->VoiceColor.CopyWithNewOpacity(0.07f)
+			: Palette::PanelInset)
 		.Padding(FMargin(0.f, 14.f))
 		[
-			MakeAccentQuote(View.LineText, Palette::Gold, LineColor, 20, true)
+			MakeAccentQuote(View.LineText, LineAccent, LineColor, bCurrentIsPassive ? 21 : 20, true)
 		]
 	];
 
@@ -277,6 +439,45 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeNarrativeBlock(const FTCDialog
 	if (View.bHasLastRoll)
 	{
 		const FTCRollResult& Roll = View.LastRoll;
+		const FString CheckSkill = FormatSkillName(View.LastRollSkillTag.ToString());
+		const FString VoiceName = View.LastRollVoiceName.IsEmpty() ? CheckSkill : View.LastRollVoiceName;
+		const FLinearColor VoiceColor = View.LastRollVoiceName.IsEmpty() ? Palette::Gold : View.LastRollVoiceColor;
+		const FString CheckType = View.LastRollCheckType == ETCCheckType::Red
+			? LOCTEXT("RedCheckLong", "红色检定 · 仅此一次").ToString()
+			: LOCTEXT("WhiteCheckLong", "白色检定 · 可借线索重试").ToString();
+
+		Column->AddSlot().AutoHeight().Padding(FMargin(0.f, 14.f, 0.f, 7.f))
+		[
+			MakeSectionLabel(LOCTEXT("RollSection", "技 能 检 定").ToString(), CheckType)
+		];
+
+		Column->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 7.f))
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 9.f, 0.f))
+			[
+				MakePill(VoiceName, VoiceColor.CopyWithNewOpacity(0.14f), VoiceColor)
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 9.f, 0.f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(FString::Printf(TEXT("%s · %s检定"), *CheckSkill,
+					View.LastRollCheckType == ETCCheckType::Red ? TEXT("红色") : TEXT("白色"))))
+				.ColorAndOpacity(FSlateColor(VoiceColor))
+				.Font(Font(12, true, 30))
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).HAlign(HAlign_Right)
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(Roll.bSuccess
+					? LOCTEXT("VoiceApproves", "这条声线接受了你的说法").ToString()
+					: LOCTEXT("VoiceObjects", "这条声线拒绝替你圆谎").ToString()))
+				.ColorAndOpacity(FSlateColor(Roll.bSuccess
+					? VoiceColor.CopyWithNewOpacity(0.78f)
+					: Palette::Danger.CopyWithNewOpacity(0.85f)))
+				.Font(Font(10, false, 35))
+			]
+		];
 
 		TSharedRef<SHorizontalBox> Strip = SNew(SHorizontalBox);
 		auto AddItem = [&Strip](const FString& Label, const FString& Value, const FLinearColor& ValueColor)
@@ -301,11 +502,14 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeNarrativeBlock(const FTCDialog
 			];
 		};
 
-		AddItem(LOCTEXT("RollLabel", "检 定").ToString(),
+		const FString RollLabel = View.LastRollSkillTag.IsNone()
+			? LOCTEXT("RollLabel", "检 定").ToString()
+			: FString::Printf(TEXT("%s 检定"), *CheckSkill);
+		AddItem(RollLabel,
 			Roll.AppliedAdvMode == ETCAdvantageMode::Normal
 				? FString::Printf(TEXT("d20 %d"), Roll.ChosenDie)
 				: FString::Printf(TEXT("d20 %d / %d"), Roll.RawDie1, Roll.RawDie2),
-			Palette::GoldTitle);
+			VoiceColor);
 
 		AddItem(LOCTEXT("BonusLabel", "加 值").ToString(),
 			FString::Printf(TEXT("%+d"), Roll.TotalBonus), Palette::TextBody);
@@ -477,96 +681,123 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeChoiceRow(int32 BadgeNumber, c
 	const bool bPlayable = !Choice.bIsLocked;
 	const FLinearColor Accent = !bPlayable
 		? Palette::Hairline
-		: (Choice.bIsRedCheck ? Palette::Danger : Palette::Gold);
+		: (Choice.bIsSkillCheck ? Choice.PersonalityColor
+			: (Choice.bIsRedCheck ? Palette::Danger : Palette::Gold));
+	const FString VoiceName = Choice.VoiceName.IsEmpty()
+		? FormatSkillName(Choice.SkillId.ToString())
+		: Choice.VoiceName;
+	const FString CheckType = Choice.bIsRedCheck
+		? LOCTEXT("RedCheck", "红色检定").ToString()
+		: LOCTEXT("WhiteCheck", "白色检定").ToString();
+	const FLinearColor ChanceColor = Choice.SuccessChancePct >= 65.f
+		? Palette::Success
+		: (Choice.SuccessChancePct >= 40.f ? Palette::Warning : Palette::Danger);
 
-	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox)
-
-		+ SHorizontalBox::Slot().AutoWidth()
+	TSharedRef<SHorizontalBox> Meta = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.f, 0.f, 9.f, 0.f))
 		[
-			SNew(SBox).WidthOverride(3.f)
+			SNew(SBox).WidthOverride(26.f).HeightOverride(26.f)
 			[
 				SNew(SBorder)
 				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(Accent)
-			]
-		]
-
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.f, 0.f, 10.f, 0.f))
-		[
-			SNew(SBox).WidthOverride(24.f).HeightOverride(24.f)
-			[
-				SNew(SBorder)
-				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(bPlayable ? Palette::Gold : Palette::HairlineSoft)
+				.BorderBackgroundColor(bPlayable ? Accent : Palette::HairlineSoft)
 				.Padding(FMargin(1.f))
 				[
 					SNew(SBorder)
 					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(bPlayable ? FLinearColor(0.10f, 0.085f, 0.045f, 1.f) : Palette::PanelInset)
+					.BorderBackgroundColor(bPlayable ? Accent.CopyWithNewOpacity(0.13f) : Palette::PanelInset)
 					.HAlign(HAlign_Center)
 					.VAlign(VAlign_Center)
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(FString::FromInt(BadgeNumber)))
-						.ColorAndOpacity(FSlateColor(bPlayable ? Palette::GoldTitle : Palette::TextDim))
+						.ColorAndOpacity(FSlateColor(bPlayable ? Accent : Palette::TextDim))
 						.Font(Font(11, true))
 					]
 				]
 			]
-		]
+		];
 
-		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+	if (Choice.bIsSkillCheck)
+	{
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+		[
+			MakePill(VoiceName, Accent.CopyWithNewOpacity(0.13f), Accent)
+		];
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+		[
+			SNew(STextBlock)
+			.Text(FText::FromString(FormatSkillName(Choice.SkillId.ToString())))
+			.ColorAndOpacity(FSlateColor(bPlayable ? Palette::TextMuted : Palette::TextDim))
+			.Font(Font(10, false, 40))
+		];
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+		[
+			MakePill(CheckType, Choice.bIsRedCheck ? Palette::Danger.CopyWithNewOpacity(0.12f) : Palette::MutedBorder,
+				Choice.bIsRedCheck ? Palette::Danger : Palette::TextDim)
+		];
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+		[
+			MakePill(FString::Printf(TEXT("DC %d"), Choice.DC), Palette::MutedBorder, Palette::GoldTitle)
+		];
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 7.f, 0.f))
+		[
+			MakePill(FString::Printf(TEXT("%.0f%%"), Choice.SuccessChancePct),
+				ChanceColor.CopyWithNewOpacity(0.10f), ChanceColor)
+		];
+		if (bPlayable)
+		{
+			Meta->AddSlot().AutoWidth().VAlign(VAlign_Center)
+			[
+				MakeHPBar(Choice.SuccessChancePct / 100.f, ChanceColor, 54.f, 3.f)
+			];
+		}
+	}
+	else
+	{
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 6.f, 0.f))
+		[
+			MakePill(LOCTEXT("ActionChoice", "行动").ToString(), Palette::MutedBorder, Palette::TextDim)
+		];
+	}
+
+	if (!bPlayable)
+	{
+		Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(7.f, 0.f, 0.f, 0.f))
+		[
+			MakePill(LOCTEXT("Locked", "锁定").ToString(), Palette::MutedBorder, Palette::TextDim)
+		];
+	}
+
+	Meta->AddSlot().FillWidth(1.f)
+	[
+		SNew(SSpacer)
+	];
+	Meta->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 12.f, 0.f))
+	[
+		SNew(STextBlock)
+		.Text(FText::FromString(bPlayable ? TEXT("›") : TEXT("·")))
+		.ColorAndOpacity(FSlateColor(bPlayable ? Accent : Palette::TextDim))
+		.Font(Font(14, true))
+	];
+
+	TSharedRef<SVerticalBox> Row = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			Meta
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(13.f, 6.f, 14.f, 0.f))
 		[
 			SNew(STextBlock)
 			.Text(Choice.DisplayText)
 			.ColorAndOpacity(FSlateColor(bPlayable ? Palette::TextBody : Palette::TextDim))
-			.Font(Font(13, false, 10))
+			.Font(Font(13, false, 8))
 			.AutoWrapText(true)
 		];
 
-	// 尾部：检定标签 + 展开箭头（读作"这一行可以点"）
-	TSharedRef<SHorizontalBox> Tail = SNew(SHorizontalBox);
-	auto AddTail = [&Tail](TSharedRef<SWidget> Widget)
-	{
-		Tail->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(5.f, 0.f, 0.f, 0.f))
-		[
-			Widget
-		];
-	};
-
-	if (Choice.bIsSkillCheck)
-	{
-		AddTail(MakePill(FormatSkillName(Choice.SkillId.ToString()), Palette::MutedBorder, Palette::TextMuted));
-		AddTail(MakePill(FString::Printf(TEXT("DC %d"), Choice.DC), Palette::Gold, Palette::GoldTitle));
-		AddTail(MakePill(FString::Printf(TEXT("%.0f%%"), Choice.SuccessChancePct), Palette::MutedBorder,
-			Choice.SuccessChancePct >= 65.f ? Palette::Success
-				: (Choice.SuccessChancePct >= 40.f ? Palette::Warning : Palette::Danger)));
-	}
-	if (Choice.bIsRedCheck)
-	{
-		AddTail(MakePill(LOCTEXT("RedCheck", "红检定").ToString(), Palette::Danger, Palette::Danger));
-	}
-	if (!bPlayable)
-	{
-		AddTail(MakePill(LOCTEXT("Locked", "锁定").ToString(), Palette::MutedBorder, Palette::TextDim));
-	}
-
-	Tail->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(4.f, 0.f, 12.f, 0.f))
-	[
-		SNew(STextBlock)
-		.Text(FText::FromString(bPlayable ? TEXT("›") : TEXT("·")))
-		.ColorAndOpacity(FSlateColor(bPlayable ? Palette::Gold : Palette::TextDim))
-		.Font(Font(14, true))
-	];
-
-	Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
-	[
-		Tail
-	];
-
 	TSharedRef<SWidget> RowButton = SNew(SButton)
 		.ButtonStyle(&GetRowButtonStyle())
-		.ContentPadding(FMargin(0.f, 11.f))
+		.ContentPadding(FMargin(0.f, 8.f, 0.f, 10.f))
 		.IsEnabled(bPlayable)
 		.OnClicked_Lambda([this, ChoiceIndex = Choice.ChoiceIndex]() -> FReply
 		{
@@ -577,16 +808,31 @@ TSharedRef<SWidget> STCDialogueConsoleWidget::MakeChoiceRow(int32 BadgeNumber, c
 			Row
 		];
 
+	TSharedRef<SWidget> AccentedRow = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().AutoWidth()
+		[
+			SNew(SBox).WidthOverride(3.f)
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+				.BorderBackgroundColor(Accent)
+			]
+		]
+		+ SHorizontalBox::Slot().FillWidth(1.f)
+		[
+			RowButton
+		];
+
 	if (bPlayable)
 	{
-		return RowButton;
+		return AccentedRow;
 	}
 
 	// 锁定项：按钮禁用，但保留在列内并写出原因（玩家要看得见"为什么不能选"）
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			RowButton
+			AccentedRow
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(17.f, 3.f, 8.f, 2.f))
 		[

@@ -9,12 +9,15 @@
 #include "TCDialogueManagerSubsystem.h"
 #include "TCTurnManagerSubsystem.h"
 #include "TCGameplayAbility_Attack.h"
+#include "TCCombatActionCatalog.h"
 #include "TCInteractableActor.h"
 #include "TCCharacterCreationSubsystem.h"
 #include "TCItemCatalog.h"
 #include "TCRuleResolver.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
+#include "TCDeterministicRandom.h"
+#include "TCSaveSubsystem.h"
 #include "TCLog.h"
 #include "TCCombatEffectActor.h"
 #include "TCFloatingCombatText.h"
@@ -383,6 +386,11 @@ void ATCCharacterBase::BeginPlay()
 			TCTags::State::Dead, EGameplayTagEventType::NewOrRemoved)
 			.AddUObject(this, &ATCCharacterBase::HandleDeadTagChanged);
 
+		// 倒地昏迷表现：由 State.Unconscious 标签驱动（被治疗救起时移除标签 → 起身）
+		UnconsciousTagDelegateHandle = AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Unconscious, EGameplayTagEventType::NewOrRemoved)
+			.AddUObject(this, &ATCCharacterBase::HandleUnconsciousTagChanged);
+
 		// 头顶血条必须跟着"任何来源"的生命变化刷新：旧实现只挂了受击回调，
 		// 治疗/临时生命/复活的数值改了但铭牌不动（客户端也有同样问题）。
 		AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(UTCAttributeSet::GetHealthAttribute())
@@ -449,10 +457,18 @@ void ATCCharacterBase::BeginPlay()
 			}
 			if (Self->AttributeSet && Self->AttributeSet->GetHealth() <= 0.f)
 			{
-				// 阵亡立刻处理：死亡动画与转尸体不能被延迟
+				// 小队成员：HP 归零 → 倒地濒死（可被治疗救起），不立即阵亡；
+				// 其余单位（敌人 / 中立）仍按阵亡 → 转尸体处理。
 				if (Self->HasAuthority())
 				{
-					Self->HandleDeath();
+					if (Self->GetAssignedPlayerIndex() >= 0)
+					{
+						Self->EnterDowned();
+					}
+					else
+					{
+						Self->HandleDeath();
+					}
 				}
 				Self->RefreshOverheadPlate();
 				return;
@@ -554,6 +570,13 @@ void ATCCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		AbilitySystemComponent->RegisterGameplayTagEvent(
 			TCTags::State::Dead, EGameplayTagEventType::NewOrRemoved).Remove(DeadTagDelegateHandle);
 		DeadTagDelegateHandle.Reset();
+	}
+
+	if (AbilitySystemComponent && UnconsciousTagDelegateHandle.IsValid())
+	{
+		AbilitySystemComponent->RegisterGameplayTagEvent(
+			TCTags::State::Unconscious, EGameplayTagEventType::NewOrRemoved).Remove(UnconsciousTagDelegateHandle);
+		UnconsciousTagDelegateHandle.Reset();
 	}
 
 	if (UWorld* World = GetWorld())
@@ -695,6 +718,9 @@ void ATCCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATCCharacterBase, FactionTag);
 	DOREPLIFETIME(ATCCharacterBase, AssignedPlayerIndex);
 	DOREPLIFETIME(ATCCharacterBase, bIsStealthMode);
+	DOREPLIFETIME(ATCCharacterBase, DeathSaveSuccesses);
+	DOREPLIFETIME(ATCCharacterBase, DeathSaveFailures);
+	DOREPLIFETIME(ATCCharacterBase, bDeathSaveStable);
 }
 
 UAbilitySystemComponent* ATCCharacterBase::GetAbilitySystemComponent() const
@@ -725,6 +751,23 @@ bool ATCCharacterBase::IsCombatAlive() const
 	}
 
 	return !(AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead));
+}
+
+bool ATCCharacterBase::IsDowned() const
+{
+	if (!AttributeSet || AttributeSet->GetHealth() > 0.f)
+	{
+		return false;
+	}
+	if (!AbilitySystemComponent)
+	{
+		return false;
+	}
+	if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead))
+	{
+		return false;
+	}
+	return AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Unconscious);
 }
 
 void ATCCharacterBase::SetEntityIdFromString(const FString& InId)
@@ -861,6 +904,16 @@ void ATCCharacterBase::HandleCombatMoveAnim(bool bMoving)
 
 void ATCCharacterBase::HandleHealthAttributeChanged(const FOnAttributeChangeData& Data)
 {
+	// 任何来源把生命拉回正值（治疗 / 复活 / 休整 / 读档）都应解除"倒地濒死"（清昏迷标签 → 起身）。
+	// 集中在此处理，避免遗漏某条治疗路径导致角色"站着却仍标记昏迷"的表现错乱。
+	if (AttributeSet && AbilitySystemComponent
+		&& AttributeSet->GetHealth() > 0.f
+		&& AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Unconscious)
+		&& !AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead))
+	{
+		AbilitySystemComponent->RemoveLooseGameplayTag(TCTags::State::Unconscious);
+	}
+
 	RefreshOverheadPlate();
 }
 
@@ -877,6 +930,24 @@ void ATCCharacterBase::HandleProneTagChanged(FGameplayTag Tag, int32 NewCount)
 void ATCCharacterBase::HandleDeadTagChanged(FGameplayTag Tag, int32 NewCount)
 {
 	ApplyDeadState(NewCount > 0);
+}
+
+void ATCCharacterBase::HandleUnconsciousTagChanged(FGameplayTag Tag, int32 NewCount)
+{
+	if (NewCount > 0)
+	{
+		// 倒地昏迷：复用倒地姿态的表现（停止移动、胶囊让位、躺下），但状态上并非 Dead
+		ApplyDeadState(true);
+	}
+	else if (AbilitySystemComponent && !AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead))
+	{
+		// 被救起（移除 Unconscious 且未阵亡）→ 起身并清空死亡豁免进度
+		DeathSaveSuccesses = 0;
+		DeathSaveFailures = 0;
+		bDeathSaveStable = false;
+		DeathSaveRollIndex = 0;
+		ApplyDeadState(false);
+	}
 }
 
 void ATCCharacterBase::ApplyDeadState(bool bDead)
@@ -1259,10 +1330,16 @@ void ATCCharacterBase::HandleCombatActionPerformed(FTCEntityId ActorId, FName Ab
 		return;
 	}
 
-	// 无 Mixamo 动画库（默认 Manny / 旧检出）：保留旧的攻击轮换回退
+	const FTCCombatActionDef* ActionDef = UTCCombatActionCatalog::FindActionDef(AbilityId);
+	if (!ActionDef)
+	{
+		return;
+	}
+
+	// 无 Mixamo 动画库（默认 Manny / 旧检出）：仅动作表声明了 LegacyMeleeFallback 的动作回退到攻击轮换。
 	if (!bMixamoAnimBank)
 	{
-		if (AbilityId == FName(TEXT("Attack")))
+		if (ActionDef->bLegacyMeleeFallback)
 		{
 			const FTCVisualProfile& Profile = ResolveVisualProfile(ResolveVisualKey());
 			PlayCombatAnimAsset(Profile.AttackAnims[AttackAnimCycle % 4], false);
@@ -1271,77 +1348,23 @@ void ATCCharacterBase::HandleCombatActionPerformed(FTCEntityId ActorId, FName Ab
 		return;
 	}
 
-	FName Slot = NAME_None;
-	float Rate = 1.f;
-	if (AbilityId == FName(TEXT("Attack")))
+	if (ActionDef->AnimationSlots.Num() == 0)
 	{
-		static const FName MeleeSlots[3] = {
-			FName(TEXT("Melee1")), FName(TEXT("Melee2")), FName(TEXT("Melee3")) };
-		Slot = MeleeSlots[FMath::Abs(MixamoMeleeCycle) % 3];
-		MixamoMeleeCycle = (MixamoMeleeCycle + 1) % 3;
-		Rate = 1.15f;
-	}
-	else if (AbilityId == FName(TEXT("RangedAttack")))
-	{
-		Slot = FName(TEXT("Ranged"));
-		Rate = 2.1f; // 弓/弩动作 5s，压到 ~2.4s 的攻击节奏
-	}
-	else if (AbilityId == FName(TEXT("PowerStrike")))
-	{
-		Slot = FName(TEXT("Heavy"));
-		Rate = 1.1f;
-	}
-	else if (AbilityId == FName(TEXT("Shove")))
-	{
-		Slot = FName(TEXT("Shove"));
-	}
-	else if (AbilityId == FName(TEXT("SacredFlame")))
-	{
-		Slot = FName(TEXT("Cast"));
-		Rate = 1.4f;
-	}
-	else if (AbilityId == FName(TEXT("Bless")))
-	{
-		Slot = FName(TEXT("CastLong"));
-		Rate = 1.7f;
-	}
-	else if (AbilityId == FName(TEXT("CureWounds")) || AbilityId == FName(TEXT("HealingWord")))
-	{
-		Slot = FName(TEXT("CastQuick"));
-		Rate = 1.1f;
-	}
-	else if (AbilityId == FName(TEXT("FireBomb")) || AbilityId == FName(TEXT("PoisonBomb")))
-	{
-		Slot = FName(TEXT("Throw"));
-		Rate = 1.2f;
-	}
-	else if (AbilityId == FName(TEXT("UsePotion")))
-	{
-		Slot = FName(TEXT("CastQuick"));
-	}
-	else if (AbilityId == FName(TEXT("Dash")))
-	{
-		Slot = FName(TEXT("Sprint"));
-	}
-	else if (AbilityId == FName(TEXT("Disengage")))
-	{
-		Slot = FName(TEXT("DodgeB"));
-	}
-	else if (AbilityId == FName(TEXT("Dodge")))
-	{
-		Slot = FName(TEXT("DodgeF"));
-	}
-	else if (AbilityId == FName(TEXT("Equip")))
-	{
-		Slot = FName(TEXT("Draw"));
+		return;
 	}
 
-	if (!Slot.IsNone())
+	FName Slot = ActionDef->AnimationSlots[0];
+	if (ActionDef->bCycleAnimationSlots && ActionDef->AnimationSlots.Num() > 1)
 	{
-		UE_LOG(LogTCInteraction, Log, TEXT("[Anim] %s action %s -> %s (rate=%.2f)"),
-			*EntityId.ToString(), *AbilityId.ToString(), *Slot.ToString(), Rate);
-		PlayAnimSlot(Slot, Rate, false, false);
+		const int32 Count = ActionDef->AnimationSlots.Num();
+		Slot = ActionDef->AnimationSlots[FMath::Abs(MixamoMeleeCycle) % Count];
+		MixamoMeleeCycle = (MixamoMeleeCycle + 1) % Count;
 	}
+
+	const float Rate = FMath::Max(0.1f, ActionDef->AnimationRate);
+	UE_LOG(LogTCInteraction, Log, TEXT("[Anim] %s action %s -> %s (rate=%.2f)"),
+		*EntityId.ToString(), *AbilityId.ToString(), *Slot.ToString(), Rate);
+	PlayAnimSlot(Slot, Rate, false, false);
 }
 
 void ATCCharacterBase::SetStealthMode(bool bEnable)
@@ -1503,6 +1526,8 @@ void ATCCharacterBase::HandleDeath()
 		AbilitySystemComponent->RemoveAllConcentrationEffects();
 		// 标签变化 → HandleDeadTagChanged → ApplyDeadState(true)（移动 / 胶囊 / 死亡动画）
 		AbilitySystemComponent->AddLooseGameplayTag(TCTags::State::Dead);
+		// 死亡后清理"倒地昏迷"标签：姿势改由 Dead 接管，避免重复/来回切换
+		AbilitySystemComponent->RemoveLooseGameplayTag(TCTags::State::Unconscious);
 	}
 
 	if (UWorld* World = GetWorld())
@@ -1535,6 +1560,135 @@ void ATCCharacterBase::HandleDeath()
 
 	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 阵亡，已转尸体容器 Corpse_%s"),
 		*EntityId.ToString(), *EntityId.ToString());
+}
+
+void ATCCharacterBase::EnterDowned()
+{
+	if (!HasAuthority() || !AttributeSet || !AbilitySystemComponent)
+	{
+		return;
+	}
+
+	// 已阵亡或已倒地则不重复处理（避免每帧/多次伤害重复重置豁免进度）
+	if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead)
+		|| AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Unconscious))
+	{
+		return;
+	}
+
+	// 倒地濒死：生命保持 0，追加昏迷标签（不可行动、可被治疗救起、回合开始掷死亡豁免）
+	DeathSaveSuccesses = 0;
+	DeathSaveFailures = 0;
+	bDeathSaveStable = false;
+	DeathSaveRollIndex = 0;
+
+	AbilitySystemComponent->RemoveAllConcentrationEffects();
+	AbilitySystemComponent->AddLooseGameplayTag(TCTags::State::Unconscious);
+
+	RefreshOverheadPlate();
+
+	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 倒地濒死（等待死亡豁免 / 治疗）"), *EntityId.ToString());
+}
+
+ETCDeathSaveResult ATCCharacterBase::RollDeathSave()
+{
+	if (!HasAuthority() || !AttributeSet || !AbilitySystemComponent || !IsDowned())
+	{
+		return ETCDeathSaveResult::None;
+	}
+	// 已稳定：不再恶化，也不再掷骰（等待被治疗或战后自动起身）
+	if (bDeathSaveStable)
+	{
+		return ETCDeathSaveResult::None;
+	}
+
+	// 确定性骰面：存档种子 ^ GUID ^ (豁免序号)。同档同序可复现，避免读档反复刷豁免。
+	int64 SaveSeed = 0;
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UGameInstance* GI = World->GetGameInstance())
+		{
+			if (const UTCSaveSubsystem* SaveSub = GI->GetSubsystem<UTCSaveSubsystem>())
+			{
+				SaveSeed = SaveSub->GetSaveSeed();
+			}
+		}
+	}
+	++DeathSaveRollIndex;
+	const FName Context(*FString::Printf(TEXT("DeathSave:%d"), DeathSaveRollIndex));
+	const int64 Seed = FTCDeterministicRandom::MakeSeed(SaveSeed, EntityId.DeterministicGuid, Context);
+	const int32 Roll = FTCDeterministicRandom::RollDie(20, Seed);
+
+	ETCDeathSaveResult Result = ETCDeathSaveResult::Failure;
+	if (Roll == 20)
+	{
+		// 自然 20：以 1 HP 苏醒
+		DeathSaveSuccesses = 0;
+		DeathSaveFailures = 0;
+		bDeathSaveStable = false;
+		AttributeSet->SetHealth(1.f);
+		AbilitySystemComponent->RemoveLooseGameplayTag(TCTags::State::Unconscious);
+		Result = ETCDeathSaveResult::Revived;
+	}
+	else
+	{
+		if (Roll == 1)
+		{
+			DeathSaveFailures += 2;
+			Result = ETCDeathSaveResult::CriticalFailure;
+		}
+		else if (Roll >= 10)
+		{
+			DeathSaveSuccesses += 1;
+			Result = ETCDeathSaveResult::Success;
+		}
+		else
+		{
+			DeathSaveFailures += 1;
+			Result = ETCDeathSaveResult::Failure;
+		}
+
+		if (DeathSaveFailures >= 3)
+		{
+			HandleDeath();
+			Result = ETCDeathSaveResult::Dead;
+		}
+		else if (DeathSaveSuccesses >= 3)
+		{
+			bDeathSaveStable = true;
+			Result = ETCDeathSaveResult::Stabilized;
+		}
+	}
+
+	RefreshOverheadPlate();
+	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 死亡豁免掷出 %d（成功 %d / 失败 %d）→ 结果 %d"),
+		*EntityId.ToString(), Roll, DeathSaveSuccesses, DeathSaveFailures, static_cast<int32>(Result));
+	return Result;
+}
+
+ETCDeathSaveResult ATCCharacterBase::ApplyFinishingBlow(int32 FailureCount)
+{
+	if (!HasAuthority() || !IsDowned())
+	{
+		return ETCDeathSaveResult::None;
+	}
+
+	// 补刀会打断稳定状态：任何新的致命伤都必须重新面对死亡豁免。
+	DeathSaveSuccesses = 0;
+	bDeathSaveStable = false;
+	DeathSaveFailures = FMath::Clamp(DeathSaveFailures + FMath::Max(1, FailureCount), 0, 3);
+
+	ETCDeathSaveResult Result = ETCDeathSaveResult::Failure;
+	if (DeathSaveFailures >= 3)
+	{
+		HandleDeath();
+		Result = ETCDeathSaveResult::Dead;
+	}
+
+	RefreshOverheadPlate();
+	UE_LOG(LogTCInteraction, Log, TEXT("[Character] %s 遭补刀（失败 %d/3）→ 结果 %d"),
+		*EntityId.ToString(), DeathSaveFailures, static_cast<int32>(Result));
+	return Result;
 }
 
 void ATCCharacterBase::FinalizeDeferredInitialization()
@@ -1741,7 +1895,10 @@ void ATCCharacterBase::RefreshOverheadPlate()
 
 	OverheadPlateBox->ClearChildren();
 
-	if (!IsCombatAlive())
+	// 阵亡（真死）才隐藏铭牌；倒地濒死仍需显示（让玩家看到"濒死"状态与豁免进度）
+	const bool bTrulyDead = AbilitySystemComponent
+		&& AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Dead);
+	if (bTrulyDead)
 	{
 		OverheadPlateComponent->SetVisibility(false);
 		return;
@@ -1775,6 +1932,12 @@ void ATCCharacterBase::RefreshOverheadPlate()
 	}
 	if (AbilitySystemComponent)
 	{
+		if (IsDowned())
+		{
+			StatusSuffix += bDeathSaveStable
+				? TEXT(" [濒死·稳定]")
+				: FString::Printf(TEXT(" [濒死 成%d/败%d]"), DeathSaveSuccesses, DeathSaveFailures);
+		}
 		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Prone)) StatusSuffix += TEXT(" [倒地]");
 		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Burning)) StatusSuffix += TEXT(" [燃烧]");
 		if (AbilitySystemComponent->HasMatchingGameplayTag(TCTags::State::Bless)) StatusSuffix += TEXT(" [祝福]");
@@ -1850,6 +2013,16 @@ TArray<FTCAffordanceOption> ATCCharacterBase::GetAffordanceOptions(const FTCEnti
 	TArray<FTCAffordanceOption> Options;
 	if (InteractorId == EntityId)
 	{
+		return Options;
+	}
+
+	if (IsDowned())
+	{
+		// 倒地队友不是尸体：不提供"搜刮尸体"，仅提供查看（治疗走战斗技能目标）
+		FTCAffordanceOption Inspect;
+		Inspect.VerbId = FName(TEXT("Inspect"));
+		Inspect.DisplayLabel = NSLOCTEXT("TC", "VerbInspectDowned", "查看（倒地濒死）");
+		Options.Add(Inspect);
 		return Options;
 	}
 
@@ -1938,7 +2111,7 @@ bool ATCCharacterBase::Server_ExecuteAffordance(const FTCEntityId& InteractorId,
 		}
 	}
 
-	if (VerbId == FName(TEXT("Loot")) && !IsCombatAlive())
+	if (VerbId == FName(TEXT("Loot")) && !IsCombatAlive() && !IsDowned())
 	{
 		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 		{

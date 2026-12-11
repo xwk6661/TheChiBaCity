@@ -62,8 +62,11 @@ public:
 	/** 注册垂直切片内置任务（主线 + 支线）；Initialize 在没有任何任务资产时自动调用 */
 	void RegisterBuiltinQuests();
 
-	/** 推进到指定阶段；阶段不存在时返回 false（不做静默跳变） */
-	bool AdvanceStage(FName QuestId, FName StageId);
+	/**
+	 * 推进到指定阶段；阶段不存在时返回 false（不做静默跳变）。
+	 * CompletedStageRewardXP / CompletedStageId 描述刚完成的阶段，随 QuestAdvanced 事件发给成长系统。
+	 */
+	bool AdvanceStage(FName QuestId, FName StageId, int32 CompletedStageRewardXP = 0, FName CompletedStageId = NAME_None);
 
 	FName GetCurrentStage(FName QuestId) const;
 

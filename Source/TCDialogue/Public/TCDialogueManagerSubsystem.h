@@ -79,7 +79,7 @@ public:
 private:
 	void RebuildView();
 
-	void PushHistoryLine(const FText& Speaker, const FText& Line, bool bIsPassive, const FLinearColor& VoiceColor = FLinearColor::White);
+	void PushHistoryLine(const FTCDialogueLine& Line);
 
 	FName ReadChoiceMetadata(int32 ChoiceIndex, FName Key) const;
 

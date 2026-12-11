@@ -13,6 +13,8 @@
 #include "TCCombatAndUISuite.h"
 #include "TCRulesIntegritySuite.h"
 #include "TCSaveAndTurnIntegritySuite.h"
+#include "TCProgressionSuite.h"
+#include "TCDownedSuite.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -57,7 +59,9 @@ int32 UTCBenchmarkRunnerSubsystem::RunAllSuites()
 		UTCPlayerPawnSuite::StaticClass(),
 		UTCCombatAndUISuite::StaticClass(),
 		UTCRulesIntegritySuite::StaticClass(),
-		UTCSaveAndTurnIntegritySuite::StaticClass()
+		UTCSaveAndTurnIntegritySuite::StaticClass(),
+		UTCProgressionSuite::StaticClass(),
+		UTCDownedSuite::StaticClass()
 	};
 
 	int32 FailureCount = 0;

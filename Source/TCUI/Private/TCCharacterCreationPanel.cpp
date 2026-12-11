@@ -644,6 +644,11 @@ TSharedRef<SWidget> STCCharacterCreationPanel::MakeHotbarPreview()
 						[
 							MakeKeycap(Key, bDefined)
 						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 7.f, 0.f))
+						[
+							MakeIconBadge(bDefined ? Def->IconBadge : TEXT("?"),
+								bDefined ? Def->AccentColor : Palette::Danger, 22.f, false)
+						]
 						+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 						[
 							SNew(SVerticalBox)

@@ -9,10 +9,230 @@
 #include "TCDnDRuleLibrary.h"
 #include "TCStatusEffects.h"
 #include "TCGameplayTags.h"
+#include "TCInterfaces.h"
+#include "TCWorldLedgerSubsystem.h"
 #include "Engine/World.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 namespace
 {
+	FGameplayTag TagFromString(const FString& Raw)
+	{
+		FString Trimmed = Raw;
+		Trimmed.TrimStartAndEndInline();
+		return Trimmed.IsEmpty() ? FGameplayTag() : FGameplayTag::RequestGameplayTag(FName(*Trimmed), false);
+	}
+
+	TArray<FName> NameList(const FString& Raw)
+	{
+		TArray<FName> Out;
+		TArray<FString> Parts;
+		Raw.ParseIntoArray(Parts, TEXT("|"), true);
+		for (FString Part : Parts)
+		{
+			Part.TrimStartAndEndInline();
+			if (!Part.IsEmpty())
+			{
+				Out.Add(FName(*Part));
+			}
+		}
+		return Out;
+	}
+
+	TArray<FGameplayTag> TagList(const FString& Raw)
+	{
+		TArray<FGameplayTag> Out;
+		for (const FName& Name : NameList(Raw))
+		{
+			if (const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Name, false); Tag.IsValid())
+			{
+				Out.Add(Tag);
+			}
+		}
+		return Out;
+	}
+
+	FTCDiceExpr DiceFromString(const FString& Raw, FGameplayTag DamageType = FGameplayTag())
+	{
+		FTCDiceExpr Out;
+		Out.DamageTypeTag = DamageType;
+
+		FString Text = Raw;
+		Text.TrimStartAndEndInline();
+		Text.ToLowerInline();
+		if (Text.IsEmpty())
+		{
+			return Out;
+		}
+
+		int32 DIndex = INDEX_NONE;
+		Text.FindChar(TEXT('d'), DIndex);
+		if (DIndex == INDEX_NONE)
+		{
+			Out.Count = 0;
+			Out.Sides = 0;
+			Out.FlatBonus = FCString::Atoi(*Text);
+			return Out;
+		}
+
+		Out.Count = FMath::Max(1, FCString::Atoi(*Text.Left(DIndex)));
+		FString Right = Text.Mid(DIndex + 1);
+		int32 SignIndex = INDEX_NONE;
+		if (Right.FindChar(TEXT('+'), SignIndex) || Right.FindChar(TEXT('-'), SignIndex))
+		{
+			const FString SidesText = Right.Left(SignIndex);
+			const FString BonusText = Right.Mid(SignIndex);
+			Out.Sides = FMath::Max(1, FCString::Atoi(*SidesText));
+			Out.FlatBonus = FCString::Atoi(*BonusText);
+		}
+		else
+		{
+			Out.Sides = FMath::Max(1, FCString::Atoi(*Right));
+		}
+		return Out;
+	}
+
+	bool ParseBool(const FString& Raw)
+	{
+		return Raw.Equals(TEXT("1"), ESearchCase::IgnoreCase)
+			|| Raw.Equals(TEXT("true"), ESearchCase::IgnoreCase)
+			|| Raw.Equals(TEXT("yes"), ESearchCase::IgnoreCase);
+	}
+
+	int32 ParseInt(const FString& Raw, int32 Fallback = 0)
+	{
+		return Raw.IsEmpty() ? Fallback : FCString::Atoi(*Raw);
+	}
+
+	float ParseFloat(const FString& Raw, float Fallback = 0.f)
+	{
+		return Raw.IsEmpty() ? Fallback : FCString::Atof(*Raw);
+	}
+
+	ETCAbilityExecutionKind ParseExecutionKind(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("opposedskill")) return ETCAbilityExecutionKind::OpposedSkill;
+		if (Key == TEXT("savingthrowdamage")) return ETCAbilityExecutionKind::SavingThrowDamage;
+		if (Key == TEXT("heal")) return ETCAbilityExecutionKind::Heal;
+		if (Key == TEXT("partystatus")) return ETCAbilityExecutionKind::PartyStatus;
+		if (Key == TEXT("thrownaoe")) return ETCAbilityExecutionKind::ThrownAoE;
+		if (Key == TEXT("selfheal")) return ETCAbilityExecutionKind::SelfHeal;
+		if (Key == TEXT("selfstatus")) return ETCAbilityExecutionKind::SelfStatus;
+		if (Key == TEXT("movementboost")) return ETCAbilityExecutionKind::MovementBoost;
+		if (Key == TEXT("finisher")) return ETCAbilityExecutionKind::Finisher;
+		return ETCAbilityExecutionKind::GasAttack;
+	}
+
+	ETCActionCostType ParseCostType(const FString& Raw)
+	{
+		return Raw.Equals(TEXT("BonusAction"), ESearchCase::IgnoreCase)
+			? ETCActionCostType::BonusAction
+			: ETCActionCostType::Action;
+	}
+
+	ETCCombatTargetMode ParseTargetMode(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("self")) return ETCCombatTargetMode::Self;
+		if (Key == TEXT("ally")) return ETCCombatTargetMode::Ally;
+		if (Key == TEXT("anyunit")) return ETCCombatTargetMode::AnyUnit;
+		if (Key == TEXT("celloraoe")) return ETCCombatTargetMode::CellOrAoE;
+		return ETCCombatTargetMode::Hostile;
+	}
+
+	ETCSaveDCFormula ParseDCFormula(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("fixed")) return ETCSaveDCFormula::Fixed;
+		if (Key == TEXT("strength")) return ETCSaveDCFormula::Strength;
+		return ETCSaveDCFormula::Spellcasting;
+	}
+
+	ETCStatusApplyTarget ParseStatusTarget(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("source")) return ETCStatusApplyTarget::Source;
+		if (Key == TEXT("target")) return ETCStatusApplyTarget::Target;
+		if (Key == TEXT("party")) return ETCStatusApplyTarget::Party;
+		return ETCStatusApplyTarget::None;
+	}
+
+	ETCTurnTickPhase ParseTickPhase(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("sourceturnstart")) return ETCTurnTickPhase::OnSourceTurnStart;
+		if (Key == TEXT("targetturnstart")) return ETCTurnTickPhase::OnTargetTurnStart;
+		if (Key == TEXT("sourceturnend")) return ETCTurnTickPhase::OnSourceTurnEnd;
+		if (Key == TEXT("roundstart")) return ETCTurnTickPhase::OnRoundStart;
+		return ETCTurnTickPhase::OnTargetTurnEnd;
+	}
+
+	ETCAbilityVfxStyle ParseVfxStyle(const FString& Raw)
+	{
+		const FString Key = Raw.ToLower();
+		if (Key == TEXT("impact")) return ETCAbilityVfxStyle::Impact;
+		if (Key == TEXT("rangedbolt")) return ETCAbilityVfxStyle::RangedBolt;
+		if (Key == TEXT("firethrow")) return ETCAbilityVfxStyle::FireThrow;
+		if (Key == TEXT("poisonthrow")) return ETCAbilityVfxStyle::PoisonThrow;
+		if (Key == TEXT("radiant")) return ETCAbilityVfxStyle::Radiant;
+		if (Key == TEXT("heal")) return ETCAbilityVfxStyle::Heal;
+		if (Key == TEXT("buff")) return ETCAbilityVfxStyle::Buff;
+		if (Key == TEXT("shove")) return ETCAbilityVfxStyle::Shove;
+		return ETCAbilityVfxStyle::None;
+	}
+
+	TArray<FString> SplitCsvLine(const FString& Line)
+	{
+		TArray<FString> Cells;
+		Line.ParseIntoArray(Cells, TEXT(","), false);
+		for (FString& Cell : Cells)
+		{
+			Cell.TrimStartAndEndInline();
+		}
+		return Cells;
+	}
+
+	bool ReadActionCsvRows(TArray<TArray<FString>>& OutRows, TMap<FString, int32>& OutHeader)
+	{
+		const FString FullPath = FPaths::Combine(FPaths::ProjectContentDir(), TEXT("Data/DT_CombatActions.csv"));
+		FString Raw;
+		if (!FFileHelper::LoadFileToString(Raw, *FullPath))
+		{
+			return false;
+		}
+
+		TArray<FString> Lines;
+		Raw.ParseIntoArrayLines(Lines, false);
+		bool bHeaderRead = false;
+		for (const FString& Line : Lines)
+		{
+			if (Line.IsEmpty() || Line.StartsWith(TEXT("#")))
+			{
+				continue;
+			}
+			const TArray<FString> Cells = SplitCsvLine(Line);
+			if (!bHeaderRead)
+			{
+				for (int32 Index = 0; Index < Cells.Num(); ++Index)
+				{
+					OutHeader.Add(Cells[Index], Index);
+				}
+				bHeaderRead = true;
+				continue;
+			}
+			OutRows.Add(Cells);
+		}
+		return OutRows.Num() > 0;
+	}
+
+	FString Cell(const TArray<FString>& Row, const TMap<FString, int32>& Header, const TCHAR* Column)
+	{
+		const int32* Index = Header.Find(Column);
+		return (Index && Row.IsValidIndex(*Index)) ? Row[*Index] : FString();
+	}
+
 	FTCCombatActionDef MakeActionDef(
 		FName Id,
 		const TCHAR* Name,
@@ -48,65 +268,316 @@ namespace
 
 const TArray<FTCCombatActionDef>& UTCCombatActionCatalog::GetAllActionDefs()
 {
-	static TArray<FTCCombatActionDef> Defs;
-	if (Defs.Num() == 0)
+	static const TArray<FTCCombatActionDef> Defs = []()
 	{
-		Defs.Add(MakeActionDef(FName(TEXT("Attack")), TEXT("近战攻击"),
+		TArray<FTCCombatActionDef> Out;
+		auto Add = [&Out](FTCCombatActionDef Def)
+		{
+			Out.Add(MoveTemp(Def));
+		};
+		auto SetAnim = [](FTCCombatActionDef& Def, const TCHAR* Slots, float Rate = 1.f,
+			bool bCycle = false, bool bLegacy = false)
+		{
+			Def.AnimationSlots = NameList(Slots);
+			Def.AnimationRate = Rate;
+			Def.bCycleAnimationSlots = bCycle;
+			Def.bLegacyMeleeFallback = bLegacy;
+		};
+		auto SetPayload = [](FTCCombatActionDef& Def, const TCHAR* Dice, const TCHAR* DamageType)
+		{
+			Def.PayloadDice = DiceFromString(Dice, TagFromString(DamageType));
+		};
+		auto SetSave = [](FTCCombatActionDef& Def, const TCHAR* SaveAbility, ETCSaveDCFormula Formula,
+			int32 FixedDC = 10, const TCHAR* CastAbility = nullptr)
+		{
+			Def.SaveAbilityTag = TagFromString(SaveAbility);
+			Def.SaveDCFormula = Formula;
+			Def.FixedSaveDC = FixedDC;
+			if (CastAbility)
+			{
+				Def.SaveDCAbilityTag = TagFromString(CastAbility);
+			}
+		};
+		auto SetStatus = [](FTCCombatActionDef& Def, const TCHAR* StatusId, int32 Rounds,
+			ETCTurnTickPhase Phase, ETCStatusApplyTarget Target)
+		{
+			Def.AppliedStatusId = FName(StatusId);
+			Def.StatusRounds = Rounds;
+			Def.StatusTickPhase = Phase;
+			Def.StatusTarget = Target;
+		};
+		auto SetHitStatus = [](FTCCombatActionDef& Def, const TCHAR* StatusId, const TCHAR* SaveAbility,
+			ETCSaveDCFormula Formula, int32 Rounds, ETCTurnTickPhase Phase)
+		{
+			Def.HitStatusId = FName(StatusId);
+			Def.HitStatusSaveAbilityTag = TagFromString(SaveAbility);
+			Def.HitStatusSaveDCFormula = Formula;
+			Def.HitStatusRounds = Rounds;
+			Def.HitStatusTickPhase = Phase;
+		};
+
+		FTCCombatActionDef Attack = MakeActionDef(FName(TEXT("Attack")), TEXT("近战攻击"),
 			TEXT("使用主手武器攻击邻近敌人，享受力量/灵巧修正与优劣势判定。"),
-			TEXT("斩"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8+修正")));
+			TEXT("斩"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8+修正"));
+		Attack.ExecutionKind = ETCAbilityExecutionKind::GasAttack;
+		Attack.AccentColor = FLinearColor(0.78f, 0.58f, 0.30f, 1.f);
+		Attack.VfxStyle = ETCAbilityVfxStyle::Impact;
+		SetAnim(Attack, TEXT("Melee1|Melee2|Melee3"), 1.15f, true, true);
+		Add(Attack);
 
-		Defs.Add(MakeActionDef(FName(TEXT("RangedAttack")), TEXT("远程射击"),
+		FTCCombatActionDef Ranged = MakeActionDef(FName(TEXT("RangedAttack")), TEXT("远程射击"),
 			TEXT("使用轻型手弩远距离射击，受掩体(+2/+5 AC)与高地(+2 命中)影响。"),
-			TEXT("弩"), ETCActionCostType::Action, 0, 8, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8+敏 穿刺")));
+			TEXT("弩"), ETCActionCostType::Action, 0, 8, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8+敏 穿刺"));
+		Ranged.ExecutionKind = ETCAbilityExecutionKind::GasAttack;
+		Ranged.bRangedAttack = true;
+		Ranged.AccentColor = FLinearColor(0.40f, 0.68f, 0.90f, 1.f);
+		Ranged.VfxStyle = ETCAbilityVfxStyle::RangedBolt;
+		SetAnim(Ranged, TEXT("Ranged"), 2.1f);
+		Add(Ranged);
 
-		Defs.Add(MakeActionDef(FName(TEXT("PowerStrike")), TEXT("震荡猛击"),
+		FTCCombatActionDef PowerStrike = MakeActionDef(FName(TEXT("PowerStrike")), TEXT("震荡猛击"),
 			TEXT("全力一击：命中造成武器伤害并迫使目标进行体质豁免，失败则倒地(Prone)。"),
-			TEXT("震"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("武器伤+倒地")));
+			TEXT("震"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("武器伤+倒地"));
+		PowerStrike.ExecutionKind = ETCAbilityExecutionKind::GasAttack;
+		PowerStrike.AccentColor = FLinearColor(0.86f, 0.48f, 0.32f, 1.f);
+		PowerStrike.VfxStyle = ETCAbilityVfxStyle::Shove;
+		SetHitStatus(PowerStrike, TEXT("Prone"), TEXT("Ability.Constitution"),
+			ETCSaveDCFormula::Strength, 1, ETCTurnTickPhase::OnTargetTurnEnd);
+		SetAnim(PowerStrike, TEXT("Heavy"), 1.1f);
+		Add(PowerStrike);
 
-		Defs.Add(MakeActionDef(FName(TEXT("Shove")), TEXT("战术推撞"),
+		// 仅由 AI 在极端战况调用（倒地目标已有 2 次死亡豁免失败），不进入玩家技能栏。
+		FTCCombatActionDef Coup = MakeActionDef(FName(TEXT("CoupDeGrace")), TEXT("终结一击"),
+			TEXT("对相邻且濒死的倒地目标补刀，使其再承受一次死亡豁免失败。"),
+			TEXT("终"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("补刀"));
+		Coup.ExecutionKind = ETCAbilityExecutionKind::Finisher;
+		Coup.AccentColor = FLinearColor(0.82f, 0.20f, 0.20f, 1.f);
+		SetAnim(Coup, TEXT("Melee3"), 1.0f);
+		Add(Coup);
+
+		FTCCombatActionDef Shove = MakeActionDef(FName(TEXT("Shove")), TEXT("战术推撞"),
 			TEXT("消耗附赠动作进行运动对抗，成功可将邻近敌人击倒(Prone)，为近战提供优势！"),
-			TEXT("推"), ETCActionCostType::BonusAction, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("击倒 1 轮")));
+			TEXT("推"), ETCActionCostType::BonusAction, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("击倒 1 轮"));
+		Shove.ExecutionKind = ETCAbilityExecutionKind::OpposedSkill;
+		Shove.AccentColor = FLinearColor(0.88f, 0.70f, 0.34f, 1.f);
+		Shove.VfxStyle = ETCAbilityVfxStyle::Shove;
+		Shove.OpposedAttackerSkill = TagFromString(TEXT("Skill.Athletics"));
+		Shove.OpposedDefenderSkills.Add(TagFromString(TEXT("Skill.Athletics")));
+		Shove.OpposedDefenderSkills.Add(TagFromString(TEXT("Skill.Acrobatics")));
+		SetStatus(Shove, TEXT("Prone"), 1, ETCTurnTickPhase::OnTargetTurnEnd, ETCStatusApplyTarget::Target);
+		SetAnim(Shove, TEXT("Shove"), 1.0f);
+		Add(Shove);
 
-		Defs.Add(MakeActionDef(FName(TEXT("SacredFlame")), TEXT("圣火术"),
+		FTCCombatActionDef SacredFlame = MakeActionDef(FName(TEXT("SacredFlame")), TEXT("圣火术"),
 			TEXT("戏法（不耗法术位）：降下光耀烈焰，目标敏捷豁免失败受 1d8 光耀伤，无视掩体。"),
-			TEXT("圣"), ETCActionCostType::Action, 0, 8, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8 光耀")));
+			TEXT("圣"), ETCActionCostType::Action, 0, 8, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("1d8 光耀"));
+		SacredFlame.ExecutionKind = ETCAbilityExecutionKind::SavingThrowDamage;
+		SacredFlame.AccentColor = FLinearColor(0.98f, 0.86f, 0.42f, 1.f);
+		SacredFlame.VfxStyle = ETCAbilityVfxStyle::Radiant;
+		SacredFlame.bIgnoreCover = true;
+		SetPayload(SacredFlame, TEXT("1d8"), TEXT("Damage.Radiant"));
+		SetSave(SacredFlame, TEXT("Ability.Dexterity"), ETCSaveDCFormula::Spellcasting, 10, TEXT("Ability.Wisdom"));
+		SetAnim(SacredFlame, TEXT("Cast"), 1.4f);
+		Add(SacredFlame);
 
-		Defs.Add(MakeActionDef(FName(TEXT("CureWounds")), TEXT("疗伤术"),
+		FTCCombatActionDef CureWounds = MakeActionDef(FName(TEXT("CureWounds")), TEXT("疗伤术"),
 			TEXT("一环法术：触摸恢复邻近友方或自身 1d8 + 感知调整值 生命值。"),
-			TEXT("疗"), ETCActionCostType::Action, 1, 1, 0, ETCCombatTargetMode::Ally, false, true, NAME_None, TEXT("治疗 1d8+感")));
+			TEXT("疗"), ETCActionCostType::Action, 1, 1, 0, ETCCombatTargetMode::Ally, false, true, NAME_None, TEXT("治疗 1d8+感"));
+		CureWounds.ExecutionKind = ETCAbilityExecutionKind::Heal;
+		CureWounds.AccentColor = FLinearColor(0.38f, 0.84f, 0.56f, 1.f);
+		CureWounds.VfxStyle = ETCAbilityVfxStyle::Heal;
+		CureWounds.HealDice = DiceFromString(TEXT("1d8"));
+		CureWounds.bAddSpellcastingModifier = true;
+		SetAnim(CureWounds, TEXT("CastQuick"), 1.1f);
+		Add(CureWounds);
 
-		Defs.Add(MakeActionDef(FName(TEXT("HealingWord")), TEXT("治愈真言"),
+		FTCCombatActionDef HealingWord = MakeActionDef(FName(TEXT("HealingWord")), TEXT("治愈真言"),
 			TEXT("一环法术（附赠动作）：远程低语治疗 8 格内友方 1d4 + 感知调整值 生命值。"),
-			TEXT("愈"), ETCActionCostType::BonusAction, 1, 8, 0, ETCCombatTargetMode::Ally, false, true, NAME_None, TEXT("治疗 1d4+感")));
+			TEXT("愈"), ETCActionCostType::BonusAction, 1, 8, 0, ETCCombatTargetMode::Ally, false, true, NAME_None, TEXT("治疗 1d4+感"));
+		HealingWord.ExecutionKind = ETCAbilityExecutionKind::Heal;
+		HealingWord.AccentColor = FLinearColor(0.44f, 0.88f, 0.66f, 1.f);
+		HealingWord.VfxStyle = ETCAbilityVfxStyle::Heal;
+		HealingWord.HealDice = DiceFromString(TEXT("1d4"));
+		HealingWord.bAddSpellcastingModifier = true;
+		SetAnim(HealingWord, TEXT("CastQuick"), 1.1f);
+		Add(HealingWord);
 
-		Defs.Add(MakeActionDef(FName(TEXT("Bless")), TEXT("祝福术"),
+		FTCCombatActionDef Bless = MakeActionDef(FName(TEXT("Bless")), TEXT("祝福术"),
 			TEXT("一环专注法术：赐福友方 3 轮，攻击检定额外加 1d4（受伤需体质专注豁免）。"),
-			TEXT("福"), ETCActionCostType::Action, 1, 8, 0, ETCCombatTargetMode::Ally, true, false, NAME_None, TEXT("命中 +1d4")));
+			TEXT("福"), ETCActionCostType::Action, 1, 8, 0, ETCCombatTargetMode::Ally, true, false, NAME_None, TEXT("命中 +1d4"));
+		Bless.ExecutionKind = ETCAbilityExecutionKind::PartyStatus;
+		Bless.AccentColor = FLinearColor(0.92f, 0.78f, 0.36f, 1.f);
+		Bless.VfxStyle = ETCAbilityVfxStyle::Buff;
+		SetStatus(Bless, TEXT("Bless"), 3, ETCTurnTickPhase::OnSourceTurnStart, ETCStatusApplyTarget::Party);
+		SetAnim(Bless, TEXT("CastLong"), 1.7f);
+		Add(Bless);
 
-		Defs.Add(MakeActionDef(FName(TEXT("FireBomb")), TEXT("烈火瓶"),
+		FTCCombatActionDef FireBomb = MakeActionDef(FName(TEXT("FireBomb")), TEXT("烈火瓶"),
 			TEXT("投掷炼金烈火瓶：6 格射程，1 格半径 AoE 造成 1d6 火焰伤害并附加燃烧状态。"),
-			TEXT("火"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_AlchemistFire")), TEXT("AoE 1d6+燃烧")));
+			TEXT("火"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_AlchemistFire")), TEXT("AoE 1d6+燃烧"));
+		FireBomb.ExecutionKind = ETCAbilityExecutionKind::ThrownAoE;
+		FireBomb.AccentColor = FLinearColor(0.94f, 0.42f, 0.18f, 1.f);
+		FireBomb.VfxStyle = ETCAbilityVfxStyle::FireThrow;
+		SetPayload(FireBomb, TEXT("1d6"), TEXT("Damage.Fire"));
+		SetStatus(FireBomb, TEXT("Burning"), 2, ETCTurnTickPhase::OnTargetTurnStart, ETCStatusApplyTarget::Target);
+		SetAnim(FireBomb, TEXT("Throw"), 1.2f);
+		Add(FireBomb);
 
-		Defs.Add(MakeActionDef(FName(TEXT("PoisonBomb")), TEXT("蛇涎毒瓶"),
+		FTCCombatActionDef PoisonBomb = MakeActionDef(FName(TEXT("PoisonBomb")), TEXT("蛇涎毒瓶"),
 			TEXT("投掷毒瓶：6 格射程，1 格半径 AoE。范围内单位 DC 13 体质豁免，失败受 1d4 毒素伤害并中毒 2 轮。"),
-			TEXT("毒"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_PoisonVial")), TEXT("AoE 1d4+中毒")));
+			TEXT("毒"), ETCActionCostType::Action, 0, 6, 1, ETCCombatTargetMode::CellOrAoE, false, false, FName(TEXT("Bomb_PoisonVial")), TEXT("AoE 1d4+中毒"));
+		PoisonBomb.ExecutionKind = ETCAbilityExecutionKind::ThrownAoE;
+		PoisonBomb.AccentColor = FLinearColor(0.48f, 0.82f, 0.32f, 1.f);
+		PoisonBomb.VfxStyle = ETCAbilityVfxStyle::PoisonThrow;
+		SetPayload(PoisonBomb, TEXT("1d4"), TEXT("Damage.Poison"));
+		SetSave(PoisonBomb, TEXT("Ability.Constitution"), ETCSaveDCFormula::Fixed, 13);
+		SetStatus(PoisonBomb, TEXT("Poisoned"), 2, ETCTurnTickPhase::OnTargetTurnEnd, ETCStatusApplyTarget::Target);
+		SetAnim(PoisonBomb, TEXT("Throw"), 1.2f);
+		Add(PoisonBomb);
 
-		Defs.Add(MakeActionDef(FName(TEXT("UsePotion")), TEXT("治疗药水"),
+		FTCCombatActionDef UsePotion = MakeActionDef(FName(TEXT("UsePotion")), TEXT("治疗药水"),
 			TEXT("消耗附赠动作饮用背包中的治疗药水，立即恢复 2d4 + 2 点生命值。"),
-			TEXT("药"), ETCActionCostType::BonusAction, 0, 0, 0, ETCCombatTargetMode::Self, false, true, FName(TEXT("Potion_Healing")), TEXT("治疗 2d4+2")));
+			TEXT("药"), ETCActionCostType::BonusAction, 0, 0, 0, ETCCombatTargetMode::Self, false, true, FName(TEXT("Potion_Healing")), TEXT("治疗 2d4+2"));
+		UsePotion.ExecutionKind = ETCAbilityExecutionKind::SelfHeal;
+		UsePotion.AccentColor = FLinearColor(0.44f, 0.86f, 0.64f, 1.f);
+		UsePotion.VfxStyle = ETCAbilityVfxStyle::Heal;
+		UsePotion.HealDice = DiceFromString(TEXT("2d4+2"));
+		SetAnim(UsePotion, TEXT("CastQuick"), 1.0f);
+		Add(UsePotion);
 
-		Defs.Add(MakeActionDef(FName(TEXT("Dash")), TEXT("疾走"),
+		FTCCombatActionDef Dash = MakeActionDef(FName(TEXT("Dash")), TEXT("疾走"),
 			TEXT("消耗本回合主行动，立即翻倍当前移动力预算（+60 单位 / 30ft）。"),
-			TEXT("奔"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("+30ft 移动")));
+			TEXT("奔"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("+30ft 移动"));
+		Dash.ExecutionKind = ETCAbilityExecutionKind::MovementBoost;
+		Dash.AccentColor = FLinearColor(0.42f, 0.74f, 0.90f, 1.f);
+		Dash.VfxStyle = ETCAbilityVfxStyle::Buff;
+		Dash.MovementBonusUnits = 60;
+		SetAnim(Dash, TEXT("Sprint"), 1.0f);
+		Add(Dash);
 
-		Defs.Add(MakeActionDef(FName(TEXT("Disengage")), TEXT("撤离"),
+		FTCCombatActionDef Disengage = MakeActionDef(FName(TEXT("Disengage")), TEXT("撤离"),
 			TEXT("消耗主行动进入撤离姿态：本回合离开敌人威胁区不会触发借机攻击。"),
-			TEXT("撤"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("免借机攻击")));
+			TEXT("撤"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("免借机攻击"));
+		Disengage.ExecutionKind = ETCAbilityExecutionKind::SelfStatus;
+		Disengage.AccentColor = FLinearColor(0.54f, 0.68f, 0.90f, 1.f);
+		Disengage.VfxStyle = ETCAbilityVfxStyle::Buff;
+		SetStatus(Disengage, TEXT("Disengaged"), 1, ETCTurnTickPhase::OnSourceTurnStart, ETCStatusApplyTarget::Source);
+		SetAnim(Disengage, TEXT("DodgeB"), 1.0f);
+		Add(Disengage);
 
-		Defs.Add(MakeActionDef(FName(TEXT("Dodge")), TEXT("回避"),
+		FTCCombatActionDef Dodge = MakeActionDef(FName(TEXT("Dodge")), TEXT("回避"),
 			TEXT("消耗主行动专注闪避：直到下回合开始前，敌方对你的攻击均处于劣势。"),
-			TEXT("避"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("受击劣势")));
-	}
+			TEXT("避"), ETCActionCostType::Action, 0, 0, 0, ETCCombatTargetMode::Self, false, false, NAME_None, TEXT("受击劣势"));
+		Dodge.ExecutionKind = ETCAbilityExecutionKind::SelfStatus;
+		Dodge.AccentColor = FLinearColor(0.58f, 0.64f, 0.92f, 1.f);
+		Dodge.VfxStyle = ETCAbilityVfxStyle::Buff;
+		SetStatus(Dodge, TEXT("Dodging"), 1, ETCTurnTickPhase::OnSourceTurnStart, ETCStatusApplyTarget::Source);
+		SetAnim(Dodge, TEXT("DodgeF"), 1.0f);
+		Add(Dodge);
+
+		// CSV 优先覆盖内置定义：策划可改数值、动画槽、状态与表现，不需要改回合机分支。
+		TArray<TArray<FString>> Rows;
+		TMap<FString, int32> Header;
+		if (ReadActionCsvRows(Rows, Header))
+		{
+			for (const TArray<FString>& Row : Rows)
+			{
+				const FName AbilityId = FName(*Cell(Row, Header, TEXT("AbilityId")));
+				if (AbilityId.IsNone())
+				{
+					continue;
+				}
+
+				FTCCombatActionDef* Existing = Out.FindByPredicate(
+					[AbilityId](const FTCCombatActionDef& Def) { return Def.AbilityId == AbilityId; });
+				FTCCombatActionDef Parsed;
+				FTCCombatActionDef& Def = Existing ? *Existing : Parsed;
+				Def.AbilityId = AbilityId;
+
+				const FString DisplayName = Cell(Row, Header, TEXT("DisplayName"));
+				if (!DisplayName.IsEmpty()) Def.DisplayName = FText::FromString(DisplayName);
+				const FString ShortDescription = Cell(Row, Header, TEXT("ShortDescription"));
+				if (!ShortDescription.IsEmpty()) Def.ShortDescription = FText::FromString(ShortDescription);
+				const FString IconBadge = Cell(Row, Header, TEXT("IconBadge"));
+				if (!IconBadge.IsEmpty()) Def.IconBadge = IconBadge;
+				const FString ExecutionKind = Cell(Row, Header, TEXT("ExecutionKind"));
+				if (!ExecutionKind.IsEmpty()) Def.ExecutionKind = ParseExecutionKind(ExecutionKind);
+				const FString CostType = Cell(Row, Header, TEXT("CostType"));
+				if (!CostType.IsEmpty()) Def.CostType = ParseCostType(CostType);
+				if (!Cell(Row, Header, TEXT("SpellLevel")).IsEmpty()) Def.SpellLevel = ParseInt(Cell(Row, Header, TEXT("SpellLevel")));
+				if (!Cell(Row, Header, TEXT("RangeCells")).IsEmpty()) Def.RangeCells = ParseInt(Cell(Row, Header, TEXT("RangeCells")));
+				if (!Cell(Row, Header, TEXT("AoERadiusCells")).IsEmpty()) Def.AoERadiusCells = ParseInt(Cell(Row, Header, TEXT("AoERadiusCells")));
+				const FString TargetMode = Cell(Row, Header, TEXT("TargetMode"));
+				if (!TargetMode.IsEmpty()) Def.TargetMode = ParseTargetMode(TargetMode);
+				if (!Cell(Row, Header, TEXT("RangedAttack")).IsEmpty()) Def.bRangedAttack = ParseBool(Cell(Row, Header, TEXT("RangedAttack")));
+				if (!Cell(Row, Header, TEXT("RequiresConcentration")).IsEmpty()) Def.bRequiresConcentration = ParseBool(Cell(Row, Header, TEXT("RequiresConcentration")));
+				if (!Cell(Row, Header, TEXT("AllowOutOfCombat")).IsEmpty()) Def.bAllowOutOfCombat = ParseBool(Cell(Row, Header, TEXT("AllowOutOfCombat")));
+				const FString RequiredItem = Cell(Row, Header, TEXT("RequiredItemId"));
+				if (!RequiredItem.IsEmpty()) Def.RequiredItemId = FName(*RequiredItem);
+				const FString EffectText = Cell(Row, Header, TEXT("DamageOrEffectText"));
+				if (!EffectText.IsEmpty()) Def.DamageOrEffectText = EffectText;
+
+				const FString PayloadDice = Cell(Row, Header, TEXT("PayloadDice"));
+				const FString PayloadDamageType = Cell(Row, Header, TEXT("PayloadDamageType"));
+				if (!PayloadDice.IsEmpty()) Def.PayloadDice = DiceFromString(PayloadDice, TagFromString(PayloadDamageType));
+				const FString HealDice = Cell(Row, Header, TEXT("HealDice"));
+				if (!HealDice.IsEmpty()) Def.HealDice = DiceFromString(HealDice);
+				if (!Cell(Row, Header, TEXT("AddSpellcastingModifier")).IsEmpty()) Def.bAddSpellcastingModifier = ParseBool(Cell(Row, Header, TEXT("AddSpellcastingModifier")));
+				const FString SaveAbility = Cell(Row, Header, TEXT("SaveAbilityTag"));
+				if (!SaveAbility.IsEmpty()) Def.SaveAbilityTag = TagFromString(SaveAbility);
+				const FString SaveDCFormula = Cell(Row, Header, TEXT("SaveDCFormula"));
+				if (!SaveDCFormula.IsEmpty()) Def.SaveDCFormula = ParseDCFormula(SaveDCFormula);
+				const FString SaveDCAbility = Cell(Row, Header, TEXT("SaveDCAbilityTag"));
+				if (!SaveDCAbility.IsEmpty()) Def.SaveDCAbilityTag = TagFromString(SaveDCAbility);
+				if (!Cell(Row, Header, TEXT("FixedSaveDC")).IsEmpty()) Def.FixedSaveDC = ParseInt(Cell(Row, Header, TEXT("FixedSaveDC")));
+				if (!Cell(Row, Header, TEXT("HalfDamageOnSave")).IsEmpty()) Def.bHalfDamageOnSave = ParseBool(Cell(Row, Header, TEXT("HalfDamageOnSave")));
+				const FString AppliedStatus = Cell(Row, Header, TEXT("AppliedStatusId"));
+				if (!AppliedStatus.IsEmpty()) Def.AppliedStatusId = FName(*AppliedStatus);
+				if (!Cell(Row, Header, TEXT("StatusRounds")).IsEmpty()) Def.StatusRounds = ParseInt(Cell(Row, Header, TEXT("StatusRounds")));
+				const FString StatusTickPhase = Cell(Row, Header, TEXT("StatusTickPhase"));
+				if (!StatusTickPhase.IsEmpty()) Def.StatusTickPhase = ParseTickPhase(StatusTickPhase);
+				const FString StatusTarget = Cell(Row, Header, TEXT("StatusTarget"));
+				if (!StatusTarget.IsEmpty()) Def.StatusTarget = ParseStatusTarget(StatusTarget);
+				if (!Cell(Row, Header, TEXT("IgnoreCover")).IsEmpty()) Def.bIgnoreCover = ParseBool(Cell(Row, Header, TEXT("IgnoreCover")));
+				const FString OpposedAttacker = Cell(Row, Header, TEXT("OpposedAttackerSkill"));
+				if (!OpposedAttacker.IsEmpty()) Def.OpposedAttackerSkill = TagFromString(OpposedAttacker);
+				const FString OpposedDefenders = Cell(Row, Header, TEXT("OpposedDefenderSkills"));
+				if (!OpposedDefenders.IsEmpty()) Def.OpposedDefenderSkills = TagList(OpposedDefenders);
+				const FString HitStatus = Cell(Row, Header, TEXT("HitStatusId"));
+				if (!HitStatus.IsEmpty()) Def.HitStatusId = FName(*HitStatus);
+				const FString HitStatusSave = Cell(Row, Header, TEXT("HitStatusSaveAbilityTag"));
+				if (!HitStatusSave.IsEmpty()) Def.HitStatusSaveAbilityTag = TagFromString(HitStatusSave);
+				const FString HitStatusFormula = Cell(Row, Header, TEXT("HitStatusSaveDCFormula"));
+				if (!HitStatusFormula.IsEmpty()) Def.HitStatusSaveDCFormula = ParseDCFormula(HitStatusFormula);
+				const FString HitStatusDCAbility = Cell(Row, Header, TEXT("HitStatusSaveDCAbilityTag"));
+				if (!HitStatusDCAbility.IsEmpty()) Def.HitStatusSaveDCAbilityTag = TagFromString(HitStatusDCAbility);
+				if (!Cell(Row, Header, TEXT("HitStatusFixedSaveDC")).IsEmpty()) Def.HitStatusFixedSaveDC = ParseInt(Cell(Row, Header, TEXT("HitStatusFixedSaveDC")));
+				if (!Cell(Row, Header, TEXT("HitStatusRounds")).IsEmpty()) Def.HitStatusRounds = ParseInt(Cell(Row, Header, TEXT("HitStatusRounds")));
+				const FString HitStatusPhase = Cell(Row, Header, TEXT("HitStatusTickPhase"));
+				if (!HitStatusPhase.IsEmpty()) Def.HitStatusTickPhase = ParseTickPhase(HitStatusPhase);
+				if (!Cell(Row, Header, TEXT("MovementBonusUnits")).IsEmpty()) Def.MovementBonusUnits = ParseInt(Cell(Row, Header, TEXT("MovementBonusUnits")));
+				const FString AnimationSlots = Cell(Row, Header, TEXT("AnimationSlots"));
+				if (!AnimationSlots.IsEmpty()) Def.AnimationSlots = NameList(AnimationSlots);
+				if (!Cell(Row, Header, TEXT("CycleAnimationSlots")).IsEmpty()) Def.bCycleAnimationSlots = ParseBool(Cell(Row, Header, TEXT("CycleAnimationSlots")));
+				if (!Cell(Row, Header, TEXT("LegacyMeleeFallback")).IsEmpty()) Def.bLegacyMeleeFallback = ParseBool(Cell(Row, Header, TEXT("LegacyMeleeFallback")));
+				if (!Cell(Row, Header, TEXT("AnimationRate")).IsEmpty()) Def.AnimationRate = ParseFloat(Cell(Row, Header, TEXT("AnimationRate")), 1.f);
+				const FString VfxStyle = Cell(Row, Header, TEXT("VfxStyle"));
+				if (!VfxStyle.IsEmpty()) Def.VfxStyle = ParseVfxStyle(VfxStyle);
+				const FString AccentColor = Cell(Row, Header, TEXT("AccentColor"));
+				if (!AccentColor.IsEmpty())
+				{
+					Def.AccentColor = FLinearColor(FColor::FromHex(AccentColor));
+				}
+
+				if (!Existing)
+				{
+					Out.Add(MoveTemp(Parsed));
+				}
+			}
+			UE_LOG(LogTemp, Log, TEXT("[Catalog] 战斗动作 CSV 覆盖 %d 条（DT_CombatActions.csv）"), Rows.Num());
+		}
+		return Out;
+	}();
 	return Defs;
 }
 
@@ -120,6 +591,171 @@ const FTCCombatActionDef* UTCCombatActionCatalog::FindActionDef(FName AbilityId)
 		}
 	}
 	return nullptr;
+}
+
+bool UTCCombatActionCatalog::IsMeleeAction(const FTCCombatActionDef& Def)
+{
+	switch (Def.ExecutionKind)
+	{
+	case ETCAbilityExecutionKind::GasAttack:
+		return !Def.bRangedAttack;
+	case ETCAbilityExecutionKind::OpposedSkill:
+		return Def.RangeCells <= 1;
+	case ETCAbilityExecutionKind::Finisher:
+		return true;
+	default:
+		return false;
+	}
+}
+
+UClass* UTCCombatActionCatalog::FindStatusEffectClass(FName StatusId)
+{
+	static const TMap<FName, UClass*> StatusClasses = {
+		{ FName(TEXT("Prone")), UTCGE_Status_Prone::StaticClass() },
+		{ FName(TEXT("Poisoned")), UTCGE_Status_Poisoned::StaticClass() },
+		{ FName(TEXT("Burning")), UTCGE_Status_Burning::StaticClass() },
+		{ FName(TEXT("Bless")), UTCGE_Status_Bless::StaticClass() },
+		{ FName(TEXT("Dodging")), UTCGE_Action_Dodge::StaticClass() },
+		{ FName(TEXT("Disengaged")), UTCGE_Action_Disengage::StaticClass() }
+	};
+	UClass* const* Found = StatusClasses.Find(StatusId);
+	return Found ? *Found : nullptr;
+}
+
+FGameplayTag UTCCombatActionCatalog::FindStatusConditionTag(FName StatusId)
+{
+	static const TMap<FName, FGameplayTag> StatusTags = {
+		{ FName(TEXT("Prone")), TCTags::State::Prone },
+		{ FName(TEXT("Poisoned")), TCTags::State::Poisoned },
+		{ FName(TEXT("Burning")), TCTags::State::Burning },
+		{ FName(TEXT("Bless")), TCTags::State::Bless },
+		{ FName(TEXT("Dodging")), TCTags::State::Dodging },
+		{ FName(TEXT("Disengaged")), TCTags::State::Disengaged }
+	};
+	const FGameplayTag* Found = StatusTags.Find(StatusId);
+	return Found ? *Found : FGameplayTag();
+}
+
+FText UTCCombatActionCatalog::GetStatusDisplayName(FName StatusId)
+{
+	static const TMap<FName, FText> StatusNames = {
+		{ FName(TEXT("Prone")), NSLOCTEXT("TC", "StatusProne", "倒地") },
+		{ FName(TEXT("Poisoned")), NSLOCTEXT("TC", "StatusPoisoned", "中毒") },
+		{ FName(TEXT("Burning")), NSLOCTEXT("TC", "StatusBurning", "燃烧") },
+		{ FName(TEXT("Bless")), NSLOCTEXT("TC", "StatusBless", "祝福") },
+		{ FName(TEXT("Dodging")), NSLOCTEXT("TC", "StatusDodging", "回避") },
+		{ FName(TEXT("Disengaged")), NSLOCTEXT("TC", "StatusDisengaged", "撤离") },
+		{ FName(TEXT("Blinded")), NSLOCTEXT("TC", "StatusBlinded", "目盲") },
+		{ FName(TEXT("Stunned")), NSLOCTEXT("TC", "StatusStunned", "震慑") },
+		{ FName(TEXT("Concentration")), NSLOCTEXT("TC", "StatusConcentration", "专注") }
+	};
+	const FText* Found = StatusNames.Find(StatusId);
+	return Found ? *Found : FText::FromName(StatusId);
+}
+
+FText UTCCombatActionCatalog::GetStatusDescription(FName StatusId)
+{
+	static const TMap<FName, FText> StatusDescriptions = {
+		{ FName(TEXT("Prone")), NSLOCTEXT("TC", "StatusDescProne", "倒地（近战受击有优势，自身攻击劣势）") },
+		{ FName(TEXT("Poisoned")), NSLOCTEXT("TC", "StatusDescPoisoned", "中毒（攻击与属性检定劣势）") },
+		{ FName(TEXT("Burning")), NSLOCTEXT("TC", "StatusDescBurning", "燃烧（回合开始受到 1d4 火焰伤害）") },
+		{ FName(TEXT("Bless")), NSLOCTEXT("TC", "StatusDescBless", "祝福术（攻击检定 +1d4）") },
+		{ FName(TEXT("Dodging")), NSLOCTEXT("TC", "StatusDescDodging", "回避姿态（受击时攻击方劣势）") },
+		{ FName(TEXT("Disengaged")), NSLOCTEXT("TC", "StatusDescDisengaged", "撤离姿态（移动不触发借机攻击）") },
+		{ FName(TEXT("Blinded")), NSLOCTEXT("TC", "StatusDescBlinded", "目盲（攻击与依赖视觉的检定劣势）") },
+		{ FName(TEXT("Stunned")), NSLOCTEXT("TC", "StatusDescStunned", "震慑（无法行动）") },
+		{ FName(TEXT("Concentration")), NSLOCTEXT("TC", "StatusDescConcentration", "专注中（受伤需体质豁免维持）") }
+	};
+	const FText* Found = StatusDescriptions.Find(StatusId);
+	return Found ? *Found : GetStatusDisplayName(StatusId);
+}
+
+int32 UTCCombatActionCatalog::ResolveSaveDC(
+	const UTCAbilitySystemComponent* SourceASC,
+	FGameplayTag AbilityTag,
+	ETCSaveDCFormula Formula,
+	int32 FixedDC)
+{
+	switch (Formula)
+	{
+	case ETCSaveDCFormula::Fixed:
+		return FMath::Max(1, FixedDC);
+	case ETCSaveDCFormula::Strength:
+	{
+		const int32 Prof = SourceASC
+			? FMath::RoundToInt(SourceASC->GetNumericAttribute(UTCAttributeSet::GetProficiencyBonusAttribute()))
+			: 2;
+		const int32 StrMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, TCTags::Ability::Strength);
+		return 8 + Prof + StrMod;
+	}
+	case ETCSaveDCFormula::Spellcasting:
+	default:
+	{
+		const int32 Prof = SourceASC
+			? FMath::RoundToInt(SourceASC->GetNumericAttribute(UTCAttributeSet::GetProficiencyBonusAttribute()))
+			: 2;
+		const FGameplayTag CastAbility = AbilityTag.IsValid() ? AbilityTag : TCTags::Ability::Wisdom;
+		const int32 CastMod = UTCRuleResolver::GetAbilityModifierFromASC(SourceASC, CastAbility);
+		return 8 + Prof + CastMod;
+	}
+	}
+}
+
+bool UTCCombatActionCatalog::ApplyActionStatus(
+	UTCAbilitySystemComponent* SourceASC,
+	UTCAbilitySystemComponent* TargetASC,
+	const FTCEntityId& SourceId,
+	const FTCEntityId& TargetId,
+	FName StatusId,
+	int32 Rounds,
+	ETCTurnTickPhase TickPhase,
+	bool bConcentration)
+{
+	if (!SourceASC || !TargetASC || StatusId.IsNone())
+	{
+		return false;
+	}
+
+	UClass* EffectClass = FindStatusEffectClass(StatusId);
+	UGameplayEffect* Effect = EffectClass ? EffectClass->GetDefaultObject<UGameplayEffect>() : nullptr;
+	if (!Effect)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[Catalog] 状态 %s 没有可用的 Infinite GE"), *StatusId.ToString());
+		return false;
+	}
+
+	const FGameplayEffectContextHandle Context = SourceASC->MakeEffectContext();
+	const FActiveGameplayEffectHandle Handle = SourceASC->ApplyGameplayEffectToTarget(Effect, TargetASC, 1.f, Context);
+	if (!Handle.IsValid())
+	{
+		return false;
+	}
+
+	FTCTurnEffectSpec Spec;
+	Spec.InstanceId = FGuid::NewGuid();
+	Spec.StatusId = StatusId;
+	Spec.ConditionTag = FindStatusConditionTag(StatusId);
+	Spec.SourceId = SourceId;
+	Spec.TargetId = TargetId;
+	Spec.RemainingRounds = FMath::Max(1, Rounds);
+	Spec.TickPhase = TickPhase;
+	Spec.bIsConcentration = bConcentration;
+	TargetASC->RegisterTurnEffect(Spec, Handle);
+
+	if (UWorld* World = TargetASC->GetWorld())
+	{
+		if (UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
+		{
+			FTCWorldEvent StatusEvent;
+			StatusEvent.EventTag = TCTags::WorldEvent::StatusChanged;
+			StatusEvent.InstigatorId = SourceId;
+			StatusEvent.TargetId = TargetId;
+			StatusEvent.PayloadName = StatusId;
+			StatusEvent.PayloadInt = 1;
+			Ledger->EmitWorldEvent(StatusEvent);
+		}
+	}
+	return true;
 }
 
 TArray<FTCCombatActionDef> UTCCombatActionCatalog::GetActionsForEntity(const UObject* WorldContext, const FTCEntityId& EntityId)
@@ -190,6 +826,31 @@ TArray<FTCCombatActionDef> UTCCombatActionCatalog::GetActionsForEntity(const UOb
 	return Result;
 }
 
+FName UTCCombatActionCatalog::GetDefaultAttackActionId(
+	const UObject* WorldContext,
+	const FTCEntityId& EntityId,
+	bool bPreferRanged)
+{
+	const TArray<FTCCombatActionDef> Actions = GetActionsForEntity(WorldContext, EntityId);
+	const FTCCombatActionDef* FirstAttack = nullptr;
+	for (const FTCCombatActionDef& Def : Actions)
+	{
+		if (Def.ExecutionKind != ETCAbilityExecutionKind::GasAttack)
+		{
+			continue;
+		}
+		if (!FirstAttack)
+		{
+			FirstAttack = &Def;
+		}
+		if (Def.bRangedAttack == bPreferRanged)
+		{
+			return Def.AbilityId;
+		}
+	}
+	return FirstAttack ? FirstAttack->AbilityId : NAME_None;
+}
+
 FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 	const UObject* WorldContext,
 	const FTCEntityId& AttackerId,
@@ -203,7 +864,8 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 	const UTCAbilitySystemComponent* SourceASC = Registry ? Registry->FindAbilitySystem(AttackerId) : nullptr;
 	const UTCAbilitySystemComponent* TargetASC = Registry ? Registry->FindAbilitySystem(TargetId) : nullptr;
 
-	const bool bRequestRanged = (AbilityId == FName(TEXT("RangedAttack")));
+	const FTCCombatActionDef* ActionDef = FindActionDef(AbilityId);
+	const bool bRequestRanged = ActionDef ? ActionDef->bRangedAttack : false;
 	bool bFinesse = false;
 	bool bRanged = false;
 	int32 RangeCells = 1;
@@ -264,6 +926,46 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvSelf", "自身减益(中毒/目盲/倒地)"), 0);
 			B.bGrantsDisadvantage = true;
 			Out.Modifiers.Add(B);
+		}
+	}
+
+	// 5e：远程攻击在近身（1 格内有敌对存活单位）时投劣势。贴身放冷箭要付出代价，
+	// 也让"远程单位被近战缠住"有真实战术后果（预测与结算共用本公式，口径一致）。
+	if (bRanged && World && Registry)
+	{
+		if (const AActor* SelfActor = Registry->FindCharacter(AttackerId))
+		{
+			if (const ITCCombatant* SelfCombatant = Cast<ITCCombatant>(SelfActor))
+			{
+				const FGameplayTag SelfFaction = SelfCombatant->GetFactionTag();
+				const FVector SelfLoc = SelfActor->GetActorLocation();
+				const float EngageRadius = TCGridConstants::CellSizeCm * 1.4f;
+				for (const FTCEntityId& OtherId : Registry->GetAllEntityIds())
+				{
+					if (OtherId == AttackerId)
+					{
+						continue;
+					}
+					const AActor* OtherActor = Registry->FindCharacter(OtherId);
+					const ITCCombatant* OtherCombatant = Cast<ITCCombatant>(OtherActor);
+					if (!OtherActor || !OtherCombatant || !OtherCombatant->IsCombatAlive())
+					{
+						continue;
+					}
+					if (OtherCombatant->GetFactionTag() == SelfFaction)
+					{
+						continue;
+					}
+					if (FVector::Dist2D(SelfLoc, OtherActor->GetActorLocation()) <= EngageRadius)
+					{
+						bDisadv = true;
+						FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvRangedMelee", "近身远程劣势（敌人贴身）"), 0);
+						B.bGrantsDisadvantage = true;
+						Out.Modifiers.Add(B);
+						break;
+					}
+				}
+			}
 		}
 	}
 

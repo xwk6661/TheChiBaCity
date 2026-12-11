@@ -18,6 +18,18 @@ enum class ETCAdvantageMode : uint8
 	Disadvantage UMETA(DisplayName = "Disadvantage")
 };
 
+UENUM(BlueprintType)
+enum class ETCDeathSaveResult : uint8
+{
+	None UMETA(DisplayName = "None"),
+	Failure UMETA(DisplayName = "Failure"),
+	CriticalFailure UMETA(DisplayName = "Critical Failure"),
+	Success UMETA(DisplayName = "Success"),
+	Stabilized UMETA(DisplayName = "Stabilized"),
+	Revived UMETA(DisplayName = "Revived"),
+	Dead UMETA(DisplayName = "Dead")
+};
+
 /** 3D 掩体分级 */
 UENUM(BlueprintType)
 enum class ETCCoverLevel : uint8
@@ -494,6 +506,13 @@ struct TCCORE_API FTCDialogueChoiceVM
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	FName SkillId;
 
+	/** 技能人格名（如「读心」「分寸」）与人格色；非技能选项为空 / 金色。 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FString VoiceName;
+
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FLinearColor PersonalityColor = FLinearColor(0.870f, 0.690f, 0.290f, 1.f);
+
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 DC = 0;
 
@@ -525,6 +544,10 @@ struct TCCORE_API FTCWorldEvent
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	FName PayloadName;
+
+	/** 事件附加标识：QuestAdvanced 时 = 刚完成的阶段 ID（用于按阶段去重发奖）。 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	FName PayloadDetail;
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 PayloadInt = 0;
@@ -668,6 +691,56 @@ enum class ETCCombatTargetMode : uint8
 	CellOrAoE UMETA(DisplayName = "Cell or AoE")
 };
 
+/** 数据驱动战斗动作的通用结算族：新增同类动作只改表，不再在回合机里加分支 */
+UENUM(BlueprintType)
+enum class ETCAbilityExecutionKind : uint8
+{
+	GasAttack UMETA(DisplayName = "GAS Attack"),
+	OpposedSkill UMETA(DisplayName = "Opposed Skill"),
+	SavingThrowDamage UMETA(DisplayName = "Saving Throw Damage"),
+	Heal UMETA(DisplayName = "Heal"),
+	PartyStatus UMETA(DisplayName = "Party Status"),
+	ThrownAoE UMETA(DisplayName = "Thrown AoE"),
+	SelfHeal UMETA(DisplayName = "Self Heal"),
+	SelfStatus UMETA(DisplayName = "Self Status"),
+	MovementBoost UMETA(DisplayName = "Movement Boost"),
+	Finisher UMETA(DisplayName = "Finisher")
+};
+
+/** 豁免 DC 公式：固定值 / 施法属性 / 力量（武技） */
+UENUM(BlueprintType)
+enum class ETCSaveDCFormula : uint8
+{
+	Fixed UMETA(DisplayName = "Fixed"),
+	Spellcasting UMETA(DisplayName = "Spellcasting"),
+	Strength UMETA(DisplayName = "Strength")
+};
+
+/** 状态挂载对象 */
+UENUM(BlueprintType)
+enum class ETCStatusApplyTarget : uint8
+{
+	None UMETA(DisplayName = "None"),
+	Source UMETA(DisplayName = "Source"),
+	Target UMETA(DisplayName = "Target"),
+	Party UMETA(DisplayName = "Party")
+};
+
+/** 表现层效果族：仍由统一 VFX 入口播放，动作数据只声明用哪一族 */
+UENUM(BlueprintType)
+enum class ETCAbilityVfxStyle : uint8
+{
+	None UMETA(DisplayName = "None"),
+	Impact UMETA(DisplayName = "Impact"),
+	RangedBolt UMETA(DisplayName = "Ranged Bolt"),
+	FireThrow UMETA(DisplayName = "Fire Throw"),
+	PoisonThrow UMETA(DisplayName = "Poison Throw"),
+	Radiant UMETA(DisplayName = "Radiant"),
+	Heal UMETA(DisplayName = "Heal"),
+	Buff UMETA(DisplayName = "Buff"),
+	Shove UMETA(DisplayName = "Shove")
+};
+
 /** 战斗热键栏动作定义（纯数据，供 TurnManager 校验与 UI 渲染共用） */
 USTRUCT(BlueprintType)
 struct TCCORE_API FTCCombatActionDef
@@ -698,6 +771,10 @@ struct TCCORE_API FTCCombatActionDef
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 AoERadiusCells = 0;
 
+	/** 攻击公式是否按远程武器结算（攻击属性、近身劣势、远程掩体统一读取此字段） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bRangedAttack = false;
+
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	ETCCombatTargetMode TargetMode = ETCCombatTargetMode::Hostile;
 
@@ -712,6 +789,101 @@ struct TCCORE_API FTCCombatActionDef
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	FString DamageOrEffectText;
+
+	// ---- 数据驱动结算（新动作优先改 DT_CombatActions.csv，代码只处理通用效果族）----
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCAbilityExecutionKind ExecutionKind = ETCAbilityExecutionKind::GasAttack;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FTCDiceExpr PayloadDice;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FTCDiceExpr HealDice;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bAddSpellcastingModifier = false;
+
+	/** 目标豁免属性（SavingThrowDamage / ThrownAoE / 命中附加状态） */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FGameplayTag SaveAbilityTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCSaveDCFormula SaveDCFormula = ETCSaveDCFormula::Spellcasting;
+
+	/** Spellcasting 公式使用的施法属性；空时回退感知 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FGameplayTag SaveDCAbilityTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	int32 FixedSaveDC = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bHalfDamageOnSave = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FName AppliedStatusId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	int32 StatusRounds = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCTurnTickPhase StatusTickPhase = ETCTurnTickPhase::OnTargetTurnEnd;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCStatusApplyTarget StatusTarget = ETCStatusApplyTarget::Target;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bIgnoreCover = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FGameplayTag OpposedAttackerSkill;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	TArray<FGameplayTag> OpposedDefenderSkills;
+
+	// ---- 命中后附加状态（GAS 攻击能力统一消费）----
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FName HitStatusId;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FGameplayTag HitStatusSaveAbilityTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCSaveDCFormula HitStatusSaveDCFormula = ETCSaveDCFormula::Strength;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FGameplayTag HitStatusSaveDCAbilityTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	int32 HitStatusFixedSaveDC = 10;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	int32 HitStatusRounds = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCTurnTickPhase HitStatusTickPhase = ETCTurnTickPhase::OnTargetTurnEnd;
+
+	// ---- 表现 / UI ----
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	int32 MovementBonusUnits = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	TArray<FName> AnimationSlots;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bCycleAnimationSlots = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	bool bLegacyMeleeFallback = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	float AnimationRate = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	ETCAbilityVfxStyle VfxStyle = ETCAbilityVfxStyle::None;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TC")
+	FLinearColor AccentColor = FLinearColor(0.72f, 0.55f, 0.19f, 1.f);
 };
 
 /** 战斗悬停战术预览（只读快照：目标命中/掩体/高地 OR 路径/借机警告） */
@@ -756,6 +928,14 @@ struct TCCORE_API FTCCombatHoverPreview
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	ETCAdvantageMode AdvantageMode = ETCAdvantageMode::Normal;
+
+	/** 是否为「豁免类」效果（圣火术 / 炸弹等）：此时 HitChancePct 表示目标豁免失败率，而非攻击命中率。 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	bool bIsSavingThrow = false;
+
+	/** 豁免 DC（0 = 无固定豁免，如纯 AoE 投掷，UI 显示「范围效果」）。 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC")
+	int32 SaveDC = 0;
 
 	UPROPERTY(BlueprintReadOnly, Category = "TC")
 	int32 HitChancePct = 0;

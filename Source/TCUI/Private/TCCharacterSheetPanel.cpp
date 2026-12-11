@@ -165,6 +165,24 @@ void STCCharacterSheetPanel::Construct(const FArguments& InArgs)
 					.ColorAndOpacity(FSlateColor(Palette::TextDim))
 					.Font(Font(10, false, 50))
 				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+					[
+						MakeHPBar(View.XPIntoLevel, View.XPIntoLevel + View.XPToNextLevel,
+							Palette::Gold, 150.f, 4.f)
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.f, 0.f, 0.f, 0.f))
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(View.XPToNextLevel > 0
+							? FString::Printf(TEXT("XP %d/%d"), View.XPIntoLevel, View.XPIntoLevel + View.XPToNextLevel)
+							: TEXT("满级")))
+						.ColorAndOpacity(FSlateColor(Palette::GoldTitle.CopyWithNewOpacity(0.75f)))
+						.Font(Font(9, false, 30))
+					]
+				]
 			]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.f, 12.f, 0.f, 0.f))
@@ -296,6 +314,10 @@ void STCCharacterSheetPanel::Construct(const FArguments& InArgs)
 		ActionRows->AddSlot().AutoHeight()
 		[
 			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 7.f, 0.f))
+			[
+				MakeIconBadge(Action.IconBadge, Action.AccentColor, 20.f, false)
+			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.f, 0.f, 8.f, 0.f))
 			[
 				MakePill(CostText, Action.SpellLevel > 0 ? Palette::Arcane : Palette::MutedBorder,

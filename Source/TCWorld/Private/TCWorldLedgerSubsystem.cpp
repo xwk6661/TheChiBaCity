@@ -437,7 +437,7 @@ bool UTCWorldLedgerSubsystem::HasCorpse(const FTCEntityId& EntityId) const
 	return Corpses.Contains(EntityId);
 }
 
-void UTCWorldLedgerSubsystem::AdvanceQuestStage(FName QuestId, FName StageId)
+void UTCWorldLedgerSubsystem::AdvanceQuestStage(FName QuestId, FName StageId, int32 CompletedStageRewardXP, FName CompletedStageId)
 {
 	if (QuestId.IsNone())
 	{
@@ -449,6 +449,8 @@ void UTCWorldLedgerSubsystem::AdvanceQuestStage(FName QuestId, FName StageId)
 	FTCWorldEvent Event;
 	Event.EventTag = TCTags::WorldEvent::QuestAdvanced;
 	Event.PayloadName = QuestId;
+	Event.PayloadInt = FMath::Max(0, CompletedStageRewardXP);
+	Event.PayloadDetail = CompletedStageId;
 	EmitWorldEvent(Event);
 }
 

@@ -63,6 +63,8 @@ namespace TCUIStyle
 
 	FString FormatEntityDisplayName(const FTCEntityId& Id);
 	FString GetEntityBadgeChar(const FTCEntityId& Id);
+	/** 对话说话人徽标：NPC 用自身身份字，玩家台词回落到决策者职业徽标。 */
+	FString GetDialogueSpeakerBadgeChar(const FText& SpeakerName, const FTCEntityId& DecisionOwner);
 	FString FormatSpeakerName(const FText& SpeakerName);
 	FString FormatSkillName(const FString& SkillTagName);
 	FString FormatCoverName(ETCCoverLevel Cover);
@@ -82,6 +84,13 @@ namespace TCUIStyle
 
 	/** 按键提示小方块（[1]、[Space] 这种），比纯文字更容易扫到 */
 	TSharedRef<SWidget> MakeKeycap(const FString& Key, bool bHighlighted = false);
+
+	/** 动作/物品徽标：单字方牌，边框与字色取动作强调色；高亮时切暖金 */
+	TSharedRef<SWidget> MakeIconBadge(
+		const FString& Glyph,
+		const FLinearColor& Accent,
+		float SizePx = 24.f,
+		bool bHighlighted = false);
 
 	/** 分区标题：小号大写感 + 右侧发丝线延伸 + 可选尾注 */
 	TSharedRef<SWidget> MakeSectionLabel(const FString& Label, const FString& Trailing = FString());

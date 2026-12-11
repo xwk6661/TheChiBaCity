@@ -199,16 +199,17 @@ void STCPauseMenuPanel::Construct(const FArguments& InArgs)
 
 	// ── 右栏：继续 + 速查 + 退出 ─────────────────────────────
 	TSharedRef<SVerticalBox> HelpLines = SNew(SVerticalBox);
-	const TCHAR* Help[7] = {
+	const TCHAR* Help[8] = {
 		TEXT("左键地面：寻路 / 战中沿格移动"),
 		TEXT("左键敌人：接近并攻击    右键敌人：观察单位"),
 		TEXT("1–0：选择战斗技能后左键目标施放"),
 		TEXT("Space：结束回合 / 继续对话    E：交互（1 格内）    C：潜行"),
 		TEXT("Tab 切人    F 回中    WASD / Q / R / 中键：相机"),
 		TEXT("I 背包    K 角色档案    J 任务日志"),
+		TEXT("G 短休    H 长休（探索态，休整回满资源）"),
 		TEXT("战斗中无法存档；读档会先结束当前战斗")
 	};
-	for (int32 Index = 0; Index < 7; ++Index)
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Help); ++Index)
 	{
 		HelpLines->AddSlot().AutoHeight().Padding(FMargin(0.f, 0.f, 0.f, 5.f))
 		[

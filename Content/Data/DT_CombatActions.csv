@@ -1,0 +1,16 @@
+AbilityId,DisplayName,ShortDescription,IconBadge,ExecutionKind,CostType,SpellLevel,RangeCells,AoERadiusCells,TargetMode,RangedAttack,RequiresConcentration,AllowOutOfCombat,RequiredItemId,DamageOrEffectText,PayloadDice,PayloadDamageType,HealDice,AddSpellcastingModifier,SaveAbilityTag,SaveDCFormula,SaveDCAbilityTag,FixedSaveDC,HalfDamageOnSave,AppliedStatusId,StatusRounds,StatusTickPhase,StatusTarget,IgnoreCover,OpposedAttackerSkill,OpposedDefenderSkills,HitStatusId,HitStatusSaveAbilityTag,HitStatusSaveDCFormula,HitStatusSaveDCAbilityTag,HitStatusFixedSaveDC,HitStatusRounds,HitStatusTickPhase,MovementBonusUnits,AnimationSlots,CycleAnimationSlots,LegacyMeleeFallback,AnimationRate,VfxStyle,AccentColor
+Attack,近战攻击,使用主手武器攻击邻近敌人并享受力量或灵巧修正。,斩,GasAttack,Action,,1,,Hostile,,,,,1d8+修正,,,,,,,,,,,,,,,,,,,,,,,,,Melee1|Melee2|Melee3,1,1,1.15,Impact,C7944D
+RangedAttack,远程射击,使用轻型手弩远距离射击并受掩体与高地影响。,弩,GasAttack,Action,,8,,Hostile,1,,,,1d8+敏 穿刺,,,,,,,,,,,,,,,,,,,,,,,,,Ranged,,,2.1,RangedBolt,66ADD6
+PowerStrike,震荡猛击,全力一击并迫使目标进行体质豁免。,震,GasAttack,Action,,1,,Hostile,,,,,武器伤+倒地,,,,,,,,,,,,,,,,,Prone,Ability.Constitution,Strength,,,1,targetturnend,,Heavy,,,1.1,Shove,DB7A52
+CoupDeGrace,终结一击,对相邻且濒死的倒地目标补刀。,终,Finisher,Action,,1,,Hostile,,,,,补刀,,,,,,,,,,,,,,,,,,,,,,,,,Melee3,,,1,Impact,D13333
+Shove,战术推撞,消耗附赠动作进行运动对抗并击倒邻近敌人。,推,OpposedSkill,BonusAction,,1,,Hostile,,,,,击倒 1 轮,,,,,,,,,,Prone,1,targetturnend,Target,,Skill.Athletics,Skill.Athletics|Skill.Acrobatics,,,,,,,,,Shove,,,1,Shove,E0B357
+SacredFlame,圣火术,降下光耀烈焰并让目标进行敏捷豁免。,圣,SavingThrowDamage,Action,,8,,Hostile,,,,,1d8 光耀,1d8,Damage.Radiant,,,Ability.Dexterity,Spellcasting,Ability.Wisdom,10,,,,,,1,,,,,,,,,,,Cast,,,1.4,Radiant,FADB6B
+CureWounds,疗伤术,触摸恢复邻近友方或自身生命值。,疗,Heal,Action,1,1,,Ally,,,1,,治疗 1d8+感,,,1d8,1,,,,,,,,,,,,,,,,,,,,,CastQuick,,,1.1,Heal,61D68F
+HealingWord,治愈真言,远程低语治疗八格内友方生命值。,愈,Heal,BonusAction,1,8,,Ally,,,1,,治疗 1d4+感,,,1d4,1,,,,,,,,,,,,,,,,,,,,,CastQuick,,,1.1,Heal,70E0A8
+Bless,祝福术,赐福友方并让攻击检定额外加一骰。,福,PartyStatus,Action,1,8,,Ally,,1,,,命中 +1d4,,,,,,,,,,Bless,3,sourceturnstart,Party,,,,,,,,,,,,CastLong,,,1.7,Buff,EBC75C
+FireBomb,烈火瓶,投掷炼金烈火瓶并在落点引燃。,火,ThrownAoE,Action,,6,1,CellOrAoE,,,,Bomb_AlchemistFire,AoE 1d6+燃烧,1d6,Damage.Fire,,,,,,,,Burning,2,targetturnstart,Target,,,,,,,,,,,,Throw,,,1.2,FireThrow,F06B2E
+PoisonBomb,蛇涎毒瓶,投掷毒瓶并让范围内单位进行体质豁免。,毒,ThrownAoE,Action,,6,1,CellOrAoE,,,,Bomb_PoisonVial,AoE 1d4+中毒,1d4,Damage.Poison,,,Ability.Constitution,Fixed,,13,,Poisoned,2,targetturnend,Target,,,,,,,,,,,,Throw,,,1.2,PoisonThrow,7AD152
+UsePotion,治疗药水,消耗附赠动作饮用背包中的治疗药水。,药,SelfHeal,BonusAction,,,,Self,,,1,Potion_Healing,治疗 2d4+2,,,2d4+2,,,,,,,,,,,,,,,,,,,,,,CastQuick,,,1,Heal,70DCA3
+Dash,疾走,消耗主行动并立即翻倍当前移动力预算。,奔,MovementBoost,Action,,,,Self,,,,,+30ft 移动,,,,,,,,,,,,,,,,,,,,,,,,60,Sprint,,,1,Buff,6BBCE6
+Disengage,撤离,进入撤离姿态并避免本回合触发借机攻击。,撤,SelfStatus,Action,,,,Self,,,,,免借机攻击,,,,,,,,,,Disengaged,1,sourceturnstart,Source,,,,,,,,,,,,DodgeB,,,1,Buff,8AAEE6
+Dodge,回避,专注闪避并让敌方攻击处于劣势。,避,SelfStatus,Action,,,,Self,,,,,受击劣势,,,,,,,,,,Dodging,1,sourceturnstart,Source,,,,,,,,,,,,DodgeF,,,1,Buff,94A3EB

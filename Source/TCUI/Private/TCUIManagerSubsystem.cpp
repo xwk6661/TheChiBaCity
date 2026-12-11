@@ -15,6 +15,7 @@
 #include "TCAbilitySystemComponent.h"
 #include "TCCombatActionCatalog.h"
 #include "TCItemCatalog.h"
+#include "TCProgressionSubsystem.h"
 #include "TCDataAssets.h"
 #include "TCRuleResolver.h"
 #include "TCDnDRuleLibrary.h"
@@ -94,14 +95,7 @@ namespace
 
 	FString FormatConditionStatusId(FName StatusId)
 	{
-		const FString S = StatusId.ToString();
-		if (S == TEXT("Bless")) return TEXT("祝福术（攻击检定 +1d4）");
-		if (S == TEXT("Burning")) return TEXT("燃烧（回合开始受到 1d4 火焰伤害）");
-		if (S == TEXT("Prone")) return TEXT("倒地（近战受击有优势，自身攻击劣势）");
-		if (S == TEXT("Poisoned")) return TEXT("中毒（攻击与属性检定劣势）");
-		if (S == TEXT("Dodging")) return TEXT("回避姿态（受击时攻击方劣势）");
-		if (S == TEXT("Disengaged")) return TEXT("撤离姿态（移动不触发借机攻击）");
-		return S;
+		return UTCCombatActionCatalog::GetStatusDescription(StatusId).ToString();
 	}
 }
 
@@ -251,6 +245,11 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	else if (Event.EventTag == TCTags::WorldEvent::CombatEnded)
 	{
 		LastCombatOutcome = Event.PayloadInt;
+		if (Event.PayloadInt == 0)
+		{
+			// 战斗非胜利结束：只有在小队确实全灭时才弹失败结算，避免把中止的战斗误判为败北
+			MaybeOpenDefeat();
+		}
 	}
 
 	const FString SrcName = TCUIStyle::FormatEntityDisplayName(Event.InstigatorId);
@@ -312,6 +311,30 @@ void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
 	else if (Event.EventTag == TCTags::WorldEvent::SaveLoaded)
 	{
 		Entry = TEXT("[读档] 进度已恢复");
+		// 读档后清掉上一场的胜负横幅，并关掉可能残留的失败卡（读档即放弃上次全灭）
+		LastCombatOutcome = -1;
+		if (IsModalOpen(ETCModalType::Defeat))
+		{
+			CloseModal(ETCModalType::Defeat);
+		}
+	}
+	else if (Event.EventTag == TCTags::WorldEvent::LevelUp)
+	{
+		Entry = FString::Printf(TEXT("[成长] 小队升至 Lv.%d：生命上限、熟练加值与法术位已提升"), Event.PayloadInt);
+		PushToast(FText::FromString(FString::Printf(TEXT("等级提升 · Lv.%d"), Event.PayloadInt)),
+			TCUIStyle::Palette::GoldTitle, 4.0f);
+	}
+	else if (Event.EventTag == TCTags::WorldEvent::ShortRest)
+	{
+		Entry = FString::Printf(TEXT("[休整] 小队短休，恢复 %d 点生命并回满一环法术位"), Event.PayloadInt);
+		PushToast(FText::FromString(FString::Printf(TEXT("短休完成 · 恢复 %d 生命"), Event.PayloadInt)),
+			TCUIStyle::Palette::Success, 3.2f);
+	}
+	else if (Event.EventTag == TCTags::WorldEvent::LongRest)
+	{
+		Entry = FString::Printf(TEXT("[长休] 小队在背风处扎营，恢复 %d 点生命，短休次数已重置"), Event.PayloadInt);
+		PushToast(FText::FromString(TEXT("长休完成 · 全队回满")),
+			TCUIStyle::Palette::GoldTitle, 3.6f);
 	}
 	else
 	{
@@ -396,6 +419,42 @@ void UTCUIManagerSubsystem::HandleReactionPrompt(bool bOpened, FText MoverName, 
 	}
 
 	(void)ReactorCount;
+}
+
+void UTCUIManagerSubsystem::RequestShortRest()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UTCProgressionSubsystem* Progression = World->GetSubsystem<UTCProgressionSubsystem>())
+		{
+			FText Reason;
+			if (!Progression->CanShortRest(Reason))
+			{
+				PushToast(Reason, TCUIStyle::Palette::Danger, 2.4f);
+				return;
+			}
+		}
+	}
+
+	OnShortRestRequested.Broadcast();
+}
+
+void UTCUIManagerSubsystem::RequestLongRest()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		if (const UTCProgressionSubsystem* Progression = World->GetSubsystem<UTCProgressionSubsystem>())
+		{
+			FText Reason;
+			if (!Progression->CanLongRest(Reason))
+			{
+				PushToast(Reason, TCUIStyle::Palette::Danger, 2.4f);
+				return;
+			}
+		}
+	}
+
+	OnLongRestRequested.Broadcast();
 }
 
 void UTCUIManagerSubsystem::SelectVerbOption(int32 OptionIndex)
@@ -491,6 +550,12 @@ void UTCUIManagerSubsystem::HandleEscapePressed()
 		return;
 	}
 
+	// 全灭结算卡是"游戏结束"级阻塞：只能用读档 / 重开按钮离开，避免 Esc 误关后卡死在探索态
+	if (Top == ETCModalType::Defeat)
+	{
+		return;
+	}
+
 	if (Top != ETCModalType::None)
 	{
 		CloseModal(Top);
@@ -521,7 +586,15 @@ void UTCUIManagerSubsystem::SetAttackTargetingMode(bool bEnabled)
 	}
 	else if (bEnabled && SelectedCombatAbilityId.IsNone())
 	{
-		SelectedCombatAbilityId = FName(TEXT("Attack"));
+		const FTCCombatHUDView View = BuildCombatHUDView();
+		const UTCCharacterRegistrySubsystem* Registry = GetWorld()
+			? GetWorld()->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+		const UTCAbilitySystemComponent* ActiveASC = Registry
+			? Registry->FindAbilitySystem(View.ActiveEntity) : nullptr;
+		const bool bPreferRanged = ActiveASC
+			&& ActiveASC->HasMatchingGameplayTag(TCTags::Combat::Ranged);
+		SelectedCombatAbilityId = UTCCombatActionCatalog::GetDefaultAttackActionId(
+			this, View.ActiveEntity, bPreferRanged);
 		RefreshHUD();
 	}
 }
@@ -858,7 +931,17 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 
 	const UTCTurnManagerSubsystem* TurnManager = World->GetSubsystem<UTCTurnManagerSubsystem>();
 	const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	const UTCProgressionSubsystem* Progression = World->GetSubsystem<UTCProgressionSubsystem>();
 	const bool bInCombat = TurnManager && TurnManager->IsInCombat();
+
+	if (Progression)
+	{
+		View.PartyLevel = Progression->GetLevel();
+		View.PartyXPIntoLevel = Progression->GetXPIntoLevel();
+		View.PartyXPToNextLevel = Progression->GetXPToNextLevel();
+		View.ShortRestCharges = Progression->GetShortRestCharges();
+		View.MaxShortRestCharges = UTCProgressionSubsystem::MaxShortRestCharges;
+	}
 
 	if (const UTCWorldLedgerSubsystem* Ledger = World->GetSubsystem<UTCWorldLedgerSubsystem>())
 	{
@@ -993,6 +1076,12 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 			Info.PlayerIndex = Combatant->GetAssignedPlayerIndex();
 			Info.DisplayName = Profile.DisplayName;
 			Info.ClassName = Profile.ClassName;
+			Info.Level = Progression ? Progression->GetLevelForEntity(Id) : 1;
+			if (Progression && Combatant->GetAssignedPlayerIndex() >= 0)
+			{
+				Info.XPIntoLevel = Progression->GetXPIntoLevel();
+				Info.XPToNextLevel = Progression->GetXPToNextLevel();
+			}
 			Info.Health = Attrs->GetHealth();
 			Info.MaxHealth = Attrs->GetMaxHealth();
 			Info.TempHealth = Attrs->GetTempHealth();
@@ -1003,6 +1092,7 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 			Info.SpellSlotLv1 = FMath::RoundToInt(Attrs->GetSpellSlot_Lv1());
 			Info.MaxSpellSlotLv1 = FMath::RoundToInt(Attrs->GetMaxSpellSlot_Lv1());
 			Info.bAlive = Combatant->IsCombatAlive();
+			Info.bDowned = Combatant->IsDowned();
 			Info.bIsActiveTurn = bInCombat && (Id == View.ActiveEntity);
 			Info.bIsCrouched = bCrouched;
 			Info.bIsConcentrating = ASC && ASC->HasMatchingGameplayTag(TCTags::State::Concentration);
@@ -1249,7 +1339,17 @@ FTCCharacterSheetView UTCUIManagerSubsystem::BuildCharacterSheetView() const
 	const FTCCharacterProfile Profile = UTCItemCatalog::GetCharacterProfile(View.EntityId);
 	View.DisplayName = Profile.DisplayName;
 	View.ClassName = Profile.ClassName;
-	View.Level = Profile.Level;
+	if (const UTCProgressionSubsystem* Progression = World->GetSubsystem<UTCProgressionSubsystem>())
+	{
+		View.Level = Progression->GetLevelForEntity(View.EntityId);
+		View.XPIntoLevel = Progression->GetXPIntoLevel();
+		View.XPToNextLevel = Progression->GetXPToNextLevel();
+		View.TotalXP = Progression->GetTotalXP();
+	}
+	else
+	{
+		View.Level = Profile.Level;
+	}
 	View.BackgroundName = Profile.BackgroundName;
 	View.Summary = Profile.Summary;
 	View.KnownActions = UTCCombatActionCatalog::GetActionsForEntity(World, View.EntityId);
@@ -1455,17 +1555,7 @@ FTCLootPanelView UTCUIManagerSubsystem::BuildLootView() const
 
 FString UTCUIManagerSubsystem::FormatStatusShortName(FName StatusId)
 {
-	const FString S = StatusId.ToString();
-	if (S == TEXT("Prone")) return TEXT("倒地");
-	if (S == TEXT("Bless")) return TEXT("祝福");
-	if (S == TEXT("Burning")) return TEXT("燃烧");
-	if (S == TEXT("Poisoned")) return TEXT("中毒");
-	if (S == TEXT("Dodging")) return TEXT("回避");
-	if (S == TEXT("Disengaged")) return TEXT("撤离");
-	if (S == TEXT("Blinded")) return TEXT("目盲");
-	if (S == TEXT("Stunned")) return TEXT("震慑");
-	if (S == TEXT("Concentration")) return TEXT("专注");
-	return S;
+	return UTCCombatActionCatalog::GetStatusDisplayName(StatusId).ToString();
 }
 
 bool UTCUIManagerSubsystem::OpenUnitInspect(const FTCEntityId& TargetId)
@@ -1569,6 +1659,124 @@ bool UTCUIManagerSubsystem::OpenLevelComplete(FName ExitId)
 	View.FooterHint = TEXT("[Esc] 继续探索（通关进度已自动存档）");
 	LevelCompleteView = View;
 	return OpenModal(ETCModalType::LevelComplete);
+}
+
+bool UTCUIManagerSubsystem::MaybeOpenDefeat()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	// 已有失败卡就不再重复打开（同一次战斗可能多次触发结束判定）
+	if (IsModalOpen(ETCModalType::Defeat))
+	{
+		return true;
+	}
+
+	const UTCCharacterRegistrySubsystem* Registry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	if (!Registry)
+	{
+		return false;
+	}
+
+	int32 TrackedParty = 0;
+	int32 AliveParty = 0;
+	for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+	{
+		if (const ITCCombatant* Combatant = Cast<ITCCombatant>(Registry->FindCharacter(Id)))
+		{
+			if (Combatant->GetAssignedPlayerIndex() >= 0)
+			{
+				++TrackedParty;
+				if (Combatant->IsCombatAlive())
+				{
+					++AliveParty;
+				}
+			}
+		}
+	}
+
+	// 只有确实有小队成员且全部失去战斗力时才判定为败北，避免把中止的战斗误判
+	if (TrackedParty <= 0 || AliveParty > 0)
+	{
+		return false;
+	}
+
+	return OpenDefeat();
+}
+
+bool UTCUIManagerSubsystem::OpenDefeat()
+{
+	FTCDefeatView View;
+	View.Title = TEXT("小队全灭");
+	View.Subtitle = TEXT("赤巴港夜班码头——最后一盏提灯熄灭，码头重归守卫之手。");
+	View.ReasonLine = TEXT("全员失去战斗力，无法再战。读取最近的存档重整旗鼓，或重新开始这一关。");
+
+	const UWorld* World = GetWorld();
+	const UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+	const UTCWorldLedgerSubsystem* Ledger = World ? World->GetSubsystem<UTCWorldLedgerSubsystem>() : nullptr;
+	const UTCProgressionSubsystem* Progression = World ? World->GetSubsystem<UTCProgressionSubsystem>() : nullptr;
+
+	int32 TotalParty = 0;
+	int32 DeadParty = 0;
+	if (Registry)
+	{
+		for (const FTCEntityId& Id : Registry->GetAllEntityIds())
+		{
+			if (const ITCCombatant* Combatant = Cast<ITCCombatant>(Registry->FindCharacter(Id)))
+			{
+				if (Combatant->GetAssignedPlayerIndex() >= 0)
+				{
+					++TotalParty;
+					if (!Combatant->IsCombatAlive())
+					{
+						++DeadParty;
+					}
+				}
+			}
+		}
+	}
+
+	View.StatLines.Add(FString::Printf(TEXT("阵亡队员：%d / %d"), DeadParty, FMath::Max(TotalParty, 1)));
+	if (Progression)
+	{
+		View.StatLines.Add(FString::Printf(TEXT("小队等级：Lv.%d（XP %d / %d）"),
+			Progression->GetLevel(), Progression->GetXPIntoLevel(), Progression->GetXPToNextLevel()));
+	}
+	if (Ledger)
+	{
+		View.StatLines.Add(FString::Printf(TEXT("持有金币：%d GP"),
+			Ledger->GetItemCount(FName(TEXT("Player_Inventory")), FName(TEXT("Item_Gold")))));
+	}
+
+	// 最近一次自动存档：时间戳最新者为"最近"
+	int32 BestSlot = 0;
+	FString BestStamp;
+	for (int32 AutoIndex = 1; AutoIndex <= UTCSaveSubsystem::AutoSlotCount; ++AutoIndex)
+	{
+		const FTCSaveSlotInfo Info = UTCSaveSubsystem::GetAutoSlotInfo(AutoIndex);
+		if (Info.bExists && (BestSlot == 0 || Info.Timestamp > BestStamp))
+		{
+			BestSlot = AutoIndex;
+			BestStamp = Info.Timestamp;
+		}
+	}
+	View.LatestAutoSlot = BestSlot;
+	if (BestSlot > 0)
+	{
+		View.LatestAutoSummary = FString::Printf(TEXT("自动存档 %d · %s"), BestSlot,
+			*FormatSaveSlotInfo(UTCSaveSubsystem::GetAutoSlotInfo(BestSlot)));
+		View.StatLines.Add(FString::Printf(TEXT("最近自动存档：%s"), *View.LatestAutoSummary));
+	}
+	else
+	{
+		View.StatLines.Add(TEXT("最近自动存档：无（尚无自动存档）"));
+	}
+
+	View.FooterHint = TEXT("读取最近自动存档会回到上一处安全检查点；重新开始本关将重置本关进度。");
+	DefeatView = View;
+	return OpenModal(ETCModalType::Defeat);
 }
 
 FTCUnitInspectView UTCUIManagerSubsystem::BuildUnitInspectView(const FTCEntityId& TargetId) const

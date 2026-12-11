@@ -144,6 +144,8 @@ bool UTCCharacterRegistrySubsystem::ExportSaveSection(TSharedPtr<FJsonObject>& O
 			Item->SetNumberField(TEXT("SpellSlot_Lv3"), Attributes->GetSpellSlot_Lv3());
 			// 死亡是标签状态而非属性，必须显式入档：否则读档后角色会以 0 HP 的"活人"身份复活
 			Item->SetBoolField(TEXT("Dead"), ASC->HasMatchingGameplayTag(TCTags::State::Dead));
+			// 倒地濒死同样是标签状态：入档以便读档还原"昏迷待救"而非误判为阵亡或满血清醒
+			Item->SetBoolField(TEXT("Downed"), ASC->HasMatchingGameplayTag(TCTags::State::Unconscious));
 		}
 
 		const FVector Location = Actor->GetActorLocation();
@@ -314,6 +316,20 @@ bool UTCCharacterRegistrySubsystem::ImportSaveSection(const TSharedPtr<FJsonObje
 			ASC->RemoveAllTurnEffects();
 			ASC->RemoveLooseGameplayTag(TCTags::State::Dead);
 			UE_LOG(LogTCRPG, Log, TEXT("[CharacterRegistry] 读档：%s 由死亡状态恢复为存活"), *EntityIdString);
+		}
+
+		// 倒地濒死状态还原：未阵亡但存档为昏迷 / 0 HP → 挂 Unconscious（旧档 Health<=0 已按 Dead 处理）
+		bool bSavedDowned = false;
+		(*Item)->TryGetBoolField(TEXT("Downed"), bSavedDowned);
+		const bool bShouldBeDowned = !bSavedDead && (bSavedDowned || Attributes->GetHealth() <= 0.f);
+		const bool bIsDownedNow = ASC->HasMatchingGameplayTag(TCTags::State::Unconscious);
+		if (bShouldBeDowned && !bIsDownedNow)
+		{
+			ASC->AddLooseGameplayTag(TCTags::State::Unconscious);
+		}
+		else if (!bShouldBeDowned && bIsDownedNow)
+		{
+			ASC->RemoveLooseGameplayTag(TCTags::State::Unconscious);
 		}
 
 		const TSharedPtr<FJsonObject>* Transform = nullptr;

@@ -1,6 +1,7 @@
 # D_VS_GateGuard
 # 码头警岗垂直切片对话（M2 规格，见 docs/06 §M2）
-# 结构：1 条被动内心旁白（Insight 被动 11）+ 1 个白色游说检定（Persuasion DC 12，可解锁）
+# 结构：4 条人格化被动内心旁白（Insight 11 / Perception 12 / Investigation 13 / Persuasion 13）
+#       + 1 个白色游说检定（Persuasion DC 12，可解锁）
 #       + 1 个红色威吓检定（Intimidate_DockGate DC 14，失败触发遭遇 Enc_VS_DockGate）
 # 语法铁律：
 #   - 表达式变量必须带花括号 {Var}（SUDSExpression 正则要求）
@@ -14,7 +15,31 @@ Guard: 站住。今夜码头不通行，谁来都一样。
   #% Skill = `Insight`
   #% PassiveDC = 11
   #% VoiceColor = `7FB2FF`
-  Player: （[洞悉] 他右手一直按着刀柄，可眼神却总往身后的补给箱飘。他在等账房凭证，或者在怕查账。）
+  Player: （他右手一直按着刀柄，眼神却总往身后的补给箱飘。他不是在防你——他在等账房凭证，或者在怕查账。这两件事，对他来说都不是好消息。）
+[endif]
+
+[if {Passive.Perception_12}]
+  #% IsPassive = true
+  #% Skill = `Perception`
+  #% PassiveDC = 12
+  #% VoiceColor = `E6BF59`
+  Player: （补给箱后的砂砾里压着半枚靴印，尖头朝岗亭。有人后退过，而且退得很急。这里昨夜发生过什么，不会只写在值勤簿上。）
+[endif]
+
+[if {Passive.Investigation_13}]
+  #% IsPassive = true
+  #% Skill = `Investigation`
+  #% PassiveDC = 13
+  #% VoiceColor = `8CA6D9`
+  Player: （细节癖开始清点：窗缝里夹着两张未盖章的通行票，边缘被反复摸得发亮。他今晚放人过关，不只是为了难为你。）
+[endif]
+
+[if {Passive.Persuasion_13}]
+  #% IsPassive = true
+  #% Skill = `Persuasion`
+  #% PassiveDC = 13
+  #% VoiceColor = `F2CC73`
+  Player: （分寸提醒你：他想要的不是服从，而是一个能写进值勤簿的理由。先给他台阶，再谈通行。）
 [endif]
 
 :MainChoices

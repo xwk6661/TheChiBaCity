@@ -134,6 +134,14 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_SetCrouch(bool bCrouch);
 
+	/** 探索态短休：恢复队伍生命与法术位，消耗一次短休次数。 */
+	UFUNCTION(Server, Reliable)
+	void Server_RequestShortRest();
+
+	/** 探索态长休：回满生命/法术位，并重置短休次数。 */
+	UFUNCTION(Server, Reliable)
+	void Server_RequestLongRest();
+
 	UFUNCTION(Server, Reliable)
 	void Server_EquipItem(const FTCEntityId& CharacterId, ETCEquipSlot Slot, FName ItemId);
 
@@ -220,6 +228,10 @@ protected:
 
 	void HandleCrouch();
 
+	void HandleShortRest();
+
+	void HandleLongRest();
+
 	void HandleEndTurn();
 
 	void HandleFocusCamera();
@@ -274,6 +286,8 @@ private:
 	UPROPERTY() TObjectPtr<UInputAction> RightClickAction;
 	UPROPERTY() TObjectPtr<UInputAction> InteractAction;
 	UPROPERTY() TObjectPtr<UInputAction> CrouchAction;
+	UPROPERTY() TObjectPtr<UInputAction> ShortRestAction;
+	UPROPERTY() TObjectPtr<UInputAction> LongRestAction;
 	UPROPERTY() TObjectPtr<UInputAction> EndTurnAction;
 	UPROPERTY() TObjectPtr<UInputAction> FocusCameraAction;
 	UPROPERTY() TObjectPtr<UInputAction> SwitchPartyAction;
@@ -296,6 +310,8 @@ private:
 	bool bIsOrbitingCamera = false;
 	bool bAttackTargetingMode = false;
 	bool bWorldInputBlockedByUI = false;
+	/** 截图/演示专用：冻结鼠标驱动的悬停预测，保留脚本注入的预览卡 */
+	bool bFreezeHoverPreview = false;
 	/** 借机决策窗口打开中：热键 1/2 归它独占 */
 	bool bReactionPromptOpen = false;
 	FName SelectedCombatAbilityId;

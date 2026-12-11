@@ -69,6 +69,11 @@ public:
 	virtual FTCEntityId GetEntityId() const override { return EntityId; }
 	virtual int32 GetInitiativeBonus() const override;
 	virtual bool IsCombatAlive() const override;
+	virtual bool IsDowned() const override;
+	virtual ETCDeathSaveResult RollDeathSave() override;
+	virtual int32 GetDeathSaveFailures() const override { return DeathSaveFailures; }
+	virtual bool IsDeathSaveStable() const override { return bDeathSaveStable; }
+	virtual ETCDeathSaveResult ApplyFinishingBlow(int32 FailureCount) override;
 	virtual FGameplayTag GetFactionTag() const override { return FactionTag; }
 	virtual int32 GetAssignedPlayerIndex() const override { return AssignedPlayerIndex; }
 
@@ -89,6 +94,16 @@ public:
 	/** 死亡分流：转为可搜刮尸体容器（由 TCWorld 账本记账） */
 	UFUNCTION(BlueprintCallable, Category = "TC|Character")
 	void HandleDeath();
+
+	/**
+	 * 倒地濒死（仅小队成员）：HP 归零后转入昏迷，不立即阵亡。
+	 * 可在自身回合掷死亡豁免（3 成功→稳定 / 3 失败→阵亡 / 自然 20→以 1 HP 苏醒），或被治疗救起。
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TC|Character")
+	void EnterDowned();
+
+	UFUNCTION(BlueprintPure, Category = "TC|Character")
+	int32 GetDeathSaveSuccesses() const { return DeathSaveSuccesses; }
 
 	/**
 	 * 潜行/蹲伏姿态切换（参考 CausalWorld：胶囊蹲伏 + 切换 ABP_Crouch + 过渡蒙太奇）。
@@ -193,6 +208,19 @@ public:
 
 	/** 死亡动画已接管表现（阻止移动循环覆盖尸体姿态） */
 	bool bDeadAnimState = false;
+
+	/** 倒地濒死：死亡豁免进度（仅小队成员有意义） */
+	UPROPERTY(Replicated)
+	int32 DeathSaveSuccesses = 0;
+
+	UPROPERTY(Replicated)
+	int32 DeathSaveFailures = 0;
+
+	UPROPERTY(Replicated)
+	bool bDeathSaveStable = false;
+
+	/** 每次掷死亡豁免递增，参与确定性骰面派生（同档同序可复现） */
+	int32 DeathSaveRollIndex = 0;
 
 	/**
 	 * 禁用动画根运动（幂等）。
@@ -310,6 +338,9 @@ protected:
 	/** State.Dead 标签变化回调（挂载 = 死亡表现，解除 = 复活 / 读档回滚） */
 	void HandleDeadTagChanged(FGameplayTag Tag, int32 NewCount);
 
+	/** State.Unconscious 标签变化回调（挂载 = 倒地昏迷表现，解除 = 被救起站立） */
+	void HandleUnconsciousTagChanged(FGameplayTag Tag, int32 NewCount);
+
 	/**
 	 * 应用或解除死亡状态（移动、胶囊碰撞、动画表现）。
 	 * 账本侧的尸体转换与掉落仍只由 HandleDeath 执行一次，这里不做，避免读档回滚时重复发放掉落。
@@ -322,6 +353,8 @@ protected:
 	FDelegateHandle ProneTagDelegateHandle;
 
 	FDelegateHandle DeadTagDelegateHandle;
+
+	FDelegateHandle UnconsciousTagDelegateHandle;
 
 	TSharedPtr<SVerticalBox> OverheadPlateBox;
 

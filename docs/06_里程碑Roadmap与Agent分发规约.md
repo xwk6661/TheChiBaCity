@@ -49,22 +49,22 @@
   * 编写 `Scripts/Levels/bake_vs_dockyard.py`（**不加 `-nullrhi`**）生成静态关卡 `L_VS_DockyardGate.umap`：含 `200cm` 木栈道高台、4 级 `45cm` 台阶（替代 M5 规划的 `GridLink`）、半身箱子掩体（`95~110cm`）、四分之三掩体（`155cm`）、砖墙全掩体（`240cm`）、可破坏油桶与补给箱 `Cont_Supply_01`、可撬侧门 `Door_Side_01` 与禁撬铁门 `Gate_Dock_01`、4 个 Co-op `PlayerStart`、7 个固定 `Probe_*` 摄像机、`SkyAtmosphere` + 后处理曝光校正。
 * **玩法切片内容**：
   * 2 名小队成员（调查员主角 + 带 `Guidance` 牧师队友） vs 2 名守卫（地面守卫 + 高台弩手）；已接入 `SKM_Manny_Simple` / `SKM_Quinn_Simple` + `ABP_Unarmed`。
-  * `D_VS_GateGuard.sud`：1 条被动内心旁白（`Insight DC 11`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
+  * `D_VS_GateGuard.sud`：4 条被动内心旁白（`Insight DC 11` / `Perception DC 12` / `Investigation DC 13` / `Persuasion DC 13`）+ 1 个白色游说检定（`Persuasion DC 12`，支持搜箱线索或牧师 `Guidance` / `Help` 解锁重掷）+ 1 个红色威吓检定（`Intimidation DC 14`，失败触发战斗）。
   * `Enc_VS_DockGate`：`NavMesh -> Grid` 平滑吸格进战 + GAS 攻击/治疗/`Prone`/`Poisoned` 回合 GE + 高地/掩体射界 + 借机攻击移动断点续走 + 阵亡转 `Corpse_*` 搜钥匙开门 + 战后回切 `NavMesh`。
 * **可验证验收标准**：
   - [x] **关卡烘焙**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（运行时烘焙 200 战斗格 / 9 实体 / 4 出生点 / 6 探针机位 / 6 层 Outliner；2026-12-06 重烘仍为 200 格，新增困难地形 9 格与出口区）。
   - [x] **数据资产**：`DT_Skills`(18) / `DT_Backgrounds`(6) 由 CSV 生成；`D_VS_GateGuard.sud` 已入库。
-  - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 14 个动作法术接入 `SubmitProposal` 与鼠标悬停预测。
+  - [x] **战斗链路**：`UTCDamageExecution`（`ExecCalc`）伤害/治疗 GE + `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Prone`/`Poisoned`/`Burning`/`Bless`/`Dodge`/`Disengage`/掩体/高地）+ 15 条动作定义（14 条玩家动作 + AI 处决）接入 `SubmitProposal` 与鼠标悬停预测。
   - [x] **对话观战复制**：`Client_UpdateDialogueView` + `FTCDialogueClientEvents` 已闭合（联机下发给发起者与观战队友）。
   - [x] **单人可玩入口**：`Run_Playable_Demo.bat`（独立窗口，不打开编辑器）；点地移动 / E 交互 / C 潜行 / F 触发遭遇或攻击 / 空格结束回合。
-  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已于 12-06 重做为 **1480 双栏**（左叙事+检定拆带 / 右回应列表，行级悬停；旧 1080 版式作废）；战斗操作浮动提示。已用 `-TCHudShot` + `-TCHudShotDelay` 实机截图核验。
+  - [x] **HUD 重构（CausalWorld 视觉语言）**：黑曜石面板 + 暖金描边 + 投影、42px 标题横幅 + 方形徽章、卡片列表 + 左强调条、检定 pill；对话控制台已于 12-06 重做为 **1480 双栏**（左叙事+检定拆带 / 右回应列表，行级悬停；旧 1080 版式作废），12-10 增补 **18 技能人格「心智内阁」窄带**（被动值降序、当前声线高亮）、**最多 186px 的滚动历史区**（新台词自动滚底）与 `-TCDemoDialogueChoices` 选项停点；战斗操作浮动提示。已用 `-TCHudShot` + `-TCHudShotDelay` 实机截图核验。
   - [x] **潜行姿态动画**：`ABP_Crouch` + `MM_Standing_To_Crouch` / `MM_Crouch_To_Stand` 过渡蒙太奇（资产移植自 CausalWorld），过渡期锁速。
   - [x] **吸格落格心**：修复防穿墙扫掠未忽略自身胶囊导致的全员兜底格问题，`fallback=0`；回归新增"脚底距格心 ≤5cm / Z 差 ≤3cm"断言。
   - [x] **战斗视线误判闭环（2026-12-03）**：采样射线命中目标自身胶囊导致攻击恒判「全掩体」→ 角色胶囊忽略 `ECC_TC_CombatLOS`；实跑确认反馈恢复为正常射程提示。
   - [x] **可走范围退化闭环（2026-12-03）**：`IsCellBlockedByObstacle` 改用对象类型查询，避免把 `BeginPlay` 时刻站在场上的角色烘成障碍；同一格位可达格 18 → 36，并提供 `-TCTurnDiag` 自证通道。
   - [x] **视觉探针通道**：`Run_Visual_Probes.bat`（`SceneCapture2D → PNG`），7 张图落盘并自带亮度门禁 `[12,210]`（含出口区机位）。
   - [x] **渲染基线修复**：方向光朝向/强度（4.5 lux）+ 后处理曝光（-1.6EV）+ SkyAtmosphere/SkyLight(0.65)；黑屏与过曝两个阻断问题已闭环。
-  - [x] **无头回归 PASS（套件数以 README §6.1 为准）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`、`VS_CombatActionsEquipmentAndUI`。
+  - [x] **无头回归 PASS（套件数以 README §6.1 为准，当前 13/13）**：`VS_RuleMath`、`VS_NavMeshToGridAntiWallSnap`、`VS_CorpseLootAndDeltaSave`、`VS_LevelBakeAndGridCoverage`、`VS_DialogueWhiteLockAndUnlock`、`VS_AntiSaveScumDeterminism`、`VS_CombatHeightLOSAndOA`、`VS_PlayerPawnIdentityAndStealth`、`VS_CombatActionsEquipmentAndUI`、`VS_RulesIntegrity`、`VS_SaveAndTurnIntegrity`、`VS_DownedAndDeathSaves`、`VS_ProgressionAndShortRest`。
   - [x] **对话与辅助闭环**：`D_VS_GateGuard.sud` 已导入为 `USUDSScript`、`DT_Checks_VS` 已生成、被动内心旁白/白检定锁态解锁/`Help`/`Guidance`/红检定入战已入代码与回归。
   - [x] **7 张探针图人工核验**：已完成 7 机位审图（新增 `Probe_07_ExitGate` 覆盖门扇/门柱/围栏/门后空地）（台阶与高台衔接无重叠、容器在地板内部、无黑屏/过曝/浮空/陷地）。
   - [x] **表现层占位特效（2026-12-03 夜间增补）**：`ATCCombatEffectActor` + `TCCombatVFX` 覆盖「烈火瓶抛掷→落点爆炸 / 命中火花 / 未命中灰点 / 治疗光团」，由世界事件驱动（ADR-07），`-TCDemoFireBomb` 飞行帧与爆炸帧核验；正式 `GameplayCue` 资产仍为 ⏳。
@@ -77,19 +77,21 @@
   - [x] **任务子系统（2026-12-05）**：`TCQuestDataAsset` 阶段机（事件条件 / 要求事实 / 下一阶段 / 完成事实），事件驱动 + 事实对账双轨推进（读档后必对账、单次每任务最多推进 16 阶段防环），任务日志改从子系统取数
   - [x] **规则与回合机缺陷闭环（2026-12-05~06）**：优势生效、攻击骰含攻击者、专注跨 ASC 清理、卸甲 AC 回落、三处漏网种子归口；被拒提案不推进骰面序号、奇袭按阵营、阵亡让出回合、`AdvanceTurn` 重入锁、AoE 按层过滤、战后清全部回合状态
   - [x] **困难地形与中毒来源（2026-12-06）**：进入困难格代价 ×2（`GetNeighbors` 唯一边权 + `ATCDifficultTerrainZone` 区域标记 + 关卡泥泞洼地 9 格）；新增投掷毒瓶 `PoisonBomb`（DC 13 体质豁免、失败 `1d4` 毒素 + 中毒 2 轮），使 `Poisoned` 首次具备玩家可达来源
+  - [x] **倒地补刀与对话历史（2026-12-10）**：`ITCCombatant::ApplyFinishingBlow` 让相邻近战 AI 仅在「无清醒目标可达 + 倒地队员已 2 次豁免失败」时处决，普通倒地不被鞭尸；`VS_DownedAndDeathSaves` 直接断言远程/非相邻/无主行动拒绝与相邻处决的主行动消耗；对话历史固定高度滚动并自动滚底。
+  - [x] **战斗动作全量数据化（2026-12-11）**：新增 `Content/Data/DT_CombatActions.csv`（45 列 / 15 条定义）与 `UTCCombatActionCatalog` 通用执行族；`UTCTurnManagerSubsystem` 的提交、结算、悬停预览只按 `ExecutionKind` 分发，`UTCGameplayAbility_Attack` 读 `HitStatus*`、`ATCCharacterBase` 读 `AnimationSlots`、HUD 读 `IconBadge / AccentColor`，删除按 `AbilityId` 的动画与结算 if 链；`VS_CombatActionsEquipmentAndUI` 补动画槽、VFX、PowerStrike 倒地、Shove 对抗、SacredFlame 豁免、FireBomb 燃烧、PoisonBomb DC 13、UsePotion `2d4+2` 断言。验收：编译 `Succeeded`、回归 13/13、探针 7/7、战斗 HUD 1600×900 截图核验。
   - [x] **对话优先交互（2026-12-06）**：左键 NPC 直接开对话；扒窃改为对话内选项（`TC_Pickpocket`，复用角色扒窃规则与距离校验）；开战仍由红色威胁检定承载；无对话对象保留动词菜单兜底
   - [x] **开场车卡（2026-12-06）**：`STCCharacterCreationPanel` **按数据条数铺职业卡 + 4 点六维加点 + 名牌字 + 开局技能栏实时预览** → `UTCItemCatalog::MakePlayerCardFromClass` → 覆盖角色卡 → `ATCCharacterBase::FinalizeDeferredInitialization` 补属性/装备/AC；车卡结果随存档持久化（`PlayerCard`），`-TCDemoCreate=<ClassId>` 自动确认供截图核验
   - [x] **验收工具链（2026-12-06）**：回归套件 9 → **11**（新增 `VS_RulesIntegrity` / `VS_SaveAndTurnIntegrity`）、探针亮度门禁 `[12,210]`、`Scripts/lint_suds.py`（`.sud` 静态检查，已作为回归前置步）、回归存档目录隔离 `SaveGames_Regression`
   - [ ] **独立 `-game` 5 分钟双路线实机手玩复核**（脚本化演示已覆盖 12 组 `-TCDemo*` 探针（含 8 个全屏面板的布局核验）；[检查单](M2_手玩检查单.md) + `Scripts/collect_playtest_log.bat` 已就绪，"人类连续 5 分钟双路线"仍未跑）。
   - [ ] **2 人 Co-op 联机冒烟**——**按当前优先级暂缓**。
 
-### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作、装备 AC、模块化 UI 与表现层占位特效已落地
-* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**把 14 个动作从 `if` 链迁移到 `UTCAbilityDataAsset` 数据驱动**（新增动作不再改回合机）。
+### M3：横向扩展 I — D&D 5e SRD 完整职业、法术与休息体系（对齐 Gate 3）— 🟡 战斗动作数据化、装备 AC、模块化 UI 与表现层占位特效已落地
+* **任务**：扩充 `DT_BaseClasses`（战士/游荡者/法师/牧师 Lv1–5）、全部 18 项 5e 技能与背景表、多武器词条（`Finesse`/`Reach`/`TwoHanded`/`Thrown`）、轻重甲与盾牌、10+ 标准 GAS `Infinite` 状态词条（`Blinded`/`Charmed`/`Frightened`/`Paralyzed`/`Restrained`/`Stunned` 等）、专注受伤 CON 豁免打断、1–3 环代表法术与短/长休；完成角色卡/背包/法术书/战利品/任务日志/暂停存读档 UI（沿用事件驱动 0-Tick Slate）；**战斗动作已迁移到 `DT_CombatActions.csv` + `UTCCombatActionCatalog` 数据驱动**（新增同类动作不再改回合机；`UTCAbilityDataAsset` 不再作为前置依赖）。
 * **验收标准**：
-  - [x] **核心战斗 ExecCalc、14 个战斗动作法术（新增毒瓶 `PoisonBomb`）、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` / `VS_RulesIntegrity` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
-  - [x] **角色动画全量替换（2026-12-07）**：32 段 Mixamo 动作 × 5 角色（160 个 AnimSequence）；探索四向走/跑、潜行、战斗持械/弩手瞄准、14 类动作映射、受击分级/死亡定格/起身；Hips 高度与 `-TCDemoAnim` 抓图核验；回归 11/11、探针 7/7。详见 [07_角色动画体系.md](07_角色动画体系.md)；
+  - [x] **核心战斗 ExecCalc、15 条动作定义（14 条玩家动作 + AI 处决，含毒瓶 `PoisonBomb`）、装备 AC 持久化、18 技能角色卡/背包/悬停预测 UI** 已接入 `VS_CombatActionsEquipmentAndUI` / `VS_RulesIntegrity` 并 PASS，`CompileAllBlueprints` 0 错误 0 警告，1600×900 UI 截图核验通过；
+  - [x] **角色动画全量替换（2026-12-07）**：32 段 Mixamo 动作 × 5 角色（160 个 AnimSequence）；探索四向走/跑、潜行、战斗持械/弩手瞄准、动作表 `AnimationSlots` 驱动、受击分级/死亡定格/起身；Hips 高度与 `-TCDemoAnim` 抓图核验；回归 13/13、探针 7/7。详见 [07_角色动画体系.md](07_角色动画体系.md)；
   - [x] **表现层与交互**：烈火瓶抛掷/爆炸、命中/治疗占位特效；对话历史与检定拆解、离开入口；背包装备标记与负重条（2026-12-03 夜间）；
-  - [ ] 动作定义迁移到 `UTCAbilityDataAsset`（当前仍是 `TryHandleSpellOrUtilityProposal` 内 `if` 链，新增第 14 个动作要改 3 处）；
+  - [x] **动作定义数据驱动（2026-12-11）**：`DT_CombatActions.csv` + `UTCCombatActionCatalog` 已取代 `TryHandleSpellOrUtilityProposal` 的 `AbilityId` 分支；新增同类动作只加 CSV 行与角色 `AbilityIds`。动画、VFX、命中后状态、AI 选招与 HUD 均读同一份动作定义。`UTCAbilityDataAsset` 保留为未来可选的资产化包装，不再是迁移前置。
   - [ ] 全职业 Lv1–5 成长树、10+ 剩余控制状态（`Blinded`/`Paralyzed`/`Restrained` 等）与短/长休机制补全后完成 Gate 3 封板。
 
 ### M4：横向扩展 II — 跑团高自由度生态、任务网与门禁经济（对齐 Gate 3）

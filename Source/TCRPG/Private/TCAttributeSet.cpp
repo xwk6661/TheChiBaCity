@@ -190,6 +190,18 @@ void UTCAttributeSet::ApplyDirectHealing(float Healing)
 	const float NewHealth = FMath::Clamp(GetHealth() + Healing, 0.f, GetMaxHealth());
 	SetHealth(NewHealth);
 
+	// 被治疗救起：生命回到正值即结束"倒地濒死"（清除昏迷标签，角色侧监听后起身）
+	if (NewHealth > 0.f)
+	{
+		if (UTCAbilitySystemComponent* ASC = Cast<UTCAbilitySystemComponent>(GetOwningAbilitySystemComponent()))
+		{
+			if (ASC->HasMatchingGameplayTag(TCTags::State::Unconscious))
+			{
+				ASC->RemoveLooseGameplayTag(TCTags::State::Unconscious);
+			}
+		}
+	}
+
 	UE_LOG(LogTCRPG, Verbose, TEXT("[AttributeSet] 恢复 %.1f 生命（%.1f/%.1f）"),
 		Healing, GetHealth(), GetMaxHealth());
 }

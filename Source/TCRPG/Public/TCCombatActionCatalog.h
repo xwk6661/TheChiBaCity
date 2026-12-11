@@ -10,6 +10,7 @@
 
 class UTCAbilitySystemComponent;
 class UTCAttributeSet;
+class UGameplayEffect;
 
 /** 单次攻击公式求解结果（命中拆解 + 优劣势 + 伤害骰 + 精确胜率） */
 USTRUCT(BlueprintType)
@@ -39,8 +40,47 @@ public:
 
 	static const FTCCombatActionDef* FindActionDef(FName AbilityId);
 
+	/** 是否必须接近目标才能施展（近战 GAS 攻击 / 近身对抗 / 处决） */
+	static bool IsMeleeAction(const FTCCombatActionDef& Def);
+
+	/** 动作状态 Id -> 原生 Infinite GE；未知状态返回 nullptr（数据里写错时静默跳过而非崩溃） */
+	static UClass* FindStatusEffectClass(FName StatusId);
+
+	/** 动作状态 Id -> 用于回合生命周期匹配的 GameplayTag */
+	static FGameplayTag FindStatusConditionTag(FName StatusId);
+
+	/** 状态 Id 的中文显示名（日志 / HUD 共用，避免把 Prone 这类内部名直接丢给玩家） */
+	static FText GetStatusDisplayName(FName StatusId);
+
+	/** 状态 Id 的完整说明（单位观察 / HUD 共用，集中维护文案而不是散落在 UI if 链里） */
+	static FText GetStatusDescription(FName StatusId);
+
+	/** 统一豁免 DC 公式：Fixed / Spellcasting / Strength */
+	static int32 ResolveSaveDC(
+		const UTCAbilitySystemComponent* SourceASC,
+		FGameplayTag AbilityTag,
+		ETCSaveDCFormula Formula,
+		int32 FixedDC);
+
+	/**
+	 * 通用状态挂载：Apply Infinite GE + 登记回合生命周期 + 广播 StatusChanged。
+	 * 动作表只声明 StatusId / 轮数 / 相位 / 是否专注，结算代码不再按 AbilityId 判断。
+	 */
+	static bool ApplyActionStatus(
+		UTCAbilitySystemComponent* SourceASC,
+		UTCAbilitySystemComponent* TargetASC,
+		const FTCEntityId& SourceId,
+		const FTCEntityId& TargetId,
+		FName StatusId,
+		int32 Rounds,
+		ETCTurnTickPhase TickPhase,
+		bool bConcentration);
+
 	/** 返回指定角色当前可用的战斗热键动作列表（随装备/职业动态调整） */
 	static TArray<FTCCombatActionDef> GetActionsForEntity(const UObject* WorldContext, const FTCEntityId& EntityId);
+
+	/** 默认攻击招式：优先匹配远程/近战偏好，找不到时回退首个 GAS 攻击 */
+	static FName GetDefaultAttackActionId(const UObject* WorldContext, const FTCEntityId& EntityId, bool bPreferRanged);
 
 	/** 统一 5e 攻击求解：算出命中加值、优劣势、目标含掩体 AC、伤害骰与精确命中率 */
 	static FTCResolvedAttackFormula ResolveAttackFormula(

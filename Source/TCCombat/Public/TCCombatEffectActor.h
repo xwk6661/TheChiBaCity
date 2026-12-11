@@ -118,6 +118,18 @@ namespace TCCombatVFX
 	/** 治疗：蒸汽光团（绿光 + P_Steam_Lit） */
 	TCCOMBAT_API void PlayHeal(const UObject* WorldContext, const FVector& Center);
 
+	/** 光耀命中：暖金火花 + 圣光蒸汽，区别于金属近战火花 */
+	TCCOMBAT_API void PlayRadiantImpact(const UObject* WorldContext, const FVector& Center);
+
+	/** 光耀豁免成功：只留一小团金色余辉，不出现地面扬尘 */
+	TCCOMBAT_API void PlayRadiantFizzle(const UObject* WorldContext, const FVector& Center);
+
+	/** 祝福/增益：脚下升起柔和金色光雾，不产生伤害观感 */
+	TCCOMBAT_API void PlayBuffAura(const UObject* WorldContext, const FVector& Center);
+
+	/** 推撞/重击：扬尘 + 少量火花 + 短促白光 */
+	TCCOMBAT_API void PlayShoveImpact(const UObject* WorldContext, const FVector& Center);
+
 	/** 爆炸：按半径换算粒子缩放，叠火焰与烟 */
 	TCCOMBAT_API void PlayExplosion(const UObject* WorldContext, const FVector& Center, float RadiusCm);
 
