@@ -56,6 +56,9 @@
 *.ini      text eol=lf
 *.json     text eol=lf
 *.py       text eol=lf
+*.js       text eol=lf
+*.mjs      text eol=lf
+*.txt      text eol=lf
 *.sud      text eol=lf
 *.uproject text eol=lf
 *.uplugin  text eol=lf
