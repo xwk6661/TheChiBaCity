@@ -75,10 +75,24 @@ def sink(rel):
     noext = rel[len("Content/"):].rsplit(".", 1)[0]
     return "/Game/" + noext
 
-# BFS 从"根"出发：umap + 被代码直接引用的 + 约定入口
+# BFS 从"根"出发：umap + 被代码直接引用的 + 运行期动态加载族 + 约定入口
+#
+# ⚠️ 动态加载族（与 tc_characterbase.cpp:1111 的 LoadAnimSlot 保持同步）
+#    ATCCharacterBase::LoadAnimSlot 用 FString::Printf 拼出
+#    /Game/Characters/Mixamo/<Key>/Anims/<Key>_TC_<Slot>，静态扫描看不见这条边。
+#    这里把该命名模式直接列为根，否则 160 个角色动画会被误报成死资源。
+DYNAMIC_FAMILY = re.compile(
+    r"^Content/Characters/Mixamo/[^/]+/Anims/[^/]+_TC_[A-Za-z0-9_]+\.uasset$")
+
+# 管线源：重定向/IK 用的中间资产与母版，运行期不引用但删了无法重建
+PIPELINE_PREFIX = (
+    "Content/Characters/Mixamo/_Source/",
+    "Content/Characters/Mixamo/_Rigs/",
+)
+
 roots = set(p for p in pkgs if p.endswith(".umap"))
 for p in pkgs:
-    if sink(p) in src_refs:
+    if sink(p) in src_refs or DYNAMIC_FAMILY.match(p):
         roots.add(p)
 
 reach = set()
@@ -93,6 +107,8 @@ while stack:
             stack.append(pkgpath[t])
 
 unreach = [p for p in pkgs if p not in reach]
+pipeline = [p for p in unreach if p.startswith(PIPELINE_PREFIX)]
+deletable = [p for p in unreach if not p.startswith(PIPELINE_PREFIX)]
 
 def size(p):
     try: return os.path.getsize(pkgs[p])
@@ -111,15 +127,17 @@ print(f"[2] 根节点(umap/代码引用): {len(roots)}")
 for r in sorted(roots):
     print(f"      ROOT {r}")
 
-print(f"\n[3] 可达资产: {len(reach)}   不可达资产: {len(unreach)}")
+print(f"\n[3] 可达资产: {len(reach)}   不可达资产: {len(unreach)}"
+      f"  其中 管线源保留 {len(pipeline)} ({sum(size(p) for p in pipeline)/1048576:.1f} MB)"
+      f" / 可清理 {len(deletable)} ({sum(size(p) for p in deletable)/1048576:.1f} MB)")
 gu, cu = group(unreach)
 print(f"\n[4] 不可达资产按目录汇总 (共 {sum(gu.values())/1024/1024:.1f} MB):")
 for k, v in gu.most_common(30):
     print(f"      {v/1024/1024:9.1f} MB  x{cu[k]:<4} {k}")
 
-print("\n[5] 完全无入边(孤儿)资产 by 目录:")
-go, co = group(orphans)
-for k, v in go.most_common(20):
+print("\n[5] 无静态入边但被动态族/管线源解释的资产（不会被误报为死资源）:")
+go, co = group([p for p in pkgs if p in orphans and p not in deletable])
+for k, v in go.most_common(10):
     print(f"      {v/1024/1024:9.1f} MB  x{co[k]:<4} {k}")
 
 print(f"\n[6] 外部/失效引用 (指向仓库内不存在的包) 共 {len(external_refs)}:")
@@ -151,6 +169,11 @@ else:
 OUT = os.path.join(ROOT, "Saved", "Audit", "unreachable_assets.txt")
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w", encoding="utf-8") as fh:
-    for p in sorted(unreach, key=lambda x: -size(x)):
+    fh.write("# [可清理] 运行期无引用，且不属于管线源 —— 删除前仍需人工确认\n")
+    for p in sorted(deletable, key=lambda x: -size(x)):
         fh.write(f"{size(p):>12}  {p}\n")
-print(f"\n[8] 明细已写入 {os.path.relpath(OUT, ROOT)} ({len(unreach)} 条)")
+    fh.write("\n# [保留] 管线源（重定向母版 / IK-RTG），运行期不引用但不可删\n")
+    for p in sorted(pipeline, key=lambda x: -size(x)):
+        fh.write(f"{size(p):>12}  {p}\n")
+print(f"\n[8] 明细已写入 {os.path.relpath(OUT, ROOT)} "
+      f"(可清理 {len(deletable)} 条 / 管线源 {len(pipeline)} 条)")
