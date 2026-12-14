@@ -5,6 +5,7 @@
 #include "TCAttributeSet.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCGameplayTags.h"
+#include "TCStatusRuleCatalog.h"
 
 namespace
 {
@@ -114,10 +115,10 @@ void UTCRuleResolver::ComputeCheckModifiers(
 		bAnyDisadvantage |= Entry.bGrantsDisadvantage;
 	}
 
-	if (ASC->HasMatchingGameplayTag(TCTags::State::Prone) || ASC->HasMatchingGameplayTag(TCTags::State::Blinded))
+	if (UTCStatusRuleCatalog::HasAnyActiveFlag(ASC, &FTCStatusRule::bAbilityCheckDisadvantage))
 	{
 		bAnyDisadvantage = true;
-		OutBreakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "ConditionDisadvantage", "状态劣势（倒地/目盲）"), 0));
+		OutBreakdown.Add(FTCModifierBreakdown(NSLOCTEXT("TC", "ConditionDisadvantage", "状态劣势"), 0));
 		OutBreakdown.Last().bGrantsDisadvantage = true;
 	}
 

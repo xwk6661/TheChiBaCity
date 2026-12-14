@@ -94,6 +94,8 @@ struct TCUI_API FTCCombatUnitHUDInfo
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsCrouched = false;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") bool bIsConcentrating = false;
 	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FString> ActiveConditions;
+	/** 与 ActiveConditions 同序的规则强调色，供 HUD 状态 pill 着色 */
+	UPROPERTY(BlueprintReadOnly, Category = "TC|HUD") TArray<FLinearColor> ActiveConditionColors;
 };
 
 /** 战斗 HUD 视图（纯数据，UI 只读） */
@@ -450,11 +452,15 @@ public:
 	bool HasBlockingModal() const;
 	bool IsModalOpen(ETCModalType Type) const;
 	int32 GetModalDepth() const { return ModalStack.Num(); }
+	/** 当前模态打开时刻（FPlatformTime::Seconds）；0 = 无模态。用于 HUD 重建时保持入场动画不重播。 */
+	double GetModalOpenedTimeSeconds() const { return ModalOpenedAtSeconds; }
 
 	FTCDialogueClientView GetDialogueView() const;
 	void SetReplicatedDialogueView(const FTCDialogueClientView& View);
 
 	FTCCombatHUDView BuildCombatHUDView() const;
+	/** HUD 布局用：当前是否处于战斗（避免每帧构造完整战斗视图）。 */
+	bool IsCombatActive() const;
 	FTCInventoryPanelView BuildInventoryView() const;
 	FTCCharacterSheetView BuildCharacterSheetView() const;
 	FTCJournalPanelView BuildJournalView() const;
@@ -467,6 +473,8 @@ public:
 	bool IsToastActive() const { return bToastActive; }
 	const FText& GetToastText() const { return ToastText; }
 	const FLinearColor& GetToastColor() const { return ToastColor; }
+	double GetToastOpenedTimeSeconds() const { return ToastOpenedAtSeconds; }
+	float GetToastDurationSeconds() const { return ToastDurationSeconds; }
 
 	/** HUD 与模态交互状态控制 */
 	void NotifyHUDStateChanged() { RefreshHUD(); }
@@ -552,6 +560,9 @@ private:
 	FTCInventoryEntryVM MakeItemVM(FName ItemId, int32 Count) const;
 
 	TArray<ETCModalType> ModalStack;
+	double ModalOpenedAtSeconds = 0.0;
+	double ToastOpenedAtSeconds = 0.0;
+	float ToastDurationSeconds = 2.6f;
 	FTCDialogueClientView ReplicatedDialogueView;
 	TArray<FString> RecentEventLogs;
 

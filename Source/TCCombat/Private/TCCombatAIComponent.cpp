@@ -8,6 +8,7 @@
 #include "TCAttributeSet.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "TCCombatActionCatalog.h"
+#include "TCStatusRuleCatalog.h"
 #include "TCServiceRegistry.h"
 #include "TCGameplayTags.h"
 #include "TCLog.h"
@@ -115,6 +116,11 @@ void UTCCombatAIComponent::ExecuteTurn()
 	const UTCAttributeSet* SelfAttrs = Registry->FindAttributeSet(CurrentEntityId);
 	if (!SelfActor || !SelfCombatant)
 	{
+		return;
+	}
+	if (UTCStatusRuleCatalog::FindBlockingActionRule(SelfASC))
+	{
+		TurnManager->ForceEndActiveTurn();
 		return;
 	}
 

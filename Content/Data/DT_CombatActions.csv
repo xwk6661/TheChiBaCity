@@ -10,6 +10,8 @@ HealingWord,治愈真言,远程低语治疗八格内友方生命值。,愈,Heal,
 Bless,祝福术,赐福友方并让攻击检定额外加一骰。,福,PartyStatus,Action,1,8,,Ally,,1,,,命中 +1d4,,,,,,,,,,Bless,3,sourceturnstart,Party,,,,,,,,,,,,CastLong,,,1.7,Buff,EBC75C
 FireBomb,烈火瓶,投掷炼金烈火瓶并在落点引燃。,火,ThrownAoE,Action,,6,1,CellOrAoE,,,,Bomb_AlchemistFire,AoE 1d6+燃烧,1d6,Damage.Fire,,,,,,,,Burning,2,targetturnstart,Target,,,,,,,,,,,,Throw,,,1.2,FireThrow,F06B2E
 PoisonBomb,蛇涎毒瓶,投掷毒瓶并让范围内单位进行体质豁免。,毒,ThrownAoE,Action,,6,1,CellOrAoE,,,,Bomb_PoisonVial,AoE 1d4+中毒,1d4,Damage.Poison,,,Ability.Constitution,Fixed,,13,,Poisoned,2,targetturnend,Target,,,,,,,,,,,,Throw,,,1.2,PoisonThrow,7AD152
+BlindingStrike,致盲击,瞄准眼部的一击：命中造成武器伤害，目标体质豁免失败则目盲 2 轮。,盲,GasAttack,Action,,1,,Hostile,,,,,武器伤+目盲,,,,,,,,,,,,,,,,,Blinded,Ability.Constitution,Strength,,,2,targetturnend,,Melee2,,,1.15,Impact,B3B3D6
+HoldPerson,定身术,一环专注法术：目标感知豁免失败则麻痹 2 轮；近战攻击对其自动重击。,定,SavingThrowStatus,Action,1,8,,Hostile,,1,,,麻痹 2 轮,,,,,Ability.Wisdom,Spellcasting,Ability.Wisdom,10,,Paralyzed,2,targetturnend,Target,,,,,,,,,,,,Cast,,,1.4,Buff,8F6BD6
 UsePotion,治疗药水,消耗附赠动作饮用背包中的治疗药水。,药,SelfHeal,BonusAction,,,,Self,,,1,Potion_Healing,治疗 2d4+2,,,2d4+2,,,,,,,,,,,,,,,,,,,,,,CastQuick,,,1,Heal,70DCA3
 Dash,疾走,消耗主行动并立即翻倍当前移动力预算。,奔,MovementBoost,Action,,,,Self,,,,,+30ft 移动,,,,,,,,,,,,,,,,,,,,,,,,60,Sprint,,,1,Buff,6BBCE6
 Disengage,撤离,进入撤离姿态并避免本回合触发借机攻击。,撤,SelfStatus,Action,,,,Self,,,,,免借机攻击,,,,,,,,,,Disengaged,1,sourceturnstart,Source,,,,,,,,,,,,DodgeB,,,1,Buff,8AAEE6

@@ -111,3 +111,63 @@ UTCGE_HighGround_Ranged::UTCGE_HighGround_Ranged()
 	DurationPolicy = EGameplayEffectDurationType::Infinite;
 	SetupGrantedTargetTag(this, GEComponents, TCTags::Combat::HighGround);
 }
+
+UTCGE_Status_Blinded::UTCGE_Status_Blinded()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Blinded);
+}
+
+UTCGE_Status_Charmed::UTCGE_Status_Charmed()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Charmed);
+}
+
+UTCGE_Status_Frightened::UTCGE_Status_Frightened()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Frightened);
+}
+
+UTCGE_Status_Grappled::UTCGE_Status_Grappled()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Grappled);
+}
+
+UTCGE_Status_Incapacitated::UTCGE_Status_Incapacitated()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Incapacitated);
+}
+
+UTCGE_Status_Paralyzed::UTCGE_Status_Paralyzed()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Paralyzed);
+}
+
+UTCGE_Status_Restrained::UTCGE_Status_Restrained()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Restrained);
+}
+
+UTCGE_Status_Stunned::UTCGE_Status_Stunned()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Stunned);
+}
+
+UTCGE_Status_Invisible::UTCGE_Status_Invisible()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Invisible);
+}
+
+UTCGE_Status_Exhaustion::UTCGE_Status_Exhaustion()
+{
+	DurationPolicy = EGameplayEffectDurationType::Infinite;
+	SetupGrantedTargetTag(this, GEComponents, TCTags::State::Exhaustion);
+}

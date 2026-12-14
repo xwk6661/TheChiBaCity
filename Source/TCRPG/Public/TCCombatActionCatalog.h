@@ -27,7 +27,23 @@ struct TCRPG_API FTCResolvedAttackFormula
 	UPROPERTY(BlueprintReadOnly) FString WeaponName;
 	UPROPERTY(BlueprintReadOnly) bool bHighGround = false;
 	UPROPERTY(BlueprintReadOnly) bool bRanged = false;
+	/** 目标处于近战自动重击状态（麻痹 / 昏迷）；由状态规则表声明 */
+	UPROPERTY(BlueprintReadOnly) bool bMeleeAutoCrit = false;
 	UPROPERTY(BlueprintReadOnly) TArray<FTCModifierBreakdown> Modifiers;
+};
+
+/** 一次 5e 豁免的结果；自动失败 / 优劣势均由状态规则表提供。 */
+USTRUCT(BlueprintType)
+struct TCRPG_API FTCSavingThrowResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly) bool bAutoFailed = false;
+	UPROPERTY(BlueprintReadOnly) bool bSaved = false;
+	UPROPERTY(BlueprintReadOnly) int32 Roll = 0;
+	UPROPERTY(BlueprintReadOnly) int32 Modifier = 0;
+	UPROPERTY(BlueprintReadOnly) int32 Total = 0;
+	UPROPERTY(BlueprintReadOnly) ETCAdvantageMode AdvantageMode = ETCAdvantageMode::Normal;
 };
 
 UCLASS()
@@ -61,6 +77,20 @@ public:
 		FGameplayTag AbilityTag,
 		ETCSaveDCFormula Formula,
 		int32 FixedDC);
+
+	/** 统一豁免掷骰：力量/敏捷自动失败、束缚敏捷劣势等都从状态规则表读取。 */
+	static FTCSavingThrowResult ResolveSavingThrow(
+		const UTCAbilitySystemComponent* TargetASC,
+		FGameplayTag SaveAbilityTag,
+		int32 SaveDC,
+		int64 Seed);
+
+	/** 豁免失败概率（预览与结算同口径；自动失败=100）。 */
+	static int32 ComputeSaveFailChancePct(
+		int32 Modifier,
+		int32 SaveDC,
+		ETCAdvantageMode AdvantageMode,
+		bool bAutoFail);
 
 	/**
 	 * 通用状态挂载：Apply Infinite GE + 登记回合生命周期 + 广播 StatusChanged。

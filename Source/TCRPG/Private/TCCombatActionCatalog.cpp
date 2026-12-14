@@ -8,7 +8,9 @@
 #include "TCRuleResolver.h"
 #include "TCDnDRuleLibrary.h"
 #include "TCStatusEffects.h"
+#include "TCStatusRuleCatalog.h"
 #include "TCGameplayTags.h"
+#include "TCDeterministicRandom.h"
 #include "TCInterfaces.h"
 #include "TCWorldLedgerSubsystem.h"
 #include "Engine/World.h"
@@ -115,6 +117,7 @@ namespace
 		const FString Key = Raw.ToLower();
 		if (Key == TEXT("opposedskill")) return ETCAbilityExecutionKind::OpposedSkill;
 		if (Key == TEXT("savingthrowdamage")) return ETCAbilityExecutionKind::SavingThrowDamage;
+		if (Key == TEXT("savingthrowstatus")) return ETCAbilityExecutionKind::SavingThrowStatus;
 		if (Key == TEXT("heal")) return ETCAbilityExecutionKind::Heal;
 		if (Key == TEXT("partystatus")) return ETCAbilityExecutionKind::PartyStatus;
 		if (Key == TEXT("thrownaoe")) return ETCAbilityExecutionKind::ThrownAoE;
@@ -346,6 +349,17 @@ const TArray<FTCCombatActionDef>& UTCCombatActionCatalog::GetAllActionDefs()
 		SetAnim(PowerStrike, TEXT("Heavy"), 1.1f);
 		Add(PowerStrike);
 
+		FTCCombatActionDef BlindingStrike = MakeActionDef(FName(TEXT("BlindingStrike")), TEXT("致盲击"),
+			TEXT("瞄准眼部的一击：命中造成武器伤害，目标体质豁免失败则目盲 2 轮。"),
+			TEXT("盲"), ETCActionCostType::Action, 0, 1, 0, ETCCombatTargetMode::Hostile, false, false, NAME_None, TEXT("武器伤+目盲"));
+		BlindingStrike.ExecutionKind = ETCAbilityExecutionKind::GasAttack;
+		BlindingStrike.AccentColor = FLinearColor(0.70f, 0.70f, 0.86f, 1.f);
+		BlindingStrike.VfxStyle = ETCAbilityVfxStyle::Impact;
+		SetHitStatus(BlindingStrike, TEXT("Blinded"), TEXT("Ability.Constitution"),
+			ETCSaveDCFormula::Strength, 2, ETCTurnTickPhase::OnTargetTurnEnd);
+		SetAnim(BlindingStrike, TEXT("Melee2"), 1.15f);
+		Add(BlindingStrike);
+
 		// 仅由 AI 在极端战况调用（倒地目标已有 2 次死亡豁免失败），不进入玩家技能栏。
 		FTCCombatActionDef Coup = MakeActionDef(FName(TEXT("CoupDeGrace")), TEXT("终结一击"),
 			TEXT("对相邻且濒死的倒地目标补刀，使其再承受一次死亡豁免失败。"),
@@ -411,6 +425,17 @@ const TArray<FTCCombatActionDef>& UTCCombatActionCatalog::GetAllActionDefs()
 		SetStatus(Bless, TEXT("Bless"), 3, ETCTurnTickPhase::OnSourceTurnStart, ETCStatusApplyTarget::Party);
 		SetAnim(Bless, TEXT("CastLong"), 1.7f);
 		Add(Bless);
+
+		FTCCombatActionDef HoldPerson = MakeActionDef(FName(TEXT("HoldPerson")), TEXT("定身术"),
+			TEXT("一环专注法术：目标感知豁免失败则麻痹 2 轮；近战攻击对其自动重击。"),
+			TEXT("定"), ETCActionCostType::Action, 1, 8, 0, ETCCombatTargetMode::Hostile, false, true, NAME_None, TEXT("麻痹 2 轮"));
+		HoldPerson.ExecutionKind = ETCAbilityExecutionKind::SavingThrowStatus;
+		HoldPerson.AccentColor = FLinearColor(0.56f, 0.42f, 0.84f, 1.f);
+		HoldPerson.VfxStyle = ETCAbilityVfxStyle::Buff;
+		SetSave(HoldPerson, TEXT("Ability.Wisdom"), ETCSaveDCFormula::Spellcasting, 10, TEXT("Ability.Wisdom"));
+		SetStatus(HoldPerson, TEXT("Paralyzed"), 2, ETCTurnTickPhase::OnTargetTurnEnd, ETCStatusApplyTarget::Target);
+		SetAnim(HoldPerson, TEXT("Cast"), 1.4f);
+		Add(HoldPerson);
 
 		FTCCombatActionDef FireBomb = MakeActionDef(FName(TEXT("FireBomb")), TEXT("烈火瓶"),
 			TEXT("投掷炼金烈火瓶：6 格射程，1 格半径 AoE 造成 1d6 火焰伤害并附加燃烧状态。"),
@@ -616,7 +641,17 @@ UClass* UTCCombatActionCatalog::FindStatusEffectClass(FName StatusId)
 		{ FName(TEXT("Burning")), UTCGE_Status_Burning::StaticClass() },
 		{ FName(TEXT("Bless")), UTCGE_Status_Bless::StaticClass() },
 		{ FName(TEXT("Dodging")), UTCGE_Action_Dodge::StaticClass() },
-		{ FName(TEXT("Disengaged")), UTCGE_Action_Disengage::StaticClass() }
+		{ FName(TEXT("Disengaged")), UTCGE_Action_Disengage::StaticClass() },
+		{ FName(TEXT("Blinded")), UTCGE_Status_Blinded::StaticClass() },
+		{ FName(TEXT("Charmed")), UTCGE_Status_Charmed::StaticClass() },
+		{ FName(TEXT("Frightened")), UTCGE_Status_Frightened::StaticClass() },
+		{ FName(TEXT("Grappled")), UTCGE_Status_Grappled::StaticClass() },
+		{ FName(TEXT("Incapacitated")), UTCGE_Status_Incapacitated::StaticClass() },
+		{ FName(TEXT("Paralyzed")), UTCGE_Status_Paralyzed::StaticClass() },
+		{ FName(TEXT("Restrained")), UTCGE_Status_Restrained::StaticClass() },
+		{ FName(TEXT("Stunned")), UTCGE_Status_Stunned::StaticClass() },
+		{ FName(TEXT("Invisible")), UTCGE_Status_Invisible::StaticClass() },
+		{ FName(TEXT("Exhaustion")), UTCGE_Status_Exhaustion::StaticClass() }
 	};
 	UClass* const* Found = StatusClasses.Find(StatusId);
 	return Found ? *Found : nullptr;
@@ -624,50 +659,18 @@ UClass* UTCCombatActionCatalog::FindStatusEffectClass(FName StatusId)
 
 FGameplayTag UTCCombatActionCatalog::FindStatusConditionTag(FName StatusId)
 {
-	static const TMap<FName, FGameplayTag> StatusTags = {
-		{ FName(TEXT("Prone")), TCTags::State::Prone },
-		{ FName(TEXT("Poisoned")), TCTags::State::Poisoned },
-		{ FName(TEXT("Burning")), TCTags::State::Burning },
-		{ FName(TEXT("Bless")), TCTags::State::Bless },
-		{ FName(TEXT("Dodging")), TCTags::State::Dodging },
-		{ FName(TEXT("Disengaged")), TCTags::State::Disengaged }
-	};
-	const FGameplayTag* Found = StatusTags.Find(StatusId);
-	return Found ? *Found : FGameplayTag();
+	const FTCStatusRule* Rule = UTCStatusRuleCatalog::FindRule(StatusId);
+	return Rule ? Rule->ConditionTag : FGameplayTag();
 }
 
 FText UTCCombatActionCatalog::GetStatusDisplayName(FName StatusId)
 {
-	static const TMap<FName, FText> StatusNames = {
-		{ FName(TEXT("Prone")), NSLOCTEXT("TC", "StatusProne", "倒地") },
-		{ FName(TEXT("Poisoned")), NSLOCTEXT("TC", "StatusPoisoned", "中毒") },
-		{ FName(TEXT("Burning")), NSLOCTEXT("TC", "StatusBurning", "燃烧") },
-		{ FName(TEXT("Bless")), NSLOCTEXT("TC", "StatusBless", "祝福") },
-		{ FName(TEXT("Dodging")), NSLOCTEXT("TC", "StatusDodging", "回避") },
-		{ FName(TEXT("Disengaged")), NSLOCTEXT("TC", "StatusDisengaged", "撤离") },
-		{ FName(TEXT("Blinded")), NSLOCTEXT("TC", "StatusBlinded", "目盲") },
-		{ FName(TEXT("Stunned")), NSLOCTEXT("TC", "StatusStunned", "震慑") },
-		{ FName(TEXT("Concentration")), NSLOCTEXT("TC", "StatusConcentration", "专注") }
-	};
-	const FText* Found = StatusNames.Find(StatusId);
-	return Found ? *Found : FText::FromName(StatusId);
+	return UTCStatusRuleCatalog::GetDisplayName(StatusId);
 }
 
 FText UTCCombatActionCatalog::GetStatusDescription(FName StatusId)
 {
-	static const TMap<FName, FText> StatusDescriptions = {
-		{ FName(TEXT("Prone")), NSLOCTEXT("TC", "StatusDescProne", "倒地（近战受击有优势，自身攻击劣势）") },
-		{ FName(TEXT("Poisoned")), NSLOCTEXT("TC", "StatusDescPoisoned", "中毒（攻击与属性检定劣势）") },
-		{ FName(TEXT("Burning")), NSLOCTEXT("TC", "StatusDescBurning", "燃烧（回合开始受到 1d4 火焰伤害）") },
-		{ FName(TEXT("Bless")), NSLOCTEXT("TC", "StatusDescBless", "祝福术（攻击检定 +1d4）") },
-		{ FName(TEXT("Dodging")), NSLOCTEXT("TC", "StatusDescDodging", "回避姿态（受击时攻击方劣势）") },
-		{ FName(TEXT("Disengaged")), NSLOCTEXT("TC", "StatusDescDisengaged", "撤离姿态（移动不触发借机攻击）") },
-		{ FName(TEXT("Blinded")), NSLOCTEXT("TC", "StatusDescBlinded", "目盲（攻击与依赖视觉的检定劣势）") },
-		{ FName(TEXT("Stunned")), NSLOCTEXT("TC", "StatusDescStunned", "震慑（无法行动）") },
-		{ FName(TEXT("Concentration")), NSLOCTEXT("TC", "StatusDescConcentration", "专注中（受伤需体质豁免维持）") }
-	};
-	const FText* Found = StatusDescriptions.Find(StatusId);
-	return Found ? *Found : GetStatusDisplayName(StatusId);
+	return UTCStatusRuleCatalog::GetDescription(StatusId);
 }
 
 int32 UTCCombatActionCatalog::ResolveSaveDC(
@@ -699,6 +702,68 @@ int32 UTCCombatActionCatalog::ResolveSaveDC(
 		return 8 + Prof + CastMod;
 	}
 	}
+}
+
+FTCSavingThrowResult UTCCombatActionCatalog::ResolveSavingThrow(
+	const UTCAbilitySystemComponent* TargetASC,
+	FGameplayTag SaveAbilityTag,
+	int32 SaveDC,
+	int64 Seed)
+{
+	FTCSavingThrowResult Result;
+	Result.Modifier = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, SaveAbilityTag);
+	Result.AdvantageMode = UTCStatusRuleCatalog::GetSavingThrowAdvantageMode(TargetASC, SaveAbilityTag);
+	Result.bAutoFailed = UTCStatusRuleCatalog::AutoFailsSavingThrow(TargetASC, SaveAbilityTag);
+	if (Result.bAutoFailed)
+	{
+		Result.bSaved = false;
+		return Result;
+	}
+
+	int32 Die = FTCDeterministicRandom::RollDie(20, Seed);
+	if (Result.AdvantageMode != ETCAdvantageMode::Normal)
+	{
+		const int32 Second = FTCDeterministicRandom::RollDie(
+			20, FTCDeterministicRandom::DeriveSubSeed(Seed, FName(TEXT("SaveAdvDie"))));
+		Die = (Result.AdvantageMode == ETCAdvantageMode::Advantage)
+			? FMath::Max(Die, Second)
+			: FMath::Min(Die, Second);
+	}
+	Result.Roll = Die;
+	Result.Total = Die + Result.Modifier;
+	Result.bSaved = Result.Total >= SaveDC;
+	return Result;
+}
+
+int32 UTCCombatActionCatalog::ComputeSaveFailChancePct(
+	int32 Modifier,
+	int32 SaveDC,
+	ETCAdvantageMode AdvantageMode,
+	bool bAutoFail)
+{
+	if (bAutoFail)
+	{
+		return 100;
+	}
+
+	int32 FailFaces = 0;
+	for (int32 Die = 1; Die <= 20; ++Die)
+	{
+		if (Die + Modifier < SaveDC)
+		{
+			++FailFaces;
+		}
+	}
+	float FailChance = static_cast<float>(FailFaces) / 20.f;
+	if (AdvantageMode == ETCAdvantageMode::Advantage)
+	{
+		FailChance *= FailChance;
+	}
+	else if (AdvantageMode == ETCAdvantageMode::Disadvantage)
+	{
+		FailChance = 1.f - (1.f - FailChance) * (1.f - FailChance);
+	}
+	return FMath::Clamp(FMath::RoundToInt(FailChance * 100.f), 0, 100);
 }
 
 bool UTCCombatActionCatalog::ApplyActionStatus(
@@ -804,6 +869,7 @@ TArray<FTCCombatActionDef> UTCCombatActionCatalog::GetActionsForEntity(const UOb
 		AddId(FName(TEXT("HealingWord")));
 		AddId(FName(TEXT("CureWounds")));
 		AddId(FName(TEXT("Bless")));
+		AddId(FName(TEXT("HoldPerson")));
 		AddId(FName(TEXT("UsePotion")));
 		AddId(FName(TEXT("Dodge")));
 		AddId(FName(TEXT("Disengage")));
@@ -909,21 +975,17 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 
 	if (SourceASC)
 	{
-		if (SourceASC->HasMatchingGameplayTag(TCTags::State::Invisible))
+		if (UTCStatusRuleCatalog::HasAnyActiveFlag(SourceASC, &FTCStatusRule::bSelfAttackAdvantage))
 		{
 			bAdv = true;
-			FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvInvisible", "隐形偷袭"), 0);
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvSelfStatus", "状态：自身攻击优势"), 0);
 			B.bGrantsAdvantage = true;
 			Out.Modifiers.Add(B);
 		}
-		if (SourceASC->HasMatchingGameplayTag(TCTags::State::Poisoned)
-			|| SourceASC->HasMatchingGameplayTag(TCTags::State::Blinded)
-			|| SourceASC->HasMatchingGameplayTag(TCTags::State::Prone)
-			|| SourceASC->HasMatchingGameplayTag(TCTags::State::Restrained)
-			|| SourceASC->HasMatchingGameplayTag(TCTags::State::Frightened))
+		if (UTCStatusRuleCatalog::HasAnyActiveFlag(SourceASC, &FTCStatusRule::bSelfAttackDisadvantage))
 		{
 			bDisadv = true;
-			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvSelf", "自身减益(中毒/目盲/倒地)"), 0);
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvSelfStatus", "状态：自身攻击劣势"), 0);
 			B.bGrantsDisadvantage = true;
 			Out.Modifiers.Add(B);
 		}
@@ -971,39 +1033,36 @@ FTCResolvedAttackFormula UTCCombatActionCatalog::ResolveAttackFormula(
 
 	if (TargetASC)
 	{
-		if (TargetASC->HasMatchingGameplayTag(TCTags::State::Dodging))
+		if (UTCStatusRuleCatalog::HasAnyActiveFlag(TargetASC, &FTCStatusRule::bIncomingAttackDisadvantage))
 		{
 			bDisadv = true;
-			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvDodge", "目标回避姿态"), 0);
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvIncoming", "目标状态：攻击劣势"), 0);
 			B.bGrantsDisadvantage = true;
 			Out.Modifiers.Add(B);
 		}
-		if (TargetASC->HasMatchingGameplayTag(TCTags::State::Prone))
-		{
-			if (!bRanged)
-			{
-				bAdv = true;
-				FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvTargetProne", "目标倒地(近战优势)"), 0);
-				B.bGrantsAdvantage = true;
-				Out.Modifiers.Add(B);
-			}
-			else
-			{
-				bDisadv = true;
-				FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvTargetProneRanged", "目标倒地(远程劣势)"), 0);
-				B.bGrantsDisadvantage = true;
-				Out.Modifiers.Add(B);
-			}
-		}
-		if (TargetASC->HasMatchingGameplayTag(TCTags::State::Blinded)
-			|| TargetASC->HasMatchingGameplayTag(TCTags::State::Stunned)
-			|| TargetASC->HasMatchingGameplayTag(TCTags::State::Paralyzed))
+		if (UTCStatusRuleCatalog::HasAnyActiveFlag(TargetASC, &FTCStatusRule::bTargetAttackAdvantage))
 		{
 			bAdv = true;
-			FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvTargetIncap", "目标失能/目盲"), 0);
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvTargetStatus", "目标状态：攻击优势"), 0);
 			B.bGrantsAdvantage = true;
 			Out.Modifiers.Add(B);
 		}
+		if (!bRanged && UTCStatusRuleCatalog::HasAnyActiveFlag(TargetASC, &FTCStatusRule::bTargetMeleeAttackAdvantage))
+		{
+			bAdv = true;
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "AdvTargetMeleeStatus", "目标状态：近战优势"), 0);
+			B.bGrantsAdvantage = true;
+			Out.Modifiers.Add(B);
+		}
+		if (bRanged && UTCStatusRuleCatalog::HasAnyActiveFlag(TargetASC, &FTCStatusRule::bTargetRangedAttackDisadvantage))
+		{
+			bDisadv = true;
+			FTCModifierBreakdown B(NSLOCTEXT("TC", "DisadvTargetRangedStatus", "目标状态：远程劣势"), 0);
+			B.bGrantsDisadvantage = true;
+			Out.Modifiers.Add(B);
+		}
+		Out.bMeleeAutoCrit = !bRanged && UTCStatusRuleCatalog::HasAnyActiveFlag(
+			TargetASC, &FTCStatusRule::bTargetMeleeAutoCrit);
 	}
 
 	Out.AdvMode = UTCDnDRuleLibrary::CombineAdvantage(bAdv, bDisadv);

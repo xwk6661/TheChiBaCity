@@ -247,6 +247,9 @@ private:
 	/** 当前行动者阵亡后的"下一帧推进"定时器；任何一次正常推进都应取消它，避免双重推进 */
 	FTimerHandle DeadActiveTurnTimer;
 
+	/** 被状态禁止行动时的"展示后自动跳过"定时器 */
+	FTimerHandle BlockedTurnTimer;
+
 	/** 本回合内的动作序号（每次 BeginTurn 归零），参与确定性种子派生 */
 	int32 TurnActionSequence = 0;
 

@@ -111,3 +111,86 @@ class TCRPG_API UTCGE_HighGround_Ranged : public UGameplayEffect
 public:
 	UTCGE_HighGround_Ranged();
 };
+
+// ── 数据驱动状态族：类只负责把对应 GameplayTag 挂到目标身上；
+//    具体机制（优势 / 禁行动 / 豁免自动失败）由 DT_StatusRules.csv 声明。
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Blinded : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Blinded();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Charmed : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Charmed();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Frightened : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Frightened();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Grappled : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Grappled();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Incapacitated : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Incapacitated();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Paralyzed : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Paralyzed();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Restrained : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Restrained();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Stunned : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Stunned();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Invisible : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Invisible();
+};
+
+UCLASS()
+class TCRPG_API UTCGE_Status_Exhaustion : public UGameplayEffect
+{
+	GENERATED_BODY()
+public:
+	UTCGE_Status_Exhaustion();
+};

@@ -704,7 +704,8 @@ enum class ETCAbilityExecutionKind : uint8
 	SelfHeal UMETA(DisplayName = "Self Heal"),
 	SelfStatus UMETA(DisplayName = "Self Status"),
 	MovementBoost UMETA(DisplayName = "Movement Boost"),
-	Finisher UMETA(DisplayName = "Finisher")
+	Finisher UMETA(DisplayName = "Finisher"),
+	SavingThrowStatus UMETA(DisplayName = "Saving Throw Status")
 };
 
 /** 豁免 DC 公式：固定值 / 施法属性 / 力量（武技） */

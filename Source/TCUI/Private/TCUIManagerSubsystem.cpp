@@ -14,6 +14,7 @@
 #include "TCAttributeSet.h"
 #include "TCAbilitySystemComponent.h"
 #include "TCCombatActionCatalog.h"
+#include "TCStatusRuleCatalog.h"
 #include "TCItemCatalog.h"
 #include "TCProgressionSubsystem.h"
 #include "TCDataAssets.h"
@@ -70,27 +71,21 @@ namespace
 		return TEXT("---");
 	}
 
-	TArray<FString> GatherConditionNames(const UTCAbilitySystemComponent* ASC, bool bIsCrouched)
+	void GatherConditions(
+		const UTCAbilitySystemComponent* ASC,
+		bool bIsCrouched,
+		TArray<FString>& OutLabels,
+		TArray<FLinearColor>& OutColors)
 	{
-		TArray<FString> Out;
 		if (bIsCrouched)
 		{
-			Out.Add(TEXT("潜行"));
+			OutLabels.Add(TEXT("潜行"));
+			OutColors.Add(FLinearColor(0.52f, 0.74f, 0.64f, 1.f));
 		}
-		if (!ASC)
+		if (ASC)
 		{
-			return Out;
+			UTCStatusRuleCatalog::CollectActiveLabels(ASC, OutLabels, OutColors);
 		}
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Bless)) Out.Add(TEXT("祝福+1d4"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Dodging)) Out.Add(TEXT("回避"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Disengaged)) Out.Add(TEXT("撤离"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Prone)) Out.Add(TEXT("倒地"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Burning)) Out.Add(TEXT("燃烧"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Poisoned)) Out.Add(TEXT("中毒"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Blinded)) Out.Add(TEXT("目盲"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Stunned)) Out.Add(TEXT("震慑"));
-		if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration)) Out.Add(TEXT("专注中"));
-		return Out;
 	}
 
 	FString FormatConditionStatusId(FName StatusId)
@@ -215,6 +210,8 @@ void UTCUIManagerSubsystem::PushToast(const FText& Text, const FLinearColor& Col
 	ToastText = Text;
 	ToastColor = Color;
 	bToastActive = true;
+	ToastOpenedAtSeconds = FPlatformTime::Seconds();
+	ToastDurationSeconds = FMath::Max(0.5f, DurationSeconds);
 	RefreshHUD();
 
 	UWorld* World = GetWorld();
@@ -232,7 +229,7 @@ void UTCUIManagerSubsystem::PushToast(const FText& Text, const FLinearColor& Col
 			Self->bToastActive = false;
 			Self->RefreshHUD();
 		}
-	}, FMath::Max(0.5f, DurationSeconds), false);
+	}, ToastDurationSeconds, false);
 }
 
 void UTCUIManagerSubsystem::HandleWorldEvent(const FTCWorldEvent& Event)
@@ -701,6 +698,7 @@ bool UTCUIManagerSubsystem::OpenModal(ETCModalType Type)
 	CancelSaveSlotConfirm();
 	CloseVerbMenu();
 	ModalStack.Add(Type);
+	ModalOpenedAtSeconds = FPlatformTime::Seconds();
 	OnModalStackChanged.Broadcast(GetTopModal());
 	SyncInputBlockers();
 	RefreshHUD();
@@ -711,6 +709,10 @@ void UTCUIManagerSubsystem::CloseModal(ETCModalType Type)
 {
 	ModalStack.Remove(Type);
 	CancelSaveSlotConfirm();
+	if (ModalStack.Num() == 0)
+	{
+		ModalOpenedAtSeconds = 0.0;
+	}
 	OnModalStackChanged.Broadcast(GetTopModal());
 	SyncInputBlockers();
 	RefreshHUD();
@@ -720,6 +722,7 @@ void UTCUIManagerSubsystem::CloseAllModals()
 {
 	ModalStack.Reset();
 	CancelSaveSlotConfirm();
+	ModalOpenedAtSeconds = 0.0;
 	OnModalStackChanged.Broadcast(ETCModalType::None);
 	SyncInputBlockers();
 	RefreshHUD();
@@ -896,6 +899,13 @@ void UTCUIManagerSubsystem::SetReplicatedDialogueView(const FTCDialogueClientVie
 	OnModalStackChanged.Broadcast(GetTopModal());
 	SyncInputBlockers();
 	RefreshHUD();
+}
+
+bool UTCUIManagerSubsystem::IsCombatActive() const
+{
+	const UWorld* World = GetWorld();
+	const UTCTurnManagerSubsystem* TurnManager = World ? World->GetSubsystem<UTCTurnManagerSubsystem>() : nullptr;
+	return TurnManager && TurnManager->IsInCombat();
 }
 
 FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
@@ -1096,7 +1106,7 @@ FTCCombatHUDView UTCUIManagerSubsystem::BuildCombatHUDView() const
 			Info.bIsActiveTurn = bInCombat && (Id == View.ActiveEntity);
 			Info.bIsCrouched = bCrouched;
 			Info.bIsConcentrating = ASC && ASC->HasMatchingGameplayTag(TCTags::State::Concentration);
-			Info.ActiveConditions = GatherConditionNames(ASC, bCrouched);
+			GatherConditions(ASC, bCrouched, Info.ActiveConditions, Info.ActiveConditionColors);
 			View.Units.Add(Info);
 		}
 	}

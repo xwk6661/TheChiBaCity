@@ -3,6 +3,7 @@
 #include "TCHUDOverlayWidget.h"
 #include "TCUIManagerSubsystem.h"
 #include "TCUIStyle.h"
+#include "TCRevealBox.h"
 #include "TCCombatActionCatalog.h"
 #include "TCInventoryPanel.h"
 #include "TCCharacterSheetPanel.h"
@@ -90,7 +91,13 @@ void STCHUDOverlayWidget::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		.HAlign(HAlign_Right)
 		.VAlign(VAlign_Bottom)
-		.Padding(FMargin(0.f, 0.f, 16.f, 14.f))
+		.Padding(TAttribute<FMargin>::CreateLambda([this]()
+		{
+			const UTCUIManagerSubsystem* Manager = UIManagerPtr.Get();
+			return (Manager && Manager->IsCombatActive())
+				? FMargin(0.f, 0.f, 16.f, 226.f)
+				: FMargin(0.f, 0.f, 16.f, 14.f);
+		}))
 		[
 			SAssignNew(EventLogContainer, SVerticalBox)
 		]
@@ -198,31 +205,38 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 			ToastContainer->AddSlot()
 			.AutoHeight()
 			[
-				SNew(SBorder)
-				.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-				.BorderBackgroundColor(Palette::Shadow)
-				.Padding(FMargin(3.f, 3.f, 0.f, 0.f))
+				SNew(STCRevealBox)
+				.StartTimeSeconds(Manager->GetToastOpenedTimeSeconds())
+				.FadeInSeconds(0.14f)
+				.FadeOutSeconds(0.26f)
+				.LifeSeconds(Manager->GetToastDurationSeconds())
 				[
 					SNew(SBorder)
 					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Palette::PanelDeep)
-					.Padding(FMargin(1.f))
+					.BorderBackgroundColor(Palette::Shadow)
+					.Padding(FMargin(3.f, 3.f, 0.f, 0.f))
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth()
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+						.BorderBackgroundColor(Palette::PanelDeep)
+						.Padding(FMargin(1.f))
 						[
-							SNew(SBox).WidthOverride(4.f)
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth()
 							[
-								SNew(SBorder)
-								.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-								.BorderBackgroundColor(Accent)
+								SNew(SBox).WidthOverride(4.f)
+								[
+									SNew(SBorder)
+									.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+									.BorderBackgroundColor(Accent)
+								]
 							]
-						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(14.f, 7.f))
-						[
-							SNew(STextBlock)
-							.Text(Manager->GetToastText())
-							.ColorAndOpacity(FSlateColor(Palette::TextBody))
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(14.f, 7.f))
+							[
+								SNew(STextBlock)
+								.Text(Manager->GetToastText())
+								.ColorAndOpacity(FSlateColor(Palette::TextBody))
+							]
 						]
 					]
 				]
@@ -274,7 +288,12 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				[
 					SNew(SBorder)
 					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Accent)
+					.BorderBackgroundColor_Lambda([bIsActive = Unit.bIsActiveTurn, Accent]()
+					{
+						return FSlateColor(bIsActive
+							? Palette::GoldTitle.CopyWithNewOpacity(PulseAlpha(0.55f, 1.f, 3.2f))
+							: Accent);
+					})
 					.Padding(FMargin(Unit.bIsActiveTurn ? 2.f : 1.f))
 					[
 						SNew(SBorder)
@@ -568,9 +587,12 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 				TSharedRef<SHorizontalBox> CondRow = SNew(SHorizontalBox);
 				for (int32 c = 0; c < FMath::Min(3, Unit.ActiveConditions.Num()); ++c)
 				{
+					const FLinearColor CondColor = Unit.ActiveConditionColors.IsValidIndex(c)
+						? Unit.ActiveConditionColors[c]
+						: Palette::Warning;
 					CondRow->AddSlot().AutoWidth().Padding(FMargin(0.f, 0.f, 4.f, 0.f))
 					[
-						MakePill(Unit.ActiveConditions[c], FLinearColor(0.18f, 0.14f, 0.24f, 0.95f), Palette::Warning)
+						MakePill(Unit.ActiveConditions[c], CondColor.CopyWithNewOpacity(0.16f), CondColor)
 					];
 				}
 				CardContent->AddSlot().AutoHeight().Padding(FMargin(0.f, 4.f, 0.f, 0.f))[ CondRow ];
@@ -1243,16 +1265,28 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 
 			if (ActiveModalWidget.IsValid())
 			{
+				const double ModalOpenedAt = Manager->GetModalOpenedTimeSeconds();
 				ModalContainer->SetVisibility(EVisibility::Visible);
 				ModalContainer->AddSlot().FillHeight(1.f)
 				[
-					SNew(SBorder)
-					.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
-					.BorderBackgroundColor(Palette::Scrim)
-					.HAlign(HAlign_Center)
-					.VAlign(VAlign_Center)
+					SNew(STCRevealBox)
+					.StartTimeSeconds(ModalOpenedAt)
+					.FadeInSeconds(0.12f)
 					[
-						ActiveModalWidget.ToSharedRef()
+						SNew(SBorder)
+						.BorderImage(FAppStyle::GetBrush(TEXT("WhiteBrush")))
+						.BorderBackgroundColor(Palette::Scrim)
+						.HAlign(HAlign_Center)
+						.VAlign(VAlign_Center)
+						[
+							SNew(STCRevealBox)
+							.StartTimeSeconds(ModalOpenedAt)
+							.FadeInSeconds(0.18f)
+							.StartScale(0.985f)
+							[
+								ActiveModalWidget.ToSharedRef()
+							]
+						]
 					]
 				];
 			}
@@ -1312,12 +1346,12 @@ void STCHUDOverlayWidget::RefreshFromSubsystem()
 							MakeRule(Palette::HairlineSoft)
 						];
 					}
-					LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 5.f, 10.f, 5.f))
+					LogBox->AddSlot().AutoHeight().Padding(FMargin(10.f, 6.f, 10.f, 6.f))
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Logs[Idx]))
-						.ColorAndOpacity(FSlateColor(Palette::TextMuted))
-						.Font(Font(10))
+						.ColorAndOpacity(FSlateColor(Palette::TextBody.CopyWithNewOpacity(0.88f)))
+						.Font(Font(11))
 						.AutoWrapText(true)
 					];
 				}

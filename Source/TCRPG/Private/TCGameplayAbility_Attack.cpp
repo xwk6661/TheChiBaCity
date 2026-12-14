@@ -214,7 +214,7 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 			FTCDeterministicRandom::DeriveSubSeed(AttackSeed, FName(TEXT("BlessDie"))));
 	}
 
-	const bool bCrit = (HitDie == 20) || (!Formula.bRanged && TargetASC && TargetASC->HasMatchingGameplayTag(TCTags::State::Paralyzed));
+	const bool bCrit = (HitDie == 20) || Formula.bMeleeAutoCrit;
 	const bool bCritMiss = (HitDie == 1);
 	const int32 HitTotal = HitDie + Formula.AttackBonus + BlessBonus;
 	const bool bHit = bCrit || (!bCritMiss && HitTotal >= Formula.TargetAC);
@@ -285,11 +285,10 @@ void UTCGameplayAbility_Attack::ActivateAbility(
 			const int32 SaveDC = UTCCombatActionCatalog::ResolveSaveDC(
 				SourceASC, ActionDef->HitStatusSaveDCAbilityTag,
 				ActionDef->HitStatusSaveDCFormula, ActionDef->HitStatusFixedSaveDC);
-			const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(
-				TargetASC, ActionDef->HitStatusSaveAbilityTag);
-			const int32 SaveRoll = FTCDeterministicRandom::RollDie(
-				20, FTCDeterministicRandom::DeriveSubSeed(AttackSeed, FName(TEXT("HitStatusSave"))));
-			bApplyStatus = (SaveRoll + SaveMod) < SaveDC;
+			const FTCSavingThrowResult Save = UTCCombatActionCatalog::ResolveSavingThrow(
+				TargetASC, ActionDef->HitStatusSaveAbilityTag, SaveDC,
+				FTCDeterministicRandom::DeriveSubSeed(AttackSeed, FName(TEXT("HitStatusSave"))));
+			bApplyStatus = !Save.bSaved;
 		}
 
 		if (bApplyStatus)

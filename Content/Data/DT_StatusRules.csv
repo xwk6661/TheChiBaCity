@@ -1,0 +1,20 @@
+StatusId,ConditionTag,DisplayName,Description,AccentColor,SortOrder,Harmful,BlocksActions,BlocksMovement,BlocksReactions,BlocksOpportunityAttacks,SelfAttackAdvantage,SelfAttackDisadvantage,TargetAttackAdvantage,TargetMeleeAttackAdvantage,TargetRangedAttackDisadvantage,TargetMeleeAutoCrit,IncomingAttackDisadvantage,AbilityCheckDisadvantage,AutoFailStrengthSaves,AutoFailDexteritySaves,DexteritySaveDisadvantage
+Concentration,State.Condition.Concentration,专注,专注中（受伤需体质豁免维持）,EBC75C,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+Bless,State.Condition.Bless,祝福,祝福术（攻击检定 +1d4）,EBC75C,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+Invisible,State.Condition.Invisible,隐形,隐形（自身攻击优势，敌方攻击劣势）,8BD3E6,15,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0
+Dodging,State.Condition.Dodging,回避,回避姿态（受击时攻击方劣势）,6E7BE8,20,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0
+Disengaged,State.Condition.Disengaged,撤离,撤离姿态（移动不触发借机攻击）,7A8FCB,25,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+Prone,State.Condition.Prone,倒地,倒地（近战受击有优势，远程受击劣势，自身攻击与检定劣势）,E0B357,30,1,0,0,0,0,0,1,0,1,1,0,0,1,0,0,0
+Poisoned,State.Condition.Poisoned,中毒,中毒（攻击与属性检定劣势）,7AD152,40,1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0
+Charmed,State.Condition.Charmed,魅惑,魅惑（无法攻击施加者）,D96BB5,45,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+Burning,State.Condition.Burning,燃烧,燃烧（回合开始受到 1d4 火焰伤害）,F06B2E,50,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+Frightened,State.Condition.Frightened,恐惧,恐惧（攻击与属性检定劣势，不敢接近恐惧源）,C25B4A,55,1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0
+Blinded,State.Condition.Blinded,目盲,目盲（自身攻击与视觉检定劣势，敌方攻击优势）,B3B3C8,60,1,0,0,0,0,0,1,1,0,0,0,0,1,0,0,0
+Grappled,State.Condition.Grappled,被擒,被擒（无法移动）,A87A52,65,1,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+Incapacitated,State.Condition.Incapacitated,失能,失能（无法使用动作或反应）,D9D0B0,70,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0
+Restrained,State.Condition.Restrained,束缚,束缚（无法移动，自身攻击劣势，敌方攻击优势，敏捷豁免劣势）,C9A34A,75,1,0,1,0,0,0,1,1,0,0,0,0,0,0,0,1
+Stunned,State.Condition.Stunned,震慑,震慑（无法行动或移动，敌方攻击优势，力量/敏捷豁免自动失败）,9B7BE0,78,1,1,1,1,1,0,0,1,0,0,0,0,0,1,1,0
+Paralyzed,State.Condition.Paralyzed,麻痹,麻痹（无法行动或移动，近战自动重击，力量/敏捷豁免自动失败）,8F6BD6,80,1,1,1,1,1,0,0,1,0,0,1,0,0,1,1,0
+Surprised,State.Condition.Surprised,受惊,受惊（首轮无法行动）,C25B4A,85,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0
+Exhaustion,State.Condition.Exhaustion,力竭,力竭（属性检定劣势）,8A7F73,90,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0
+Unconscious,State.Condition.Unconscious,昏迷,昏迷（无法行动或移动，近战自动重击）,857F72,95,1,1,1,1,1,0,0,1,0,0,1,0,0,1,1,0

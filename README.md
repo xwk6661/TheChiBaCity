@@ -1,12 +1,12 @@
 # TheChiBaCity 开发指南文档体系
 
-> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡（仅差本机 5 分钟双路线手玩）/ M3 核心战斗、动作表数据化、表现层、模块化 UI 与 Mixamo 动画体系已落地`（对齐 2026-12-11）。单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 **15 条动作定义（14 条玩家动作 + AI 处决，含毒瓶）**、**5e 优劣势（含近身远程劣势）与悬停优/劣势来源提示**、**小队共享经验 / Lv1–5 成长 / 短休·长休资源**、**战斗全灭失败结算（读档最近自动档 / 重开本关，探索态可恢复）**、**敌方 AI 战术升级（无法出手时回避自保、残血自饮药水、多敌聚团时投掷炸弹、集火残血目标、对两次死亡豁免失败的倒地队员受限补刀；消耗品经统一容器解析从各自容器扣减，不再误扣玩家共享背包）**、**小队倒地濒死 / 死亡豁免（HP 归零转昏迷、可被治疗救起；回合开始掷死亡豁免：自然 20 苏醒、3 成功稳定、3 失败阵亡；胜利后自动起身；HUD/铭牌显示「濒死」与豁免进度）**、**统一视觉与结构的全套 Slate UI（车卡 / 档案 / 背包 / 暂停存读档 / 日志 / 搜刮 / 单位观察 / 通关结算 / 战斗全灭 9 个全屏面板 + HUD + 贴底对话控制台 + 技能人格化内心声线 + 心智内阁）**、**5 角色 × 32 段 Mixamo 动画（160 个 AnimSequence）+ 统一移动状态机 + 动作表 `AnimationSlots` 驱动 + 低模武器代理**、13 套无头回归、`CompileAllBlueprints` 与 7 机位视觉探针均已通过。
-> **同步基线（2026-12-11）**：编译 `Result: Succeeded`、回归 `13/13`、探针 `7/7`（均值 97.7~123.2，黄昏调色基线）、战斗 HUD / 探索 HUD / 对话控制台 / 战斗全灭结算卡 1600×900 实机截图核验（技能栏单字徽标 + 强调色、悬停预览分行、等级/经验、短休·长休入口、说话人徽标、心智内阁声线带、可滚动对话历史）；手玩验收口径见 [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md)，证据回收用 `Scripts/collect_playtest_log.bat`。
-> **2026-12-07 动画全量替换 / 12-11 数据化**：弃用 Manny 动画内容，改由 `Scripts/Assets/anim_pipeline/` 把 Mixamo FBX 合并为 Y Bot GLB 后导入并重定向；`ATCCharacterBase` 新增 0.1s 移动状态机（探索四向走/跑、潜行、战斗持械/弩手瞄准）、回合机动作事件触发 + `DT_CombatActions.csv` 的 `AnimationSlots` 选槽、受击分级/死亡定格/起身、低模武器挂件。详见 [docs/07_角色动画体系.md](docs/07_角色动画体系.md)。
+> **文档状态**：`M0 ✅ / M1 ✅ / M2 🟡（仅差本机 5 分钟双路线手玩）/ M3 核心战斗、动作表数据化、状态规则表、表现层、模块化 UI 与 Mixamo 动画体系已落地`（对齐 2026-12-12）。单人可玩、SUDS 对话检定闭环、GAS `ExecCalc` 伤害/治疗与 **17 条动作定义（16 条玩家动作 + AI 处决，含毒瓶与控制法术）**、**`DT_StatusRules.csv` 19 状态 × 22 列规则表（禁行动/移动/反应、攻击优劣势、近战自动重击、豁免自动失败/劣势）**、**5e 优劣势（含近身远程劣势）与悬停优/劣势来源提示**、**小队共享经验 / Lv1–5 成长 / 短休·长休资源**、**战斗全灭失败结算（读档最近自动档 / 重开本关，探索态可恢复）**、**敌方 AI 战术升级（无法出手时回避自保、残血自饮药水、多敌聚团时投掷炸弹、集火残血目标、对两次死亡豁免失败的倒地队员受限补刀；消耗品经统一容器解析从各自容器扣减，不再误扣玩家共享背包）**、**小队倒地濒死 / 死亡豁免（HP 归零转昏迷、可被治疗救起；回合开始掷死亡豁免：自然 20 苏醒、3 成功稳定、3 失败阵亡；胜利后自动起身；HUD/铭牌显示「濒死」与豁免进度）**、**统一视觉与结构的全套 Slate UI（车卡 / 档案 / 背包 / 暂停存读档 / 日志 / 搜刮 / 单位观察 / 通关结算 / 战斗全灭 9 个全屏面板 + HUD + 贴底对话控制台 + 技能人格化内心声线 + 心智内阁）**、**5 角色 × 32 段 Mixamo 动画（160 个 AnimSequence）+ 统一移动状态机 + 动作表 `AnimationSlots` 驱动 + 低模武器代理**、14 套无头回归、`CompileAllBlueprints` 与 7 机位视觉探针均已通过。
+> **同步基线（2026-12-12）**：编译 `Result: Succeeded`、回归 `14/14`、探针 `7/7`（均值 97.7~123.2，黄昏调色基线）、战斗 HUD / 探索 HUD / 对话控制台 / 战斗全灭结算卡 1600×900 实机截图核验（技能栏单字徽标 + 强调色、悬停预览分行、等级/经验、短休·长休入口、说话人徽标、心智内阁声线带、可滚动对话历史、模态/Toast 淡入与先攻呼吸描边）；手玩验收口径见 [docs/M2_手玩检查单.md](docs/M2_手玩检查单.md)，证据回收用 `Scripts/collect_playtest_log.bat`。
+> **2026-12-07 动画全量替换 / 12-12 状态规则**：弃用 Manny 动画内容，改由 `Scripts/Assets/anim_pipeline/` 把 Mixamo FBX 合并为 Y Bot GLB 后导入并重定向；`ATCCharacterBase` 新增 0.1s 移动状态机（探索四向走/跑、潜行、战斗持械/弩手瞄准）、回合机动作事件触发 + `DT_CombatActions.csv` 的 `AnimationSlots` 选槽、受击分级/死亡定格/起身、低模武器挂件。状态机制统一由 `DT_StatusRules.csv` + `UTCStatusRuleCatalog` 驱动，详见 [docs/07_角色动画体系.md](docs/07_角色动画体系.md) 与 [docs/02 §5.4](docs/02_模块接口与数据契约.md#54-状态规则表-dt_statusrulescsv2026-12-12-落地)。
 > **2026-12-04~05 实机反馈闭环（13 项）**：表现层改为真实粒子 + 伤害跳字 + 命中顿帧 + 镜头跟随/震屏；远程不再替玩家冲锋、动画禁根运动 + 格心锚定、借机攻击（含单格移动）、状态回合到期（倒地会起身）、受击特效强制回收、UI 输入遮罩、右键单位观察、战况日志记录具体动作、敌我角色种子表统一。
 > **目标引擎**：Unreal Engine 5.6.1（`++UE5+Release-5.6` / CL `44394996`，两端共用版本基线）；设备A为 `D:\UnrealEngine\UE_5.6`，设备B（当前设备）为 `D:\UnrealEngine\UE_5.6`（`F:` 布局已于 2026-12-02 移除，见 §5.3），详见 [§五 双设备环境与隔离规约](#五双设备环境与隔离规约2026-12-02)。
 > **核心技术栈**：`UE 5.6 C++` + `GAS (GameplayAbilities)` + `SUDS`（分支对话底座）+ `EnhancedInput` + `NavMesh`（探索）+ `自研 150cm 多层网格`（战斗）+ `Listen Server 联机支持`
-> **更新日期**：2026-12-11
+> **更新日期**：2026-12-12
 
 ---
 
@@ -105,7 +105,7 @@
 4. **表述规范**：后续文档写“设备A/设备B”；单独出现“本机”时指读者当前所在设备，环境结论必须附实测日期与设备名。
 5. **变更留痕**：环境事实只更新本节与 `docs/01` §2；A/B 各自维护自己那一列，不替对方“推测”实测值。
 
-### 5.5 当前阶段状态（2026-12-03 更新）
+### 5.5 当前阶段状态（2026-12-12 更新）
 
 * **M0 已交付**：`Scripts/build.bat` 全量编译 `Result: Succeeded`（退出码 0）；`-game -nullrhi -unattended -nosplash` 启动退出码 0；`SUDSTest` PASS。
 * **M1 已交付**：11 个模块（9 Runtime：L0–L3 共 8 + 主壳 `TheChiBaCity`；另 `TCAutomation` + `TheChiBaCityEditor`）编译通过；`TCCore` 契约、L1 三模块（World/RPG/Grid）与 L2/L3 骨架可运行。
@@ -113,7 +113,8 @@
   * **关卡与数据**：`L_VS_DockyardGate.umap` 由 `bake_vs_dockyard.py` 幂等产出（**139 Actor**（2026-12-06 环境换装后；12-03 白盒时为 34）/ 运行时烘焙 **200** 战斗格，2026-12-03 实测 / 4 出生点 / 7 探针机位 / 6 层 Outliner）；`DT_Skills`(18) / `DT_Backgrounds`(6) / `D_VS_GateGuard.sud` / `DT_Checks_VS` 已入库，`NPC_DockGuard_01` 与增强版 `Cont_Supply_01`（含指环/短剑/金币/线索账本/治疗药水）可正常交互。
   * **战斗规则与前后台重构**：
     * 补齐 GAS `UTCDamageExecution` (`ExecCalc`)、`UTCGE_Damage_Instant`、`UTCGE_Healing_Instant` 与 UE 5.6 `UTargetTagsGameplayEffectComponent` 规范状态 GE（`Bless`/`Burning`/`Dodging`/`Disengaged`/`Prone`/`HighGround`），`UTCAttributeSet` 支持 `TempHealth` 优先吸收伤害与 `Dash` 移动上限翻倍；
-    * 新增 `UTCCombatActionCatalog` 与 `Content/Data/DT_CombatActions.csv`（**15 条定义：14 条玩家动作 + AI 处决 `CoupDeGrace`**；玩家动作含 `Attack`、`RangedAttack`、`PowerStrike`、`Shove`、`SacredFlame`、`CureWounds`、`HealingWord`、`Bless`、`FireBomb` 1 格 AoE、`PoisonBomb`、`UsePotion`、`Dash`、`Disengage`、`Dodge`）及 `UTCItemCatalog`（14 件物品与装备系统：武器/护甲/盾牌/饰品自动重算 AC 与武器骰），并实现全 5e 优势/劣势抵消、高地 `+2`、半/3/4/全掩体、祝福 `+1d4` 与燃烧 `1d4` 回合初结算；
+    * 新增 `UTCCombatActionCatalog` 与 `Content/Data/DT_CombatActions.csv`（**17 条定义：16 条玩家动作 + AI 处决 `CoupDeGrace`**；玩家动作含 `Attack`、`RangedAttack`、`PowerStrike`、`Shove`、`BlindingStrike`、`SacredFlame`、`CureWounds`、`HealingWord`、`Bless`、`HoldPerson`、`FireBomb` 1 格 AoE、`PoisonBomb`、`UsePotion`、`Dash`、`Disengage`、`Dodge`）及 `UTCItemCatalog`（14 件物品与装备系统：武器/护甲/盾牌/饰品自动重算 AC 与武器骰），并实现全 5e 优势/劣势抵消、高地 `+2`、半/3/4/全掩体、祝福 `+1d4` 与燃烧 `1d4` 回合初结算；
+    * 新增 `Content/Data/DT_StatusRules.csv`（**19 条状态 / 22 列**）与 `UTCStatusRuleCatalog`：被控单位的行动/移动/反应、攻击优劣势、近战自动重击、属性检定劣势、力量/敏捷豁免自动失败与敏捷豁免劣势全部读同一张规则表；回合机、攻击求解、AI、HUD 状态短名与颜色共用该数据源，不再按状态名写 if 链；
     * 修复足底坐标原点偏高导致的射线越掩体 Bug 与 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为 `INDEX_NONE` 的坐标 Bug；前端支持鼠标实时悬停命中率/伤害区间/掩体/借机威胁格预测、路径折线、AoE 预览与调试射线反馈、`[1-9]` 选招+点击释放、战时 AI 高地/掩体/推撞决策及 `0.45s` 动作停顿。
   * **完整游戏标准模块化 UI（0-Tick Slate + 头顶 3D 铭牌）**：
     * 按黑曜石+暗金视觉规范拆分为 `TCUIStyle`、`STCInventoryPanel`（纸娃娃装备槽 + 分类筛选 + 详情检查 + 负重/金币）、`STCCharacterSheetPanel`（六维/AC 拆解 + `DT_Skills` 18 项技能与内心声线 + 战斗技能法术书）、`STCQuestJournalPanel`（任务阶段/线索事实/守卫警戒）、`STCLootPanel`（箱子与阵亡尸体战利品弹窗）、`STCPauseMenuPanel`（3 槽原子存读档）及重构 `STCHUDOverlayWidget`（BG3 风格先攻条、小队卡、动作经济点、实时悬停预测卡、1–9 技能栏与可折叠战况日志）；
@@ -150,7 +151,7 @@
   * **受击特效不再常驻**：① 弩矢（`RadiusCm<=0`）落地只出火花，不再调用 `PlayExplosion`——旧实现每次远程射击都在目标身上炸一团火+烟，连射时读作"永不熄灭"；② 所有 StarterContent 粒子（含循环发射的 `P_Fire/P_Smoke/P_Ambient_Dust/P_Steam_Lit`）一律给宿主 `SetLifeSpan` 强制回收，命中火花 0.5s / 暴击 0.7s / 治疗 0.8s / 爆炸 1.1~1.2s；③ 规模上调让命中更醒目（火花 1.35、暴击 2.1、爆炸按半径 180 换算）。
   * **战术覆盖层质感**：地面色块加 1.6px 描边（只铺色会糊成一片），俯视角下仍能读出一格一格。
   * **文案瘦身**：观察面板去掉"敌我同源/容器账本"这类实现说明，只留玩家需要的信息（状态 / 装备 / 物资）。
-  * **验收**：`Scripts/build.bat` 退出码 0；回归 `Status=PASS` / `9/9` / `FailureCount=0`（**当时口径；现行基线 13/13**；含新增单格借机断言）；`FireBombCheck`（落点火焰）与 `FireBombGone`（6s 后完全干净）两帧对比核验特效已回收。
+  * **验收**：`Scripts/build.bat` 退出码 0；回归 `Status=PASS` / `9/9` / `FailureCount=0`（**当时口径；现行基线 14/14**；含新增单格借机断言）；`FireBombCheck`（落点火焰）与 `FireBombGone`（6s 后完全干净）两帧对比核验特效已回收。
 * **2026-12-05 三轮（弩矢火花残留 / 倒地不消失）**：
   * **火花残留**：`SpawnFX` 改为"宿主 `LifeSpan` + 独立定时器强制 `DeactivateSystem + KillParticlesForced + 销毁"双保险——旧实现只给 `SpawnEmitterAtLocation` 返回组件的宿主设寿命，宿主归属不确定时会静默失效（电火花就一直挂在场上）。`-TCDemoImpact` 增加残留审计日志，实测"特效触发 3.6s 后场上残留粒子宿主：0"。
   * **倒地不消失**：① 回合机**从不分发 `OnTargetTurnEnd`**（只跑 `OnSourceTurnStart/End` 与 `OnRoundStart`），而 Shove 的 Prone 正好登记在这个相位 → 永久挂载；现补发 `OnTargetTurnEnd`（以及 `OnTargetTurnStart`）。② 到期时除删除 GE 句柄外，再按 `ConditionTag` 调用 `RemoveActiveEffectsWithGrantedTags` 兜底（句柄失配时只删句柄会留下"标签还在、角色永远倒地"）。③ `AdvanceTurn` 加**重入锁**（AI 结束回合与玩家推进同帧触发会重复扣减剩余轮数）。实测：AI 推倒调查员后，其回合结束即 `[Pose] 起身` + `[ASC] 回合状态 Prone 到期移除（剩余标签=0）`。
@@ -223,6 +224,11 @@
   * **车卡真正数据化**：职业卡按 `GetAllClasses()` 的**条数**铺开（旧代码硬编码 3 张），六维在职业模板上做 4 点自由加点（8–18，实时显示剩余点数与模板差值），新增「名牌字」编辑，右侧实时预览「这套配置会得到什么动作快捷栏」（`AbilityIds` → 动作表，顺序即槽位顺序，未定义动作标红）——换职业立刻看到技能栏变化，确认时把 `AbilityScores / BadgeChar` 写进角色卡，与 CSV/资产同一条通道。
   * **第 10 槽热键缺陷**：`ATCPlayerController` 的 IMC 装配循环写成 `i < 9`，第 10 槽的 `0` 键从未映射（HUD 却照样显示 `[0]` 徽标），改为按 `HotkeyActions.Num()` 全量映射。
   * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `SuiteCount=11` / `FailureCount=0`（含新增 UI 模态断言）；`-TCDemoDialogue -TCHudShot` 与车卡面板 1600×900 截图核验通过。
+* **2026-12-12 状态规则表与控制动作**：
+  * 新增 `UTCStatusRuleCatalog` + `DT_StatusRules.csv`，19 个状态集中声明禁行动、禁移动、禁反应、借机威胁、攻击优劣势、近战自动重击、属性检定劣势与豁免自动失败/劣势；`UTCTurnManagerSubsystem`、`UTCCombatActionCatalog`、`UTCGameplayAbility_Attack`、AI 与 HUD 均改为读规则标志。
+  * 动作表扩到 17 条：新增游荡者 `BlindingStrike`（命中后体质豁免，失败目盲 2 轮）与牧师 `HoldPerson`（感知豁免失败麻痹 2 轮，专注）；新增通用 `SavingThrowStatus` 执行族，`ThrownAoE / SavingThrowDamage / HitStatusSave / SavingThrowStatus` 共用 `ResolveSavingThrow` 与失败率预览。
+  * 外观收口：模态遮罩淡入、面板轻缩放、Toast 淡入淡出、先攻当前单位呼吸描边、状态 pill 使用规则强调色；战况日志上移避让技能栏。新增 `VS_StatusRulesAndActions` 回归（19 状态 / 17 动作 / CSV 列对齐）。
+  * **验收**：编译 `Result: Succeeded`；回归 `Status=PASS` / `14/14` / `FailureCount=0`；探针 `7/7`；`HUDCheck.png` 与 `SpellCheck_HoldPerson.png` 1600×900 实机核验通过。
 
 ### 5.6 版本控制与 Git LFS 规约（2026-12-03）
 
@@ -230,11 +236,11 @@
 |---|---|
 | 主干 | 单主干 `master`；每个**可验证状态**一次提交，前缀 `feat:` / `fix:` / `docs:` / `chore:` / `assets:` |
 | 忽略 | `.gitignore` 按 UE 标准：`Binaries/` `Build/` `DerivedDataCache/` `Intermediate/` `Saved/` `.vs/` `.vscode/` `.idea/` `*.sln` `*.suo` 等；另排除本机配置（`BuildConfiguration.xml`）、生成资产（`Content/Data/*.uasset`）、本地证据（`Regression_Summary.json` / `Probe_*.png` / `*.log`） |
-| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**已迁移 816 个资产**（2026-12-06 角色换装 +258、环境换装 +107；含 12-03 夜间规范化的 36 张 SUDS 文档图），主对象库 `667MB → 3.3MB`（截至 12-03；LFS 存实体 746MB） |
-| 必须入库 | 关卡依赖资产（`Content/Characters/Mannequins`、`Content/Characters/Mixamo`、`Content/Environment/CausalWorld`、`Content/StarterContent`、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`）；否则仅凭代码检出无法复现关卡 |
-| 禁止入库 | 引擎与插件二进制、`Intermediate/`、`Saved/`、`*.log`、`BuildConfiguration.xml`、`UE_ENGINE_ROOT`/`UE_SDKS_ROOT` 等本机环境变量 |
-| 新克隆 | 必须 `git lfs install && git lfs pull`（或 `git lfs checkout`）把指针还原为实体；漏做会得到 131 字节的指针文件，关卡加载即报错 |
-| 复核命令 | `git lfs ls-files | wc -l` = **816**（2026-12-06 角色 + 环境换装后）；`git status` 干净；`git lfs migrate info` 无"未追踪的大文件"；工作区资产为真实体积（如 `.umap` 244KB）而非 131 字节 |
+| LFS | `.gitattributes` 对 `*.uasset` `*.umap` `*.upk` `*.udk` 及贴图/音频/模型/视频/设计稿启用 `filter=lfs diff=lfs merge=lfs -text`；文本（`*.cpp/*.h/*.cs/*.ini/*.md/*.py/*.sud`）强制 `eol=lf`，`*.bat/*.cmd/*.ps1` 强制 `eol=crlf`。**当前 764 个资产 / 469MB**（2026-12-14 清理 276 个未引用资源后，由 1040 个 / 951MB 降下来；YAML/`.glb`/`.afdesign`/`.ttf` 已补入 LFS 规则），主对象库 `3.6MB` |
+| 必须入库 | 关卡依赖资产：`Content/Characters/Mixamo/**`（含 `_Source` master 动画与 `_Rigs` 重定向器，运行期不引用但管线必需）、`Content/Characters/Mannequins`（默认回退视觉）、`Content/Environment/CausalWorld`、`Content/StarterContent` **仅限关卡实际引用的材质/粒子/音效及其贴图**（模板地图 `StarterMap`/`Advanced_Lighting`/`Minimal_Default` 与 `HDRI_Epic_Courtyard` 等模板资源已清理，需要时从引擎模板重新添加）、`Content/Combat/Animations/Crouch`、`Content/Maps/*.umap`；否则仅凭代码检出无法复现关卡 |
+| 禁止入库 | 引擎与插件二进制、`Intermediate/`、`Saved/`（含 `Saved/AnimPipeline/manifest_v2.json` 等管线中间产物，见 §5.6 备注）、`*.log`、`BuildConfiguration.xml`、`UE_ENGINE_ROOT`/`UE_SDKS_ROOT` 等本机环境变量 |
+| 新克隆 | 必须 `git lfs install && git lfs pull`（或 `git lfs checkout`）把指针还原为实体；漏做会得到 131 字节的指针文件，关卡加载即报错。全量 pull ≈ 470MB，GitHub 免费带宽 1GB/月，建议按需 `--include` |
+| 复核命令 | `git lfs ls-files | wc -l` = **764**（2026-12-14）；`git status` 干净；`git lfs fsck` 无 `unexpectedGitObject`；`Scripts/tools/audit_assets.py` 跑一遍，`Saved/Audit/unreachable_assets.txt` 不应出现「非管线源」的新条目 |
 
 ---
 
@@ -252,7 +258,7 @@ TheChiBaCity/
 │   ├── TCDialogue/                # L2：SUDS 桥 / 白红检定 / 被动内心旁白 / 检查表
 │   ├── TCInteraction/             # L2：玩家控制器(EnhancedInput+ServerRPC) / 角色 / 多动词交互 / 探索移动 / 出口区(TCExitZone)
 │   ├── TCUI/                      # L3：0-Tick Slate UI + TCUIStyle 设计系统（HUD & 8 个全屏面板：对话控制台/车卡/档案/背包/日志/搜刮/暂停存读档/单位观察/通关结算，共用 MakeScreenFrame 骨架）
-│   ├── TCAutomation/              # L3：无头回归 Runner + 13 套件 + 视觉探针(含亮度门禁) + TC.RunRegression
+│   ├── TCAutomation/              # L3：无头回归 Runner + 14 套件 + 视觉探针(含亮度门禁) + TC.RunRegression
 │   ├── TheChiBaCity/              # 主壳：GameInstance(InitGlobalData) / AssetManager / GameMode
 │   └── TheChiBaCityEditor/        # Editor：TC.EditorAudit（EntityId 唯一性巡检）
 ├── Config/                        # DefaultEngine/Game/Input/GameplayTags（含 TC_CombatLOS 通道）
@@ -331,7 +337,7 @@ TheChiBaCity/
 | 门禁 | 命令 | 结果 |
 |---|---|---|
 | 全量编译 | `Scripts\build.bat` | `Result: Succeeded`，退出码 0 |
-| 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | 前置 `.sud` Lint 通过后 `Regression_Summary.json` → `Status=PASS`，**13/13** 套件、`FailureCount=0`（含 `VS_RulesIntegrity`：优势生效 / 攻击骰含攻击者 / 奇袭按阵营 / 专注跨 ASC 清理 / 被拒提案不换骰 / 战后清状态 / 卸甲 AC 回落 / AoE 分层；`VS_SaveAndTurnIntegrity`：死亡存读档、双候选回退、防篡改、对话进度恢复、交互距离、撬锁需工具、放行开门、出口只结算一次、阵亡让出回合、存档位与检查点自动存档、任务对账幂等；`VS_ProgressionAndShortRest`：经验阈值 / 检定与任务完成阶段去重 / 短休回血回法术位（含控制器入口）/ 升级增益 / 成长分片往返） |
+| 无头回归 | `Run_Regression.bat` (`-TCRunRegression`) | 前置 `.sud` Lint 通过后 `Regression_Summary.json` → `Status=PASS`，**14/14** 套件、`FailureCount=0`（含 `VS_RulesIntegrity`：优势生效 / 攻击骰含攻击者 / 奇袭按阵营 / 专注跨 ASC 清理 / 被拒提案不换骰 / 战后清状态 / 卸甲 AC 回落 / AoE 分层；`VS_SaveAndTurnIntegrity`：死亡存读档、双候选回退、防篡改、对话进度恢复、交互距离、撬锁需工具、放行开门、出口只结算一次、阵亡让出回合、存档位与检查点自动存档、任务对账幂等；`VS_ProgressionAndShortRest`：经验阈值 / 检定与任务完成阶段去重 / 短休回血回法术位（含控制器入口）/ 升级增益 / 成长分片往返；`VS_StatusRulesAndActions`：19 状态规则 / 17 动作 / 麻痹近战重击 / 震慑豁免自动失败 / 束缚敏捷劣势 / 目盲 GE 生命周期 / CSV 列对齐） |
 | 对话脚本 Lint | `Scripts\lint_suds.py`（`Run_Regression.bat` 自动先跑） | `Content/Dialogue/D_VS_GateGuard.sud` → **0 错误 / 0 警告**；`--json` 供 CI、`--strict` 时警告也判失败 |
 | 蓝图编译 | `-run=CompileAllBlueprints -unattended -nullrhi` | `0 errors, 0 warnings, 0 failed to load` |
 | 单人可玩 | `Run_Playable_Demo.bat` | 独立窗口 1600×900 + BG3 风格 0-Tick Slate UI（先攻条 / 小队卡 / **资源片（移动·主·附赠·反应·一环）** / `[1-9/0]` 技能法术栏 / 实时命中率悬停卡 / 战况日志 / **1480 双栏贴底对话控制台（左叙事+检定拆带 / 右回应列表，行级悬停）** / **背包 `[I]` 三栏（装备槽 · 物品表 · 详情动作）** / **角色档案 `[K]` 三栏（身份+六维格+18 行技能表+技能书）** / 日志 `[J]` 三栏 / 暂停存读档 `[Esc]` 存档卡片 / 搜刮表格 / 单位观察 / 通关结算）+ 角色头顶动态血条铭牌 + **战斗表现（烈火瓶抛掷→粒子爆炸 / 命中火花 / 治疗光团 / 伤害跳字 / 命中顿帧与震屏）** |
@@ -394,7 +400,7 @@ TheChiBaCity/
 | 2026-12-03 | **实机 P0 修复（战斗视线 / 可走范围）+ 环境与构建**：① `QueryVisionAndCover` 采样射线命中目标自身胶囊导致攻击恒判「全掩体」，改为角色胶囊忽略 `ECC_TC_CombatLOS`；② `IsCellBlockedByObstacle` 用 `ECC_WorldStatic` 通道查询，把 `BeginPlay` 时刻站在场上的小队角色烘成障碍，可走范围退化为 1 格宽走廊，改为按对象类型（`WorldStatic`/`WorldDynamic`）查询；③ 新增 `-TCTurnDiag` 网格诊断开关；④ 补齐 `DT_Skills`/`DT_Backgrounds` 生成资产；⑤ 环境实测纠错：`E:` 为机械盘（原「两块 NVMe」结论作废）、工程迁至 `E:\llmUsage\TheChiBaCity`、引擎回到 `D:` 布局、`Intermediate` Junction 至 `D:`、UBT 并发 `2→8` / `MemoryPerActionBytes=0` | 全部 |
 | 2026-12-03 | **全量一致性校准 + 仓库整理**：同步 HUD 重构 / 蹲伏姿态 / 战斗反馈 / 吸格修复的当前实现；`TCCore` 接口数 7→8（新增 `ITCCombatFeedbackSink`）并在 `02` 补齐契约；`03` 补「流程 C 操作拒绝与反馈」与吸格扫掠红线；`04/05/06` 同步资产入库与门禁项；README 新增 §5.6 版本控制与 Git LFS 规约、§6.0 联调截图入口、§6.1 三条视觉证据行；`.gitignore` 按 UE 标准重写、`.gitattributes` 启用 Git LFS | 全部 |
 | 2026-12-03 | **表现层与交互增补**：① 新增 `TCCombatEffectActor`/`TCCombatVFX`（抛掷→落点爆炸、命中火花、治疗光团、`bReplicates` 本地重放），`FireBomb` 走真实抛掷表现；② 对话控制台加宽 + 历史滚动 + 检定拆解横幅 + 全部选项 + `Server_EndDialogue` 离开入口；③ 背包加已装备标记 / 负重条 / 替换对比 / 页脚提示；④ 战斗骰子改为回合内动作序号派生（去掉墙钟时间）；⑤ 回归格数口径改为 `GetBakedCellCount()`（225→200 纠正）；⑥ `FTCRollResult` 增加 `AppliedAdvMode`；⑦ 修复 `docs/05` Gate0 过期环境条目与 `chcp` 口径，`BuildConfiguration` 并发 `8→4` | README/02/03/05 |
-| 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术；现为 15 条定义 / 14 条玩家动作 + AI 处决）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS（当时口径，现行 13/13）、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
+| 2026-12-03 | **战斗系统与全套 UI 重构**：① 补齐 GAS `UTCDamageExecution` / `UTCGE_Damage_Instant` / `UTCGE_Healing_Instant` 与 `TempHealth` 吸收，状态 GE 全量迁至 `UTargetTagsGameplayEffectComponent`（消除 C4996）；② 新增 `UTCCombatActionCatalog`（13 个动作法术；现为 17 条定义 / 16 条玩家动作 + AI 处决）、`UTCItemCatalog`（14 件装备消耗品与 AC 重算），完善 5e 优势/劣势抵消、高地/掩体/`Bless`/`Burning` 结算及 AI 战术节奏；③ 修复 `FTCCellCoord::IsValid()` 将 `X=-1`/`Y=-1` 中心行列误判为无效的 Bug 与 LOS 足底偏高 Bug；④ 前台接入鼠标悬停命中率/掩体/借机威胁/路径折线/AoE 实时预测与世界 `UWidgetComponent` 头顶血条铭牌；⑤ UI 重构拆分为 `STCInventoryPanel`、`STCCharacterSheetPanel`、`STCQuestJournalPanel`、`STCLootPanel`、`STCPauseMenuPanel`、`STCHUDOverlayWidget` 与 `TCUIStyle`；新增 `VS_CombatActionsEquipmentAndUI` 套件，9/9 PASS（当时口径，现行 14/14）、`CompileAllBlueprints` 0 错误、`Run_Visual_Probes` 与 1600×900 HUD/背包/角色表截图全部核验通过 | README/02/03/05/06 |
 | 2026-12-04 | **战斗表现层重做 + 规则层五项**：表现层从"球体缩放"改为 StarterContent 真实粒子与音效（`PlayMeleeImpact/PlayMiss/PlayHeal/PlayExplosion/PlayRangedBolt`），新增 `ATCFloatingCombatText` 跳字、0.16s 命中帧延迟、局部顿帧、镜头跟随与震屏；规则层补移动可打断（退预算/落格心）、借机决策交玩家（`OnReactionPrompt`）、威胁格常驻、换装每回合 1 次 + 归属校验、守卫探索期转身喝止 | README/01/02/03/05/06 |
 | 2026-12-05 | **实机反馈 13 项闭环**：① 远程不再自动接近（仅近战动作走近）；② 动画统一 `IgnoreRootMotion` + 战斗待机格心锚定；③ L0 `UTCInputGateSubsystem` 输入闸门 + HUD 模态遮罩（修 UI 穿透）；④ 右键单位观察面板（`STCUnitInspectPanel`，状态含剩余轮数）；⑤ 粒子强制回收（宿主 LifeSpan + 定时器销毁，弩矢不再走爆炸）；⑥ 倒地姿态与「倒地！」跳字，`OnTargetTurnEnd` 相位补发 + 标签兜底清除 + `AdvanceTurn` 重入锁；⑦ 战况日志记录具体动作（`WorldEvent.CombatAction`）；⑧ 敌我角色种子表（`FTCCharacterSeed`）统一档案/装备/物资；⑨ 头顶血条订阅属性变化；⑩ 借机单格移动修复 + 回归断言；⑪ 战术覆盖层描边；⑫ 观察面板文案瘦身；⑬ 文档全量同步 | 全部 |
 | 2026-12-06 | **审计 18 项缺陷闭环 + 系统补齐**：规则层（优势/攻击骰含攻击者/专注跨 ASC/卸甲 AC/三处种子归口）、回合机（被拒提案不推进序号、奇袭按阵营、阵亡让出回合、重入锁、AoE 分层）、存档（双候选回退/防篡改/死亡标签驱动/对话恢复/战斗禁存档）、存档位 3+3 与检查点自动存档、交互距离与撬锁工具、潜行重构与 RPC 归属校验、社交放行开门、出口区与通关结算、任务阶段机双轨推进、两个新回归套件（9→11）、探针亮度门禁、`.sud` Linter、回归存档隔离；并补 **困难地形**（代价 ×2 + `TCDifficultTerrainZone` + 泥泞洼地 9 格）与 **毒瓶**（`PoisonBomb`，中毒状态首次具备玩法来源），清理 `TCGE_Cover_*` / `UTCPassiveDirector` / `bAllowFall` / `OpportunityAttackCells` 死代码。验收：编译 Succeeded、回归 11/11、Lint 0/0、探针 6/6、烘焙 200 格 | 全部 |
@@ -412,6 +418,7 @@ TheChiBaCity/
 | 2026-12-07 | **动画全量替换（Mixamo 32 段 × 5 角色）**：新增 `Scripts/Assets/anim_pipeline/`（FBX→单 GLB→导入→IK 重定向），产出 160 个 `<Key>_TC_<Slot>`；`ATCCharacterBase` 加 0.1s 移动状态机（四向走/跑/潜行/战斗持械/弩手瞄准）、回合机 `OnCombatActionPerformed` 动作映射、受击分级/死亡定格/起身、低模武器挂件；新增 `-TCDemoAnim` 近景核验入口与 `docs/07`。验收：编译 Succeeded、回归 11/11、探针 7/7、Hips 高度与动作截图核验 | README/02/03/05/06/07 |
 | 2026-12-07 | **动画管线踩坑固化**：纯骨骼 FBX 无法直导；Y Bot 载体必须删重复骨架（否则轨道带哈希不绑定）；root scale 0.01；清 `RetargetSourceAsset` 才能保存；IK Rig 必须重建绑定否则 `IKRetargetProcessor:1614` 断言；单角色重定向约 4~5 分钟，建议分 5 次跑 | docs/07 |
 | 2026-12-11 | **战斗动作全量数据化 + HUD 读表**：新增 `Content/Data/DT_CombatActions.csv`（45 列 / 15 条定义 = 14 条玩家动作 + AI 处决），`UTCCombatActionCatalog` 以 `ExecutionKind` 统一提交/结算/悬停预览，删除 `Attack` 能力、动画与 AI 选招里的 `AbilityId` if 链；烈火瓶/毒瓶合并为 `ThrownAoE`，命中后状态改读 `HitStatus*`；HUD 技能槽使用 `IconBadge + AccentColor` + 槽位号角标，选中槽呼吸描边、悬停预览拆成主判定与修正两行，`bIgnoreCover` 动作显示「无视掩体」，车卡/角色档案同步动作徽标。战斗 VFX 统一按 `VfxStyle × Cast/Hit/Miss/Heal` 分发（圣火/治疗/祝福/推撞/投掷物），`GasAttack` 以 `PayloadDetail` 回传 AbilityId；状态显示名与描述集中到动作目录。验收：编译 Succeeded、回归 13/13、探针 7/7、1600×900 战斗 HUD / 无视掩体预览 / 车卡 / 角色档案截图核验 | README/02/03/06/07 |
+| 2026-12-12 | **状态规则表 + 控制动作 + 外观收口**：新增 `DT_StatusRules.csv`（19 状态 / 22 列）与 `UTCStatusRuleCatalog`，把禁行动/禁移动/禁反应、攻击优劣势、近战自动重击、属性检定劣势、力量/敏捷豁免自动失败与敏捷豁免劣势集中到数据表；回合机、攻击求解、AI 与 HUD 统一读规则标志。新增 `BlindingStrike`（体质豁免失败目盲 2 轮）与 `HoldPerson`（感知豁免失败麻痹 2 轮，专注），动作表扩到 17 条（16 玩家 + AI 处决），新增通用 `SavingThrowStatus` 执行族并统一 `ResolveSavingThrow` 口径。表现层新增模态/Toast 淡入、面板轻缩放、先攻呼吸描边与规则强调色状态 pill，战况日志上移避让技能栏。新增 `VS_StatusRulesAndActions` 回归。验收：编译 Succeeded、回归 14/14、探针 7/7、`HUDCheck.png` / `SpellCheck_HoldPerson.png` 1600×900 核验 | README/02/03/05/06/07/M2 |
 
 ### 7.1 文档一致性自检（每次改动后执行）
 1. 状态词只剩三种：`✅ 已交付` / `🟡 部分完成` / `⏳ 规划项`；禁止再出现"规划态（待实现）"这类全局措辞。

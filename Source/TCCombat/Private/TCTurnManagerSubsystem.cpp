@@ -12,6 +12,7 @@
 #include "TCRuleResolver.h"
 #include "TCGameplayAbility_Attack.h"
 #include "TCCombatActionCatalog.h"
+#include "TCStatusRuleCatalog.h"
 #include "TCItemCatalog.h"
 #include "TCStatusEffects.h"
 #include "TCDnDRuleLibrary.h"
@@ -551,6 +552,10 @@ void UTCTurnManagerSubsystem::RollInitiative(const FTCEntityId& InitiatorId, boo
 		{
 			Entry.bSurprised = true;
 			Entry.Initiative += InitiativeSurprisedPenalty;
+			if (UTCAbilitySystemComponent* SurprisedASC = Registry->FindAbilitySystem(EntityId))
+			{
+				SurprisedASC->AddLooseGameplayTag(TCTags::State::Surprised);
+			}
 		}
 
 		InitiativeOrder.Add(Entry);
@@ -631,6 +636,7 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 	if (UWorld* BeginWorld = GetWorld())
 	{
 		BeginWorld->GetTimerManager().ClearTimer(DeadActiveTurnTimer);
+		BeginWorld->GetTimerManager().ClearTimer(BlockedTurnTimer);
 	}
 	if (bReactionPromptActive)
 	{
@@ -654,14 +660,6 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 				Entry.bAlive = false;
 			}
 		}
-	}
-
-	// 首轮受惊者跳过行动
-	if (Entry.bSurprised && RoundNumber == 1)
-	{
-		UE_LOG(LogTCCombat, Log, TEXT("[TurnManager] %s 受惊，跳过首轮"), *Entry.EntityId.ToString());
-		AdvanceTurnLocked();
-		return;
 	}
 
 	if (!Entry.bAlive)
@@ -750,6 +748,35 @@ void UTCTurnManagerSubsystem::BeginTurnAtIndex(int32 Index)
 
 	RefreshCombatGridVisuals();
 
+	// 状态禁行动：先让 HUD/浮动提示看到"为何跳过"，再自动交出回合；AI 由自身组件立即结束。
+	if (Registry)
+	{
+		if (const UTCAbilitySystemComponent* StatusASC = Registry->FindAbilitySystem(Entry.EntityId))
+		{
+			if (const FTCStatusRule* Blocking = UTCStatusRuleCatalog::FindBlockingActionRule(StatusASC))
+			{
+				EmitFeedback(FText::Format(NSLOCTEXT("TC", "TurnSkippedByStatus", "{0} 受{1}影响，无法行动，跳过本回合"),
+					FText::FromString(UTCItemCatalog::GetCharacterProfile(Entry.EntityId).DisplayName),
+					Blocking->DisplayName), false);
+				if (Entry.PlayerIndex >= 0 && World)
+				{
+					TWeakObjectPtr<UTCTurnManagerSubsystem> WeakThis(this);
+					const FTCEntityId Expected = Entry.EntityId;
+					World->GetTimerManager().SetTimer(BlockedTurnTimer, [WeakThis, Expected]()
+					{
+						if (UTCTurnManagerSubsystem* TM = WeakThis.Get())
+						{
+							if (TM->IsInCombat() && TM->GetActiveEntityId() == Expected)
+							{
+								TM->ForceEndActiveTurn();
+							}
+						}
+					}, 1.3f, false);
+				}
+			}
+		}
+	}
+
 	// 诊断（仅在 -TCTurnDiag 命令行开关下启用）：打印"当前所在格 + 可达规模 + 8 向邻格可用性 + 阻挡来源"，
 	// 用于区分"移动范围被地形烘焙判死"与"占格/预算逻辑"两类问题（HUD 只显示绿格，无法自证）。
 	if (Entry.PlayerIndex >= 0 && Registry && FParse::Param(FCommandLine::Get(), TEXT("TCTurnDiag")))
@@ -834,6 +861,7 @@ void UTCTurnManagerSubsystem::AdvanceTurn()
 	{
 		// 正在推进：取消"当前行动者阵亡后下一帧推进"的兜底，避免同一回合被推进两次
 		GuardWorld->GetTimerManager().ClearTimer(DeadActiveTurnTimer);
+		GuardWorld->GetTimerManager().ClearTimer(BlockedTurnTimer);
 	}
 	AdvanceTurnLocked();
 }
@@ -861,6 +889,18 @@ void UTCTurnManagerSubsystem::AdvanceTurnLocked()
 	if (NextIndex >= InitiativeOrder.Num())
 	{
 		NextIndex = 0;
+		if (RoundNumber == 1)
+		{
+			UWorld* World = GetWorld();
+			UTCCharacterRegistrySubsystem* Registry = World ? World->GetSubsystem<UTCCharacterRegistrySubsystem>() : nullptr;
+			for (const FTCInitiativeEntry& Entry : InitiativeOrder)
+			{
+				if (UTCAbilitySystemComponent* ASC = Registry ? Registry->FindAbilitySystem(Entry.EntityId) : nullptr)
+				{
+					ASC->RemoveLooseGameplayTag(TCTags::State::Surprised);
+				}
+			}
+		}
 		RoundNumber += 1;
 		TickTurnEffects(ETCTurnTickPhase::OnRoundStart, FTCEntityId());
 	}
@@ -1356,6 +1396,13 @@ bool UTCTurnManagerSubsystem::TryHandleMoveProposal(const FTCCombatActionProposa
 	{
 		return false;
 	}
+	if (const FTCStatusRule* Blocking = UTCStatusRuleCatalog::FindBlockingMovementRule(ASC))
+	{
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "MoveBlockedByStatus", "{0}：{1}，无法移动"),
+			FText::FromString(UTCItemCatalog::GetCharacterProfile(Entry.EntityId).DisplayName),
+			Blocking->DisplayName), true);
+		return false;
+	}
 
 	float HalfHeight = 96.f;
 	if (const ACharacter* Character = Cast<ACharacter>(Actor))
@@ -1516,7 +1563,7 @@ TArray<FTCCellCoord> UTCTurnManagerSubsystem::FindThreateningCellsForPath(const 
 			continue;
 		}
 
-		if (OtherASC && (OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated) || OtherASC->HasMatchingGameplayTag(TCTags::State::Stunned)))
+		if (UTCStatusRuleCatalog::FindBlockingReactionRule(OtherASC))
 		{
 			continue;
 		}
@@ -1867,10 +1914,10 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 			bool bSaved = false;
 			if (bHasSave)
 			{
-				const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, ActionDef->SaveAbilityTag);
-				const int32 SaveRoll = FTCDeterministicRandom::RollDie(
-					20, FTCDeterministicRandom::DeriveSubSeed(TargetSeed, FName(TEXT("Save"))));
-				bSaved = (SaveRoll + SaveMod) >= SaveDC;
+				const FTCSavingThrowResult Save = UTCCombatActionCatalog::ResolveSavingThrow(
+					TargetASC, ActionDef->SaveAbilityTag, SaveDC,
+					FTCDeterministicRandom::DeriveSubSeed(TargetSeed, FName(TEXT("Save"))));
+				bSaved = Save.bSaved;
 			}
 
 			if (bSaved && !ActionDef->bHalfDamageOnSave)
@@ -2060,10 +2107,10 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 		const FGameplayTag SaveAbility = ActionDef->SaveAbilityTag.IsValid()
 			? ActionDef->SaveAbilityTag
 			: TCTags::Ability::Dexterity;
-		const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, SaveAbility);
-		const int32 SaveRoll = FTCDeterministicRandom::RollDie(20, ActionSeed);
-		const int32 SaveTotal = SaveRoll + SaveMod;
-		const bool bSaved = SaveTotal >= SaveDC;
+		const FTCSavingThrowResult Save = UTCCombatActionCatalog::ResolveSavingThrow(
+			TargetASC, SaveAbility, SaveDC, ActionSeed);
+		const int32 SaveTotal = Save.Total;
+		const bool bSaved = Save.bSaved;
 
 		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 70.f),
 			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 50.f),
@@ -2133,6 +2180,78 @@ bool UTCTurnManagerSubsystem::TryHandleSpellOrUtilityProposal(const FTCCombatAct
 			EndCombat();
 		}
 		return true;
+	}
+
+	case ETCAbilityExecutionKind::SavingThrowStatus:
+	{
+		if (ActionDef->AppliedStatusId.IsNone())
+		{
+			return false;
+		}
+		ConsumeActionCost();
+		if (ActionDef->bRequiresConcentration)
+		{
+			SourceASC->RemoveAllConcentrationEffects();
+			if (SourceASC->HasMatchingGameplayTag(TCTags::State::Concentration))
+			{
+				SourceASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
+			}
+		}
+
+		const int64 ActionSeed = ResolveActionSeed();
+		const int32 SaveDC = UTCCombatActionCatalog::ResolveSaveDC(
+			SourceASC, ActionDef->SaveDCAbilityTag, ActionDef->SaveDCFormula, ActionDef->FixedSaveDC);
+		const FGameplayTag SaveAbility = ActionDef->SaveAbilityTag.IsValid()
+			? ActionDef->SaveAbilityTag
+			: TCTags::Ability::Wisdom;
+		const FTCSavingThrowResult Save = UTCCombatActionCatalog::ResolveSavingThrow(
+			TargetASC, SaveAbility, SaveDC,
+			FTCDeterministicRandom::DeriveSubSeed(ActionSeed, FName(TEXT("Save"))));
+
+		DrawActionTracer(SourceActor->GetActorLocation() + FVector(0.f, 0.f, 70.f),
+			TargetActor->GetActorLocation() + FVector(0.f, 0.f, 55.f),
+			ActionDef->AccentColor.ToFColor(true));
+		DispatchCombatVfx(this, ActionDef->VfxStyle, ETCCombatVfxPhase::Cast,
+			SourceActor->GetActorLocation(), TargetActor->GetActorLocation() + FVector(0.f, 0.f, 45.f), false);
+
+		if (Save.bSaved)
+		{
+			if (Ledger)
+			{
+				FTCWorldEvent SavedEvent;
+				SavedEvent.EventTag = TCTags::Cue::CombatMiss;
+				SavedEvent.InstigatorId = Entry.EntityId;
+				SavedEvent.TargetId = EffectiveTargetId;
+				SavedEvent.PayloadName = ActionDef->AbilityId;
+				Ledger->EmitWorldEvent(SavedEvent);
+			}
+			EmitFeedback(FText::Format(NSLOCTEXT("TC", "SaveStatusSaved", "{0}：目标豁免成功（{1} ≥ DC {2}），未受影响"),
+				ActionDef->DisplayName, FText::AsNumber(Save.Total), FText::AsNumber(SaveDC)), false);
+			ClearHoverPreview();
+			return true;
+		}
+
+		const bool bApplied = UTCCombatActionCatalog::ApplyActionStatus(
+			SourceASC, TargetASC, Entry.EntityId, EffectiveTargetId,
+			ActionDef->AppliedStatusId, ActionDef->StatusRounds,
+			ActionDef->StatusTickPhase, ActionDef->bRequiresConcentration);
+		if (bApplied && ActionDef->bRequiresConcentration)
+		{
+			SourceASC->AddLooseGameplayTag(TCTags::State::Concentration);
+		}
+
+		DispatchCombatVfx(this, ActionDef->VfxStyle, ETCCombatVfxPhase::Hit,
+			TargetActor->GetActorLocation(), TargetActor->GetActorLocation() + FVector(0.f, 0.f, 55.f), false);
+		const FText SaveText = Save.bAutoFailed
+			? NSLOCTEXT("TC", "SaveStatusAutoFail", "豁免自动失败")
+			: FText::Format(NSLOCTEXT("TC", "SaveStatusFailed", "豁免 {0} ＜ DC {1}"),
+				FText::AsNumber(Save.Total), FText::AsNumber(SaveDC));
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "SaveStatusApplied", "{0}：{1}，目标陷入{2}（{3} 轮）"),
+			ActionDef->DisplayName, SaveText,
+			UTCCombatActionCatalog::GetStatusDisplayName(ActionDef->AppliedStatusId),
+			FText::AsNumber(ActionDef->StatusRounds)), false);
+		ClearHoverPreview();
+		return bApplied;
 	}
 
 	case ETCAbilityExecutionKind::Heal:
@@ -2560,7 +2679,7 @@ TArray<FTCEntityId> UTCTurnManagerSubsystem::CollectReactionReactors(const FTCEn
 		if (OtherCombatant->GetFactionTag() == MoverCombatant->GetFactionTag()
 			|| !OtherCombatant->IsCombatAlive()
 			|| OtherAttrs->GetReactionPoints() < 1.f
-			|| OtherASC->HasMatchingGameplayTag(TCTags::State::Incapacitated))
+			|| UTCStatusRuleCatalog::FindBlockingReactionRule(OtherASC))
 		{
 			continue;
 		}
@@ -2767,6 +2886,16 @@ bool UTCTurnManagerSubsystem::SubmitProposal(const FTCCombatActionProposal& Prop
 	if (!ActionDef)
 	{
 		EmitFeedback(NSLOCTEXT("TC", "UnknownSkill", "未知的战斗动作"), true);
+		return false;
+	}
+
+	const UTCCharacterRegistrySubsystem* SourceRegistry = World->GetSubsystem<UTCCharacterRegistrySubsystem>();
+	const UTCAbilitySystemComponent* SourceASC = SourceRegistry ? SourceRegistry->FindAbilitySystem(Entry.EntityId) : nullptr;
+	if (const FTCStatusRule* Blocking = UTCStatusRuleCatalog::FindBlockingActionRule(SourceASC))
+	{
+		EmitFeedback(FText::Format(NSLOCTEXT("TC", "ActionBlockedByStatus", "{0}：{1}，无法行动"),
+			FText::FromString(UTCItemCatalog::GetCharacterProfile(Entry.EntityId).DisplayName),
+			Blocking->DisplayName), true);
 		return false;
 	}
 
@@ -3046,6 +3175,26 @@ FTCCombatHoverPreview UTCTurnManagerSubsystem::PreviewCombatTarget(
 		Preview.EffectDiceText = Def->DamageOrEffectText;
 		break;
 	}
+	case ETCAbilityExecutionKind::SavingThrowStatus:
+	{
+		const int32 SaveDC = UTCCombatActionCatalog::ResolveSaveDC(
+			SourceASC, Def->SaveDCAbilityTag, Def->SaveDCFormula, Def->FixedSaveDC);
+		const FGameplayTag SaveAbility = Def->SaveAbilityTag.IsValid()
+			? Def->SaveAbilityTag
+			: TCTags::Ability::Wisdom;
+		const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, SaveAbility);
+		const ETCAdvantageMode SaveAdv = UTCStatusRuleCatalog::GetSavingThrowAdvantageMode(TargetASC, SaveAbility);
+		const bool bAutoFail = UTCStatusRuleCatalog::AutoFailsSavingThrow(TargetASC, SaveAbility);
+		Preview.HitChancePct = UTCCombatActionCatalog::ComputeSaveFailChancePct(
+			SaveMod, SaveDC, SaveAdv, bAutoFail);
+		Preview.EffectDiceText = FString::Printf(TEXT("%s（%d 轮，DC %d%s）"),
+			*UTCCombatActionCatalog::GetStatusDisplayName(Def->AppliedStatusId).ToString(),
+			Def->StatusRounds, SaveDC,
+			bAutoFail ? TEXT("，自动失败") : TEXT(""));
+		Preview.bIsSavingThrow = true;
+		Preview.SaveDC = SaveDC;
+		break;
+	}
 	case ETCAbilityExecutionKind::SavingThrowDamage:
 	{
 		const int32 SaveDC = UTCCombatActionCatalog::ResolveSaveDC(
@@ -3054,8 +3203,10 @@ FTCCombatHoverPreview UTCTurnManagerSubsystem::PreviewCombatTarget(
 			? Def->SaveAbilityTag
 			: TCTags::Ability::Dexterity;
 		const int32 SaveMod = UTCRuleResolver::GetAbilityModifierFromASC(TargetASC, SaveAbility);
-		const int32 FailCount = FMath::Clamp(SaveDC - 1 - SaveMod, 1, 19);
-		Preview.HitChancePct = FailCount * 5;
+		const ETCAdvantageMode SaveAdv = UTCStatusRuleCatalog::GetSavingThrowAdvantageMode(TargetASC, SaveAbility);
+		const bool bAutoFail = UTCStatusRuleCatalog::AutoFailsSavingThrow(TargetASC, SaveAbility);
+		Preview.HitChancePct = UTCCombatActionCatalog::ComputeSaveFailChancePct(
+			SaveMod, SaveDC, SaveAdv, bAutoFail);
 		Preview.MinEffect = FMath::Max(1, Def->PayloadDice.GetMinRoll());
 		Preview.MaxEffect = FMath::Max(1, Def->PayloadDice.GetMaxRoll());
 		Preview.EffectDiceText = FString::Printf(TEXT("%s (DC %d)"),
@@ -3466,6 +3617,10 @@ void UTCTurnManagerSubsystem::EndCombat()
 				if (ASC->HasMatchingGameplayTag(TCTags::State::Concentration))
 				{
 					ASC->RemoveLooseGameplayTag(TCTags::State::Concentration);
+				}
+				if (ASC->HasMatchingGameplayTag(TCTags::State::Surprised))
+				{
+					ASC->RemoveLooseGameplayTag(TCTags::State::Surprised);
 				}
 			}
 		}

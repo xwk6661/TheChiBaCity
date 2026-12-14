@@ -15,6 +15,7 @@
 #include "TCSaveAndTurnIntegritySuite.h"
 #include "TCProgressionSuite.h"
 #include "TCDownedSuite.h"
+#include "TCStatusRulesAndActionsSuite.h"
 #include "TCLog.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -61,7 +62,8 @@ int32 UTCBenchmarkRunnerSubsystem::RunAllSuites()
 		UTCRulesIntegritySuite::StaticClass(),
 		UTCSaveAndTurnIntegritySuite::StaticClass(),
 		UTCProgressionSuite::StaticClass(),
-		UTCDownedSuite::StaticClass()
+		UTCDownedSuite::StaticClass(),
+		UTCStatusRulesAndActionsSuite::StaticClass()
 	};
 
 	int32 FailureCount = 0;

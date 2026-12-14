@@ -11,6 +11,7 @@
 #include "TCGameplayTags.h"
 #include "TCSaveSubsystem.h"
 #include "TCDeterministicRandom.h"
+#include "TCStatusRuleCatalog.h"
 #include "TCLog.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -97,7 +98,7 @@ int32 UTCRuleQuerySubsystem::GetPassiveSkillScore(const FTCEntityId& EntityId, F
 	bool bDisadvantage = false;
 	if (ASC)
 	{
-		bDisadvantage = ASC->HasMatchingGameplayTag(TCTags::State::Blinded) || ASC->HasMatchingGameplayTag(TCTags::State::Prone);
+		bDisadvantage = UTCStatusRuleCatalog::HasAnyActiveFlag(ASC, &FTCStatusRule::bAbilityCheckDisadvantage);
 	}
 
 	return UTCDnDRuleLibrary::GetPassiveScore(SkillMod, bAdvantage, bDisadvantage);
