@@ -1,0 +1,262 @@
+{
+  "carrier": "E:\\llmUsage\\DevAsset\\Mixamo\\data\\characters\\Y_Bot.glb",
+  "clips": [
+    {
+      "name": "TC_Idle",
+      "fbx": "DevAsset/Mixamo/data/animations/05-idle/Standard_Idle.fbx",
+      "slot": "Idle",
+      "src": "Standard_Idle",
+      "sec": 3.03,
+      "cat": "05-idle"
+    },
+    {
+      "name": "TC_WalkF",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Walking_21.fbx",
+      "slot": "WalkF",
+      "src": "Walking_21",
+      "sec": 1.27,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_WalkB",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Walking_Backwards_5.fbx",
+      "slot": "WalkB",
+      "src": "Walking_Backwards_5",
+      "sec": 1.53,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_WalkL",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Left_Strafe.fbx",
+      "slot": "WalkL",
+      "src": "Left_Strafe",
+      "sec": 0.7,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_WalkR",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Right_Strafe.fbx",
+      "slot": "WalkR",
+      "src": "Right_Strafe",
+      "sec": 0.7,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_RunF",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Running_8.fbx",
+      "slot": "RunF",
+      "src": "Running_8",
+      "sec": 0.73,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_CrouchIdle",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Crouch_Idle_2.fbx",
+      "slot": "CrouchIdle",
+      "src": "Crouch_Idle_2",
+      "sec": 1.4,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_CrouchWalkF",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Crouch_Walk_Forward_2.fbx",
+      "slot": "CrouchWalkF",
+      "src": "Crouch_Walk_Forward_2",
+      "sec": 1.17,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_CombatIdle",
+      "fbx": "DevAsset/Mixamo/data/animations/05-idle/Standing_Idle_3.fbx",
+      "slot": "CombatIdle",
+      "src": "Standing_Idle_3",
+      "sec": 1.87,
+      "cat": "05-idle"
+    },
+    {
+      "name": "TC_RangedIdle",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Idle_Aiming.fbx",
+      "slot": "RangedIdle",
+      "src": "Idle_Aiming",
+      "sec": 2.13,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Melee1",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Stable_Sword_Inward_Slash.fbx",
+      "slot": "Melee1",
+      "src": "Stable_Sword_Inward_Slash",
+      "sec": 2.23,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Melee2",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Sword_And_Shield_Slash_3.fbx",
+      "slot": "Melee2",
+      "src": "Sword_And_Shield_Slash_3",
+      "sec": 1.7,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Melee3",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Sword_And_Shield_Slash_4.fbx",
+      "slot": "Melee3",
+      "src": "Sword_And_Shield_Slash_4",
+      "sec": 2.47,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Heavy",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Standing_Melee_Attack_Downward.fbx",
+      "slot": "Heavy",
+      "src": "Standing_Melee_Attack_Downward",
+      "sec": 3.57,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Ranged",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Shooting_Arrow.fbx",
+      "slot": "Ranged",
+      "src": "Shooting_Arrow",
+      "sec": 5.03,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Cast",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Standing_1H_Cast_Spell_01.fbx",
+      "slot": "Cast",
+      "src": "Standing_1H_Cast_Spell_01",
+      "sec": 2.3,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_CastQuick",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Spell_Cast.fbx",
+      "slot": "CastQuick",
+      "src": "Spell_Cast",
+      "sec": 1.17,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_CastLong",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Spell_Casting.fbx",
+      "slot": "CastLong",
+      "src": "Spell_Casting",
+      "sec": 4.23,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Throw",
+      "fbx": "DevAsset/Mixamo/data/animations/05-idle/Throw.fbx",
+      "slot": "Throw",
+      "src": "Throw",
+      "sec": 2.23,
+      "cat": "05-idle"
+    },
+    {
+      "name": "TC_Shove",
+      "fbx": "DevAsset/Mixamo/data/animations/11-actions/Push.fbx",
+      "slot": "Shove",
+      "src": "Push",
+      "sec": 1.73,
+      "cat": "11-actions"
+    },
+    {
+      "name": "TC_DodgeF",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Standing_Dodge_Forward.fbx",
+      "slot": "DodgeF",
+      "src": "Standing_Dodge_Forward",
+      "sec": 1.03,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_DodgeB",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Standing_Dodge_Backward.fbx",
+      "slot": "DodgeB",
+      "src": "Standing_Dodge_Backward",
+      "sec": 1.67,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_HitL",
+      "fbx": "DevAsset/Mixamo/data/animations/07-fall-death/Hit_Reaction_4.fbx",
+      "slot": "HitL",
+      "src": "Hit_Reaction_4",
+      "sec": 0.7,
+      "cat": "07-fall-death"
+    },
+    {
+      "name": "TC_HitM",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Hit_Reaction_6.fbx",
+      "slot": "HitM",
+      "src": "Hit_Reaction_6",
+      "sec": 1.63,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_HitH",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Hit_Reaction_2.fbx",
+      "slot": "HitH",
+      "src": "Hit_Reaction_2",
+      "sec": 3.53,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_DeathF",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Sword_And_Shield_Death.fbx",
+      "slot": "DeathF",
+      "src": "Sword_And_Shield_Death",
+      "sec": 2.33,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_DeathB",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Two_Handed_Sword_Death.fbx",
+      "slot": "DeathB",
+      "src": "Two_Handed_Sword_Death",
+      "sec": 3.53,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_GetUp",
+      "fbx": "DevAsset/Mixamo/data/animations/06-sitting/Getting_Up.fbx",
+      "slot": "GetUp",
+      "src": "Getting_Up",
+      "sec": 2.73,
+      "cat": "06-sitting"
+    },
+    {
+      "name": "TC_Jump",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Jumping_Up_2.fbx",
+      "slot": "Jump",
+      "src": "Jumping_Up_2",
+      "sec": 0.87,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_Sprint",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Sprint.fbx",
+      "slot": "Sprint",
+      "src": "Sprint",
+      "sec": 0.57,
+      "cat": "04-locomotion"
+    },
+    {
+      "name": "TC_Draw",
+      "fbx": "DevAsset/Mixamo/data/animations/02-combat/Draw_Sword_1.fbx",
+      "slot": "Draw",
+      "src": "Draw_Sword_1",
+      "sec": 0.53,
+      "cat": "02-combat"
+    },
+    {
+      "name": "TC_Land",
+      "fbx": "DevAsset/Mixamo/data/animations/04-locomotion/Standing_Land_To_Standing_Idle.fbx",
+      "slot": "Land",
+      "src": "Standing_Land_To_Standing_Idle",
+      "sec": 1.13,
+      "cat": "04-locomotion"
+    }
+  ],
+  "carrier_fbx": "DevAsset/Mixamo/deliverables/Mixamo战斗动作_三套/参考资源_重定向用/带Mesh动画_Fighting_Idle_YBot.fbx"
+}

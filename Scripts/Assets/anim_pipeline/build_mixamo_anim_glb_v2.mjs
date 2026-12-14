@@ -3,10 +3,25 @@
 //
 // Usage: node build_mixamo_anim_glb_v2.mjs <manifest.json> <out.glb>
 // manifest: { "carrier_fbx": "...", "clips": [ { "name": "TC_Idle", "fbx": "..." } ] }
+//
+// 入库的 manifest 使用相对路径（DevAsset/...），换机器时只需设置 dev asset 根目录：
+//   DEV_ASSET_ROOT=E:/llmUsage  （指向 DevAsset 的父目录）
+// 绝对路径（带盘符或以 / 开头）仍按原样使用，兼容旧的本地 manifest。
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+const DEV_ROOT = process.env.DEV_ASSET_ROOT || '';
+const isAbs = (p) => /^([A-Za-z]:[\\/]|[\\/])/.test(p);
+function resolveAsset(p) {
+  if (!p || isAbs(p)) return p;
+  if (!DEV_ROOT) {
+    throw new Error(
+      'manifest 使用相对路径，但未设置 DEV_ASSET_ROOT（应指向 DevAsset 的父目录，如 E:/llmUsage）');
+  }
+  return DEV_ROOT.replace(/[\\/]+$/, '') + '/' + p.replace(/^[\\/]+/, '');
+}
 
 const manifest = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const outPath = process.argv[3];
@@ -38,7 +53,7 @@ function loadFbx(path) {
 const norm = (s) => (s || '').replace(/^mixamorig:?/, '');
 
 // ---------------------------------------------------------------- carrier
-const root = loadFbx(manifest.carrier_fbx);
+const root = loadFbx(resolveAsset(manifest.carrier_fbx));
 root.animations = [];
 // FBX is authored in centimetres; glTF (and UE's glTF importer) assumes metres.
 // Keep bone translations in cm and put the unit conversion on the scene root,
@@ -82,9 +97,10 @@ root.traverse((o) => { if (o.isBone) boneByNorm.set(norm(o.name), o.name); });
 const clips = [];
 const report = [];
 for (const def of manifest.clips) {
-  if (!existsSync(def.fbx)) { report.push(`MISS ${def.name}`); continue; }
+  const clipFbx = resolveAsset(def.fbx);
+  if (!existsSync(clipFbx)) { report.push(`MISS ${def.name}`); continue; }
   let src;
-  try { src = loadFbx(def.fbx); } catch (e) { report.push(`FAIL ${def.name} ${e.message}`); continue; }
+  try { src = loadFbx(clipFbx); } catch (e) { report.push(`FAIL ${def.name} ${e.message}`); continue; }
   const srcClip = src.animations && src.animations[0];
   if (!srcClip) { report.push(`FAIL ${def.name} no clip`); continue; }
 
