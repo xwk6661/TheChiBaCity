@@ -31,6 +31,13 @@
 *.mp4  filter=lfs diff=lfs merge=lfs -text
 *.mov  filter=lfs diff=lfs merge=lfs -text
 
+# 交换格式与设计稿（2026-12-14 补：GLB 母版/PS 源文件/字体一旦入库必须走 LFS）
+*.glb      filter=lfs diff=lfs merge=lfs -text
+*.gltf     filter=lfs diff=lfs merge=lfs -text
+*.afdesign filter=lfs diff=lfs merge=lfs -text
+*.ttf      filter=lfs diff=lfs merge=lfs -text
+*.otf      filter=lfs diff=lfs merge=lfs -text
+
 # ---------------------------------------------------------------------------
 # 2. 批处理/命令脚本统一 CRLF（避免双击一闪而过，见 docs/05 症状速查）
 #    注意：.bat 内容必须是纯 ASCII —— cmd 按 OEM 码页解析 UTF-8 中文会断行并误判重定向
