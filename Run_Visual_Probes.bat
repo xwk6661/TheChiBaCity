@@ -13,12 +13,12 @@ echo   摘要: Saved\Screenshots\L_VS_DockyardGate\Probe_Summary.json
 echo ================================================================
 
 if not defined UE_ENGINE_ROOT (
-    if exist "D:\UnrealEngine\UE_5.6\Engine\Binaries\Win64\UnrealEditor.exe" (
-        set "UE_ENGINE_ROOT=D:\UnrealEngine\UE_5.6"
-    ) else if exist "F:\UnrealEngine\UE_5.6\Engine\Binaries\Win64\UnrealEditor.exe" (
-        set "UE_ENGINE_ROOT=F:\UnrealEngine\UE_5.6"
+    if exist "D:\UnrealEngine\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe" (
+        set "UE_ENGINE_ROOT=D:\UnrealEngine\UE_5.9"
+    ) else if exist "F:\UnrealEngine\UE_5.9\Engine\Binaries\Win64\UnrealEditor.exe" (
+        set "UE_ENGINE_ROOT=F:\UnrealEngine\UE_5.9"
     ) else (
-        echo [ERROR] 未找到 UE 5.6，请设置用户环境变量 UE_ENGINE_ROOT
+        echo [ERROR] 未找到 UE 5.9，请设置用户环境变量 UE_ENGINE_ROOT
         if /I "%~1"=="-pause" pause
         exit /b 1
     )

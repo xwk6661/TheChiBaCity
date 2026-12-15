@@ -54,8 +54,17 @@ namespace
 				break;
 			}
 
+			// UE 5.9：FJsonObject::Values 的键类型为 UE::FSharedString，GetKeys/operator[] 不再直接接受 FString。
+			// 先复制到普通 TMap<FString,...> 再排序，行为与原实现一致。
+			TMap<FString, TSharedPtr<FJsonValue>> SortedValues;
+			SortedValues.Reserve(Object->Values.Num());
+			for (const auto& Entry : Object->Values)
+			{
+				SortedValues.Emplace(FString(Entry.Key), Entry.Value);
+			}
+
 			TArray<FString> Keys;
-			Object->Values.GetKeys(Keys);
+			SortedValues.GetKeys(Keys);
 			Keys.Sort();
 
 			Out += TEXT("{");
@@ -68,7 +77,7 @@ namespace
 				}
 				bFirst = false;
 				Out += FString::Printf(TEXT("\"%s\":"), *Key);
-				WriteCanonicalValue(Object->Values[Key], Out);
+				WriteCanonicalValue(SortedValues[Key], Out);
 			}
 			Out += TEXT("}");
 			break;

@@ -286,7 +286,7 @@ namespace
 		const TSharedPtr<FJsonObject>* VariablesJson = nullptr;
 		if (StateJson->TryGetObjectField(TEXT("Variables"), VariablesJson) && VariablesJson && (*VariablesJson).IsValid())
 		{
-			for (TPair<FString, TSharedPtr<FJsonValue>>& Pair : (*VariablesJson)->Values)
+			for (const auto& Pair : (*VariablesJson)->Values)
 			{
 				const TSharedPtr<FJsonObject>* ValueJson = nullptr;
 				FSUDSValue Parsed;

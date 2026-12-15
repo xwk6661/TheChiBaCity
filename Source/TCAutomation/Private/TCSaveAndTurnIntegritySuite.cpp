@@ -550,11 +550,14 @@ bool UTCSaveAndTurnIntegritySuite::RunSuite(UWorld* World, FString& OutDetails)
 			const FName ClueFact(TEXT("Clue_DockLedger"));
 
 			// 两条任务拨回起点（不依赖此前用例留下的进度）
-			Quests->AdvanceStage(MainQuestId, FName(TEXT("BreakThrough")));
-			Quests->AdvanceStage(SideQuestId, FName(TEXT("FindClue")));
+			// 注意：AdvanceStage 会发出 QuestAdvanced 世界事件，事件处理会立即按账本事实对账。
+			// 因此必须先把使阶段成立的账本事实清零，再把阶段拨回起点；否则刚拨回的阶段会被
+			// 仍然为真的事实立刻再推进（UE 5.9 下读档/事件时序会稳定触发该问题）。
 			Ledger->SetFact(GateOpenFact, 0);
 			Ledger->SetFact(ClearedFact, 0);
 			Ledger->SetFact(ClueFact, 0);
+			Quests->AdvanceStage(MainQuestId, FName(TEXT("BreakThrough")));
+			Quests->AdvanceStage(SideQuestId, FName(TEXT("FindClue")));
 			Quests->ReconcileWithLedger();
 			Check(Quests->GetCurrentStage(MainQuestId) == FName(TEXT("BreakThrough")) && !Quests->IsQuestCompleted(MainQuestId),
 				TEXT("主线起点阶段不对"));

@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.6",
+	"EngineAssociation": "5.9",
 	"Category": "Game",
-	"Description": "TheChiBaCity - Co-op ready CRPG framework (UE 5.6 C++ / GAS / SUDS / 150cm multi-layer grid)",
+	"Description": "TheChiBaCity - Co-op ready CRPG framework (UE 5.9 C++ / GAS / SUDS / 150cm multi-layer grid)",
 	"Modules": [
 		{
 			"Name": "TCCore",
@@ -71,6 +71,10 @@
 		},
 		{
 			"Name": "SUDS",
+			"Enabled": true
+		},
+		{
+			"Name": "Cascade",
 			"Enabled": true
 		},
 		{

@@ -109,7 +109,9 @@ void UTCWorldLedgerSubsystem::SetFact(FName FactKey, int32 Value)
 		return;
 	}
 
-	Facts.Add(FactKey, Value);
+	// UE 5.9：TMap::Add/Emplace 在键已存在时不保证覆盖旧值（保留既有元素），
+	// 而事实写入必须是"覆盖"语义，因此显式赋值以确保 SetFact(key, 0) 真正清零。
+	Facts.FindOrAdd(FactKey) = Value;
 	UE_LOG(LogTCWorld, Verbose, TEXT("[WorldLedger] Fact %s = %d"), *FactKey.ToString(), Value);
 }
 

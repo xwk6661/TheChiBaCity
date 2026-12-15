@@ -25,7 +25,9 @@ public class TCCombat : ModuleRules
 			// 战斗表现层：跳字用 WidgetComponent + Slate（引擎模块，不引入对 TCUI 的依赖）
 			"UMG",
 			"Slate",
-			"SlateCore"
+			"SlateCore",
+			// UE 5.9：Cascade（旧粒子）已拆分为 FX/Cascade 插件，粒子资产/组件类型位于 CascadeRuntime
+			"CascadeRuntime"
 		});
 	}
 }
